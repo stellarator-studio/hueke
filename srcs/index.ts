@@ -33,6 +33,7 @@ export {
 export type { AccountTreeRow, RegisterRow } from "./engine/query/tree.js";
 export { balance, register, type BalanceOptions } from "./engine/query/balance.js";
 export { reconcile, type ReconcileView } from "./engine/query/reconcile.js";
+export { pairedPostings } from "./engine/query/pairs.js";
 export {
   obligationPlace,
   obligations,

@@ -36,6 +36,7 @@ const OPTIONS = {
   breakdown: { type: "string" },
   all: { type: "boolean" },
   name: { type: "boolean" },
+  pairs: { type: "boolean" },
   depth: { type: "string" },
   balance: { type: "boolean" },
   help: { type: "boolean", short: "h" },

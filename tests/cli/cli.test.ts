@@ -974,6 +974,62 @@ account Bank:Checking %main-bank
       stderr: "",
     });
   });
+  it("query --pairs lists a converted transaction and its payment as one posting", () => {
+    expect(hueke("query Shared --file main.hueke --format csv", TRIP).stdout).toBe(
+      "date,transaction,posting,occurrence,status,account,value,commodity,description\n" +
+        "2026-10-21,~5,~5.1,occurred,cleared,Shared:trip,1000,NTD,Card bill\n" +
+        "2026-10-21,shared:trip:dinner,shared:trip:dinner.2,occurred,none,Shared:trip,-500,NTD,Dinner\n",
+    );
+    expect(hueke("query Shared --file main.hueke --format csv --pairs", TRIP)).toEqual({
+      status: 0,
+      stdout:
+        "date,transaction,posting,occurrence,status,account,value,commodity,description\n" +
+        "2026-10-21,shared:trip:dinner,shared:trip:dinner.2,occurred,none,Shared:trip,500,NTD,Dinner\n",
+      stderr: "",
+    });
+    expect(hueke("query Shared --file main.hueke --pairs", TRIP).stdout).toBe(
+      "2026-10-21    Shared:trip  500 NTD  Dinner\n",
+    );
+  });
+  it("query --pairs changes nothing for other postings", () => {
+    expect(hueke("query Assets Expenses --file main.hueke --pairs", TRIP).stdout).toBe(
+      hueke("query Assets Expenses --file main.hueke", TRIP).stdout,
+    );
+  });
+  it("register --pairs lists the pair as one posting under its account", () => {
+    expect(hueke("register Shared --file main.hueke", TRIP).stdout).toBe(
+      "500 NTD  Shared (total)\n" +
+        "500 NTD    Shared:trip\n" +
+        "2026-10-21  *  Shared:trip  1,000 NTD  Card bill\n" +
+        "2026-10-21     Shared:trip   -500 NTD  Dinner\n",
+    );
+    expect(hueke("register Shared --file main.hueke --pairs", TRIP)).toEqual({
+      status: 0,
+      stdout:
+        "500 NTD  Shared (total)\n" +
+        "500 NTD    Shared:trip\n" +
+        "2026-10-21    Shared:trip  500 NTD  Dinner\n",
+      stderr: "",
+    });
+  });
+  it.each(["balance", "obligations", "group #tag:t_lunch"])(
+    "--pairs is a usage error on %s",
+    (command) => {
+      const name = command.split(" ")[0] ?? "";
+      expect(hueke(`${command} --file main.hueke --pairs`, TRIP)).toEqual({
+        status: 2,
+        stdout: "",
+        stderr: `hueke: --pairs does not apply to ${name}\n`,
+      });
+    },
+  );
+  it("--pairs is a usage error on reconcile", () => {
+    expect(hueke("reconcile Shared:trip --file main.hueke --at 2026-10-31 --pairs", TRIP)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: --pairs does not apply to reconcile\n",
+    });
+  });
   it("a tag without a scope is a usage error", () => {
     const r = hueke("group #travel --file main.hueke", files);
     expect(r).toMatchObject({ status: 2, stdout: "" });

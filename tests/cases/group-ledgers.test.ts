@@ -1,7 +1,7 @@
 // docs/core/group-ledgers.md
 import { describe, expect, it } from "vitest";
-import { balance, Hueke, query } from "../../srcs/index.js";
-import type { GroupLedger, Transaction } from "../../srcs/index.js";
+import { balance, Hueke, pairedPostings, parse, query } from "../../srcs/index.js";
+import type { GroupLedger, Posting, Transaction } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, modules, rows } from "./ledger.js";
 
 const GROUP = `module shared "Tokyo trip"
@@ -1226,6 +1226,156 @@ ${date} * "Hotel" #shared:tokyo-trip:hotel
   });
 });
 
+describe("pairs as one", () => {
+  const PAID = `
+2026-10-18 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Liabilities:Card    -10000 NTD [2026-10-20]
+`;
+  const onShared = (h: Hueke): Posting[] => query(h).accounts("Shared:tokyo-trip").postings();
+  const shown = (ps: readonly Posting[]): string[] =>
+    ps.map((p) => `${p.transaction} ${p.id} ${p.account} ${p.amount.value} ${p.amount.commodity}`);
+
+  it("reads the hotel and its payment as one posting", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    expect(codes(h)).toEqual([]);
+    const paired = pairedPostings(h, onShared(h));
+    expect(shown(paired)).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+      "shared:tokyo-trip:dinner shared:tokyo-trip:dinner.3 Shared:tokyo-trip 1500 NTD",
+      "shared:tokyo-trip:taxi shared:tokyo-trip:taxi.2 Shared:tokyo-trip -200 NTD",
+      "shared:tokyo-trip:pay-amy shared:tokyo-trip:pay-amy.2 Shared:tokyo-trip -4430 NTD",
+      "shared:tokyo-trip:pay-bob shared:tokyo-trip:pay-bob.2 Shared:tokyo-trip -3540 NTD",
+      "~balance.1 ~balance.1.1 Shared:tokyo-trip 10/3 NTD",
+    ]);
+    expect(paired[0]?.effective.localDate).toBe("2026-10-18");
+    // The pair stays two transactions in the ledger.
+    expect(shown(onShared(h))).toContain("~1 ~1.1 Shared:tokyo-trip 10000 NTD");
+  });
+  it("keeps every other posting as it is, in its order", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    const paired = pairedPostings(h, list);
+    const others = list.filter(
+      (p) => !p.id.startsWith("shared:tokyo-trip:hotel") && p.id !== "~1.1",
+    );
+    expect(paired.slice(1)).toHaveLength(others.length);
+    paired.slice(1).forEach((p, i) => {
+      expect(p).toBe(others[i]);
+    });
+  });
+  it("gives the latest time of the postings it adds up", () => {
+    const h = trip(
+      `${OPEN}${PAID.replace("Shared:tokyo-trip    10000 NTD", "Shared:tokyo-trip  10000 NTD [2026-10-22]")}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const pair = pairedPostings(h, onShared(h)).find((p) => p.transaction.endsWith(":hotel"));
+    expect(pair?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(pair?.effective.localDate).toBe("2026-10-22");
+  });
+  it("gives a posting even when the pair adds up to zero", () => {
+    const group = GROUP.replace(
+      "    Pay:Cash       -3000 NTD @SUBANG\n",
+      "    Pay:Cash       -1500 NTD @SUBANG\n    Pay:Cash       -1500 NTD @AMY\n",
+    );
+    const payment = `
+2026-10-19 * "Dinner" #shared:tokyo-trip:dinner
+    Shared:tokyo-trip   1500 NTD
+    Assets:Cash
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual([]);
+    const dinner = pairedPostings(h, onShared(h)).filter((p) => p.transaction.includes("dinner"));
+    expect(shown(dinner)).toEqual([
+      "shared:tokyo-trip:dinner shared:tokyo-trip:dinner.2 Shared:tokyo-trip 0 NTD",
+    ]);
+  });
+  it("does not add up postings under the shared account", () => {
+    const h = trip(
+      `${OPEN}${PAID.replace("Shared:tokyo-trip    10000", "Shared:tokyo-trip:card  10000")}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const list = onShared(h);
+    const card = list.find((p) => p.account === "Shared:tokyo-trip:card");
+    const paired = pairedPostings(h, list);
+    expect(card).toBeDefined();
+    expect(paired).toContain(card);
+    expect(paired).toHaveLength(list.length);
+    // The pair's posting on the shared account itself holds only the converted posting.
+    expect(shown(paired.filter((p) => p.transaction === "shared:tokyo-trip:hotel"))).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip -10000/3 NTD",
+    ]);
+    expect(card?.transaction).toBe("~1");
+  });
+  it("stands once, where the first of the pair's postings stands in the list", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    const payment = list.find((p) => p.id === "~1.1");
+    const own = list.find((p) => p.id === "shared:tokyo-trip:hotel.2");
+    const rest = list.filter((p) => p !== payment && p !== own);
+    if (!payment || !own) throw new Error("the pair's postings are missing");
+    const paired = pairedPostings(h, [rest[0] as Posting, payment, ...rest.slice(1), own]);
+    expect(paired).toHaveLength(rest.length + 1);
+    expect(paired[0]).toBe(rest[0]);
+    expect(shown(paired.slice(1, 2))).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+    ]);
+    expect(paired.slice(2)).toEqual(rest.slice(1));
+  });
+  it("adds up the pair's postings when the list holds only one of them", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    for (const id of ["~1.1", "shared:tokyo-trip:hotel.2"]) {
+      const one = list.filter((p) => p.id === id);
+      expect(shown(pairedPostings(h, one))).toEqual([
+        "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+      ]);
+    }
+  });
+  it("gives one posting per commodity", () => {
+    const group = `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @SUBANG
+    Pay:Cash        -30 B @SUBANG
+`;
+    const payment = `
+2026-10-21 * "Gifts" #shared:tokyo-trip:gifts
+    Shared:tokyo-trip   30 a
+    Shared:tokyo-trip   30 B
+    Assets:Cash        -30 a
+    Assets:Cash        -30 B
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual([]);
+    const gifts = pairedPostings(h, onShared(h)).filter((p) => p.transaction.includes("gifts"));
+    expect(shown(gifts).sort()).toEqual([
+      "shared:tokyo-trip:gifts shared:tokyo-trip:gifts.3 Shared:tokyo-trip 20 B",
+      "shared:tokyo-trip:gifts shared:tokyo-trip:gifts.4 Shared:tokyo-trip 20 a",
+    ]);
+  });
+  it("gives the same posting each time", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    expect(pairedPostings(h, list)[0]).toBe(pairedPostings(h, list)[0]);
+  });
+  it("changes nothing without a pair", () => {
+    const h = trip(MAIN);
+    const list = onShared(h);
+    const paired = pairedPostings(h, list);
+    expect(paired).toEqual(list);
+    paired.forEach((p, i) => {
+      expect(p).toBe(list[i]);
+    });
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", MAIN));
+    expect(() => pairedPostings(h, [])).toThrow();
+  });
+});
+
 describe("spans of converted postings", () => {
   const PATH = "trips/tokyo.hueke";
   it("gives a converted posting its group posting's span, and no origin", () => {
@@ -1606,6 +1756,59 @@ describe("the shared account's time in a conversion", () => {
       "Liabilities:Card 2026-10-25",
       "Shared:tokyo-trip 2026-10-18",
     ]);
+  });
+});
+
+describe("pairs as one, in a commodity of the payment alone", () => {
+  const onShared = (h: Hueke): Posting[] => query(h).accounts("Shared:tokyo-trip").postings();
+  /** An actual payment for the hotel that also pays 5 USD, which the hotel does not ask for. */
+  const PAID = `
+2026-10-18 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Shared:tokyo-trip    5 USD
+    Liabilities:Card    -10000 NTD
+    Assets:Cash         -5 USD
+`;
+
+  it("gives the payment's posting and fields, in the converted transaction", () => {
+    const h = trip(`${OPEN}${PAID}`);
+    expect(codes(h)).toEqual(["shared.payment-mismatch"]);
+    const hotel = h.transactions.find((t) => t.id === "shared:tokyo-trip:hotel");
+    expect(
+      hotel?.postings.filter((p) => p.account === "Shared:tokyo-trip").map((p) => p.amount),
+    ).toEqual([{ value: "-10000/3", commodity: "NTD" }]);
+    const paired = pairedPostings(h, onShared(h)).filter(
+      (p) => p.transaction === "shared:tokyo-trip:hotel",
+    );
+    const usd = paired.find((p) => p.amount.commodity === "USD");
+    const written = h.transactions
+      .find((t) => t.id === "~1")
+      ?.postings.find((p) => p.amount.commodity === "USD" && p.account === "Shared:tokyo-trip");
+    expect(written?.status).toBe("cleared");
+    expect(usd?.id).toBe(written?.id);
+    expect(usd?.id).toBe("~1.2");
+    expect(usd?.transaction).toBe("shared:tokyo-trip:hotel");
+    expect(usd?.account).toBe("Shared:tokyo-trip");
+    expect(usd?.amount).toEqual({ value: "5", commodity: "USD" });
+    expect(usd?.status).toBe("cleared");
+    expect(usd?.effective.localDate).toBe("2026-10-18");
+    const ntd = paired.find((p) => p.amount.commodity === "NTD");
+    expect(ntd?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(ntd?.amount.value).toBe("20000/3");
+  });
+  it("takes the converted posting's status when it comes first, though the payment is cleared", () => {
+    const h = trip(
+      `${OPEN}\n2026-10-18 * "Hotel" #shared:tokyo-trip:hotel\n    Shared:tokyo-trip    10000 NTD\n    Liabilities:Card    -10000 NTD\n`,
+    );
+    expect(codes(h)).toEqual([]);
+    const payment = h.transactions.find((t) => t.id === "~1");
+    expect(payment?.status).toBe("cleared");
+    expect(payment?.postings.every((p) => p.status === "cleared")).toBe(true);
+    const pair = pairedPostings(h, onShared(h)).find(
+      (p) => p.transaction === "shared:tokyo-trip:hotel",
+    );
+    expect(pair?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(pair?.status).toBe("none");
   });
 });
 

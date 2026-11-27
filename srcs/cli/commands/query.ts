@@ -1,6 +1,6 @@
 // `hueke query`: the matching postings, in query order.
 
-import type { Hueke } from "../../index.js";
+import { pairedPostings, type Hueke } from "../../index.js";
 import type { CliIO } from "../io.js";
 import { csv } from "../output.js";
 import {
@@ -19,13 +19,15 @@ export const queryCommand: Command = {
     "query [account...] --file <path> [--at <time>] [--period <time>] [--overlaps <time>]\n" +
     "  [--covers <time>] [--axis <axis>] [--status <status,...>] [--involves <commodity,...>]\n" +
     "  [--id <id,...>] [--who <entity,...>] [--tag <tag,...>] [--primary <anchor>]\n" +
-    "  [--breakdown <name,...>] [--planned] [--cancelled] [--name] [--strict] [--format table|csv]",
-  options: [...FILTERS, ...OCCURRENCE, "name"],
+    "  [--breakdown <name,...>] [--planned] [--cancelled] [--name] [--pairs] [--strict]\n" +
+    "  [--format table|csv]",
+  options: [...FILTERS, ...OCCURRENCE, "name", "pairs"],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const axis = axisOption(options);
+    const postings = filtered(hueke, args, options).postings();
     const rows = postingRows(
       hueke,
-      filtered(hueke, args, options).postings(),
+      options.pairs === true ? pairedPostings(hueke, postings) : postings,
       axis,
       shownName(hueke, options).account,
     );

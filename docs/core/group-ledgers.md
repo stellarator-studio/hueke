@@ -1,6 +1,6 @@
 # Group ledgers and shared accounts
 
-A **group ledger** records what a group of people spent together, such as a trip: one file that every member's ledger refers to. In a member's own ledger, a **shared account** refers to the group ledger and names which member is the ledger's owner, its **self**; each group transaction is then **converted** into a transaction of the owner's ledger, holding the owner's share and the money the owner paid. The shared account's balance is the owner's **position** in the group: what the group owes the owner, or, when negative, what the owner owes the group. This document covers group ledgers, shared accounts and their mappings, conversion, naming the account a payment actually came from, the group a group ledger forms in the owner's ledger, the group table of each member's position, closing a shared account, and opening a group ledger as a ledger of its own.
+A **group ledger** records what a group of people spent together, such as a trip: one file that every member's ledger refers to. In a member's own ledger, a **shared account** refers to the group ledger and names which member is the ledger's owner, its **self**; each group transaction is then **converted** into a transaction of the owner's ledger, holding the owner's share and the money the owner paid. The shared account's balance is the owner's **position** in the group: what the group owes the owner, or, when negative, what the owner owes the group. This document covers group ledgers, shared accounts and their mappings, conversion, naming the account a payment actually came from and reading such a pair as one, the group a group ledger forms in the owner's ledger, the group table of each member's position, closing a shared account, and opening a group ledger as a ledger of its own.
 
 ## Features
 
@@ -10,6 +10,7 @@ A **group ledger** records what a group of people spent together, such as a trip
 | Shared accounts | `implemented` |
 | Conversion | `implemented` |
 | Actual payments | `implemented` |
+| Pairs as one | `implemented` |
 | Group tags | `implemented` |
 | Group table | `implemented` |
 | Closing a shared account | `implemented` |
@@ -134,9 +135,20 @@ The owner may have paid from another account than the mapping says, or may alrea
   - Each time is kept in the zone it was read in: the accounting time in the group ledger's, the effective times in the owner's ledger's (see [time.md](time.md), "Time values").
   - A converted transaction whose money no transaction replaces keeps T's times.
 - One group transaction is replaced by one transaction at most; each one after the first, in transaction order, is `shared.multiple-replacement`. Each counts as written, and the conversion is still replaced.
-- **Pairs.** When a converted transaction exists, it and the actual payment that replaced its money name each other: the converted transaction's `payment` is the payment's ID, and the payment's `pays` is the converted transaction's ID. They stay two transactions, with their own sources and postings; a reader may show them as one. A payment after the first, or one whose group transaction converts nothing, has no `pays`.
+- **Pairs.** When a converted transaction exists, it and the actual payment that replaced its money name each other: the converted transaction's `payment` is the payment's ID, and the payment's `pays` is the converted transaction's ID. They stay two transactions, with their own sources and postings; read as one, they are a pair's postings (see "Pairs as one"). A payment after the first, or one whose group transaction converts nothing, has no `pays`.
 - A `shared` tag stands on a transaction header. A `#shared:<name>:<anchor>` naming anything other than a group transaction with that anchor, a group transaction without an anchor, or one of a group ledger that does not convert, is `tag.wrong-target` (see [anchors.md](anchors.md), "Scopes").
 - An actual payment is not in the group ledger's group (see "Group tags") unless it is tagged so: `#shared:<name>:<anchor>` and `#shared:<name>` are different tags.
+
+### Pairs as one
+
+Status: `implemented`
+
+A converted transaction and the actual payment that replaced its money, a pair (see "Actual payments"), each have postings on A. Read as one, they show what the owner paid for the group transaction and what the owner's share left on A. This is only a way to read postings: the pair stays two transactions, and balances, `reconcile` and diagnostics take them one by one.
+
+- The pair's posting in a commodity adds up every posting of the pair on A itself, not on accounts under A, in that commodity. It is given even when they add up to zero.
+- Its transaction is the converted transaction. Its effective time is the latest of the postings it adds up. Its ID, and its other fields such as its status, are those of the first of them: the converted transaction's, else the payment's.
+- It is read-only, and is not one of the ledger's postings.
+- A pair is read as one whatever the occurrence of its transactions, and its posting adds up postings a query may leave out, such as those of a planned payment or of a transaction outside the query's period. Totals of the listed postings, such as a `register` row's, then differ from what the pair's posting shows.
 
 ### Group tags
 
@@ -182,6 +194,10 @@ A group ledger can also be opened as a ledger of its own, to see what the group 
 - A split stays on its posting: it says how the group shares the spending, and generates nothing.
 - Otherwise it loads as any ledger: settings it does not write take their defaults, and accounts, commodities and entities it uses without declaring them are created as usual (see [ledger.md](ledger.md)).
 - Its `groups` is empty.
+
+## API
+
+- `pairedPostings(ledger, postings)` returns `postings` with each posting of a pair on its shared account itself replaced by the pair's posting in its commodity (see "Pairs as one"). The pair's posting adds up the pair's postings whether `postings` lists them or not, and stands once, where the first of them in `postings` stands. Every other posting is kept as it is, in its order. It throws before initialization.
 
 ## Examples
 
@@ -282,6 +298,7 @@ Added to `main.hueke`:
 
 | Change | Result |
 | --- | --- |
+| `pairedPostings(ledger, query(ledger).accounts("Shared:tokyo-trip").postings())` | Six postings: for the hotel, one posting `shared:tokyo-trip:hotel.2` of 20000/3 NTD on 2026-10-18 in the transaction `shared:tokyo-trip:hotel`, adding up the payment's 10000 NTD and the converted −10000/3 NTD; then those of the other four converted transactions and of the pad, as without the payment |
 | The actual payment dated 2026-10-25, its card posting still `[2026-10-20]` | `shared:tokyo-trip:hotel` has the effective time 2026-10-25 and the accounting time 2026-10-18. The position is 1300 NTD until 2026-10-24, without the hotel, and 23900/3 NTD on 2026-10-25; `Expenses:Travel:Lodging` still counts 10000/3 NTD in 2026-10 on the `accounting` axis |
 | The actual payment dated 2026-10, with `Shared:tokyo-trip 10000 NTD [2026-10-22]` | `shared:tokyo-trip:hotel` has the effective time 2026-10-22, the latest of the payment's postings on `Shared:tokyo-trip` |
 | Without `map Pay:Transfer -> Bank:Checking` | `shared.unmapped-account` on `shared:tokyo-trip:pay-amy` and `shared:tokyo-trip:pay-bob`; neither is converted |

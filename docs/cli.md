@@ -10,7 +10,7 @@
 | Commands | `implemented` |
 | `obligations` and `group` | `implemented` |
 | Filters | `implemented` |
-| Settled obligations and display names | `implemented` |
+| Settled obligations, display names and pairs | `implemented` |
 | `trades` and `holdings` | `specified` |
 | Metadata columns | `specified` |
 | Output | `implemented` |
@@ -99,12 +99,13 @@ Status: `implemented`
 - `--depth <n>` (`balance` only, n from 1) leaves out rows whose account has more than n segments. It changes only what is shown.
 - `reconcile` takes no filters; `--at` is its `at`. `--balance` adds the balance after each of the period's postings, and moves opening and closing into that balance column. It changes only what is shown.
 
-### Settled obligations and display names
+### Settled obligations, display names and pairs
 
 Status: `implemented`
 
 - `--all` (`balance`, `register` and `obligations`) also lists settled obligations (see [core/obligations.md](core/obligations.md), "Hiding settled obligations").
 - `--name` (`balance`, `register`, `query` and `obligations`) shows each account's and entity's display name in place of its ID, when it has one (see [core/entities.md](core/entities.md), "Display names"). It changes only what is shown; arguments and filters still take IDs.
+- `--pairs` (`query` and `register`) lists the postings of a converted transaction and its actual payment on their shared account as one posting per commodity, as `pairedPostings` gives them (see [core/group-ledgers.md](core/group-ledgers.md), "Pairs as one"). It changes only what is shown.
 
 ### `trades` and `holdings`
 

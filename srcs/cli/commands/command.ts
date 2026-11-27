@@ -24,6 +24,7 @@ export interface Options {
   readonly breakdown?: string;
   readonly all?: boolean;
   readonly name?: boolean;
+  readonly pairs?: boolean;
   readonly depth?: string;
   readonly balance?: boolean;
 }
