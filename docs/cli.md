@@ -63,7 +63,7 @@ Status: `implemented`
 | Command | Arguments | API |
 | --- | --- | --- |
 | `obligations` | Obligation accounts or obligations, sub-accounts included; none means every obligation account | `obligations` |
-| `group` | Exactly one tag written in full, `#<scope>:<anchor>`, or one primary tag, `^anchor` or `^shared:<name>` | `query(…).ids(…)` for the anchor's record, and `query(…).tags(…)` or `query(…).primaryTag(…)` for the members |
+| `group` | Exactly one tag written in full, `#<scope>:<anchor>`, or one primary tag, `^anchor` (also written `^tag:anchor`) or `^shared:<name>` | `query(…).ids(…)` for the anchor's record, and `query(…).tags(…)` or `query(…).primaryTag(…)` for the members |
 
 - `obligations` takes `--at`, `--who` with one entity, `--all` and `--name`. It reads `--at` as its `at`; without `--at`, it counts the whole ledger.
 - `group` takes no options besides loading and output. It lists the anchor's record, when one defines the anchor, then the group's members (see [core/anchors.md](core/anchors.md), "Groups"). The anchor's record is looked up among `occurred` transactions, and then among `planned` and `cancelled` ones when none matched; members are `occurred` transactions.
@@ -91,13 +91,13 @@ Status: `implemented`
 | `--who <entity,…>` | `entities` |
 | `--tag <tag,…>` | `tags`, each written in full as in the API, with or without `#`: `--tag tag:travel,refund:t_book` |
 | `--primary <anchor>` | `primaryTag` |
-| `--breakdown <name,…>` | `breakdown`: the posting has a breakdown line with one of the names, matched exactly as written (see [core/query.md](core/query.md), "Breakdown lines"); a name with `,` cannot be given |
+| `--breakdown <name,…>` | `breakdown`: the posting has a breakdown line with one of the names, matched exactly (see [core/query.md](core/query.md), "Breakdown lines"); a name with `,` cannot be given |
 
-- Each option is written at most once; writing one twice is a usage error.
+- Each option is written at most once; writing one twice is a usage error. In a comma-separated list, spaces around each item are dropped.
 - Times are text, read as the API reads them (see [core/time.md](core/time.md), "Times given to the API"): `--period 2026-10`, `--at 2026-10-31`, `--period 2026-11..2026-12`. A time the API rejects is a usage error.
 - Without `--axis`, these commands use the API's default, `effective` (see [core/query.md](core/query.md), "Axis of a query").
 - `--depth <n>` (`balance` only, n from 1) leaves out rows whose account has more than n segments. It changes only what is shown.
-- `reconcile` takes no filters; `--at` is its `at`.
+- `reconcile` takes no filters; `--at` is its `at`. `--balance` adds the balance after each of the period's postings, and moves opening and closing into that balance column. It changes only what is shown.
 
 ### Settled obligations and display names
 
@@ -105,7 +105,6 @@ Status: `implemented`
 
 - `--all` (`balance`, `register` and `obligations`) also lists settled obligations (see [core/obligations.md](core/obligations.md), "Hiding settled obligations").
 - `--name` (`balance`, `register`, `query` and `obligations`) shows each account's and entity's display name in place of its ID, when it has one (see [core/entities.md](core/entities.md), "Display names"). It changes only what is shown; arguments and filters still take IDs.
-- `--balance` (`reconcile` only) adds the balance after each of the period's postings, and moves opening and closing into that balance column. It changes only what is shown.
 
 ### `trades` and `holdings`
 
@@ -153,11 +152,11 @@ Status: `implemented`
 | `holdings` [specified] | Holding, in its order | `commodity`, `quantity`, `cost`, `average_cost`, `unit_price`, `value`, `unrealized`, `value_source`, `quote` |
 | `obligations` | Row of `obligations`, in its order | `account`, `commodity`, `entities` (separated by `,`), `original`, `repaid`, `remaining`, `settled`, `last_repaid` |
 | `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty. A table shows the same columns, without a header |
-| `reconcile` | View, one per commodity | The account, commodity and range, opening, the period's postings, closing, asserted, difference, then the uncleared postings as `query` rows. With `--balance`, each posting of the period also shows the balance after it, and the amounts of opening and closing are shown in that column |
+| `reconcile` | View, one per commodity | A heading `<account>  <commodity>  <after> .. <until>`, with `start` when the period starts at the beginning of the ledger; opening, the period's postings, closing; asserted and difference when a Balance sits at `--at`; then the uncleared postings as `query` rows. With `--balance`, see "Filters" |
 
 - `date` is the posting's time on the query's axis, as written, as `timeOnAxis` gives it (see [core/time.md](core/time.md), "API"). In `reconcile`, it is always the posting's effective time.
-- **Time zones of records.** A record's time, in `date` and `last_repaid`, is shown as written. It is written by `timeText` with the ledger's default time zone (`settings.timezone`; see [core/time.md](core/time.md), "API"): a time read in another zone whose text names none, such as one converted from a group ledger with its own `timezone` (see [core/group-ledgers.md](core/group-ledgers.md)), is followed by its zone in brackets: `2025-01-26T20:11[Asia/Tokyo]`.
-- **Tables.** Each table is aligned on its own: in `register`, the account rows share one alignment and each row's postings another; in `reconcile`, each view has its own. Amounts are written as `valueText` and `formatText` write them (see [core/commodities.md](core/commodities.md), "API"), never rounded: `12,300 NTD`, or `12.300,50 EUR` with decimal mark `,` and group mark `.`; a fraction as `28,300/3 NTD`; through a format, `1,000 shares (0050)` or `-$1,234.50`. Where the commodity has a column of its own, as in `obligations`, the value is written alone and no format is used; a `reconcile` view names its commodity in its heading by code, and its amounts still use the format. `balance` indents each account two spaces per segment after the first and marks subtotal rows `(total)`. `query` shows a mark: `!` planned, `#` cancelled, `*` cleared. `check` prints `<source>:<line>:<column>: <severity> <code>: <message>`. Several `reconcile` views are separated by a blank line.
+- **Time zones of records.** A record's time, in `date` and `last_repaid`, is written by `timeText` with the ledger's `settings.timezone` (see [core/time.md](core/time.md), "API"), so a time read in another zone, such as a group ledger's, shows it: `2025-01-26T20:11[Asia/Tokyo]`.
+- **Tables.** Each table is aligned on its own: in `register`, the account rows share one alignment and each row's postings another; in `reconcile`, each view has its own. Amounts are written as `valueText` and `formatText` write them (see [core/commodities.md](core/commodities.md), "API"), never rounded. Where the commodity has a column of its own, as in `obligations`, the value is written alone and no format is used; a `reconcile` view names its commodity in its heading by code, and its amounts still use the format. `balance` indents each account two spaces per segment after the first and marks subtotal rows `(total)`. `query` shows a mark: `!` planned, `#` cancelled, `*` cleared. `check` prints `<source>:<line>:<column>: <severity> <code>: <message>`, leaving out the parts of the place a diagnostic does not have: `main.hueke: warning option.missing-timezone: …`. Several `reconcile` views are separated by a blank line.
 - In `obligations`, `settled` is shown as `settled` or `open` in tables, and as `true` or `false` in CSV; `last_repaid` is the time as written, empty when there is none.
 - **CSV.** A header row, then the fields as plain text; amounts are the API's values, with `.` as the decimal mark, no group mark and no padding. Fields containing `,`, `"` or a line break are quoted.
 - In `trades` and `holdings`, a field the API leaves out is empty. [specified]
@@ -174,6 +173,8 @@ Status: `implemented`
 | 2 | A usage error: an unknown command or option, an option written twice, an option that does not apply to the command, an argument the command does not take, such as one after `check`, a missing `--file`, a root file outside `--root` or that cannot be read, or an invalid value such as a time the API rejects. Any other error thrown while running a command is treated the same way. The message goes to standard error as `hueke: <message>`, except with no command (see "Commands"). |
 
 ## Examples
+
+These examples are whole files: they do not load the shared declarations.
 
 `main.hueke`:
 

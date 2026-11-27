@@ -31,8 +31,6 @@ A time value becomes a UTC half-open interval `[start, end)`, while the local da
 | `localEnd` | The last local date covered, inclusive. |
 | `start`, `end` | The UTC interval `[start, end)`, to the minute, such as `2026-10-11T16:00Z`. |
 
-Which axis a report uses decides which records fall in a period.
-
 ## Behavior
 
 ### Time values
@@ -49,7 +47,7 @@ Status: `implemented`
 | `a..b` | that of `a` | From the start of `a` to the end of `b` |
 
 - A time of day is written to the minute and has precision `time`. Seconds are not written: `2026-10-12T09:30:15` is `parse.invalid-time`.
-- A value may carry a zone (see [../dsl/records.md](../dsl/records.md), "Time values"), such as `2026-10-21T00:30[Asia/Tokyo]`. Zones are IANA names, never offsets. A value without a zone uses the ledger's default time zone. Each point of an interval may carry its own zone.
+- A value may carry a zone (see [../dsl/records.md](../dsl/records.md), "Time values"), such as `2026-10-21T00:30[Asia/Tokyo]`. Zones are IANA names in their own case, never offsets: `asia/tokyo` and `+08:00` are unknown zones. A value without a zone uses the ledger's default time zone.
 - `a..b` where `b` ends before `a` starts is `parse.invalid-time`.
 - Values wrong from their text alone (`2026-13`, `2026-02-30`, `W00`, `W54`, `T25:00`) and unknown zones are `parse.invalid-time`.
 - A record with a time error is not loaded; an error in a posting's time drops the whole transaction.
@@ -74,7 +72,7 @@ Status: `implemented`
 | --- | --- |
 | The ledger setting `timezone` | Written once, with a known zone |
 | The `timezone` option given when creating the ledger | The ledger sets none, or its setting is invalid or duplicated |
-| UTC | Neither; `option.missing-timezone` (warning) is reported when the ledger does not write `timezone` at all, and the creation options give none. A `timezone` that is written but invalid or repeated does not report it |
+| UTC | Neither; `option.missing-timezone` is reported when the ledger does not write `timezone` at all, and the creation options give none. A `timezone` that is written but invalid or repeated does not report it |
 
 - See [settings.md](settings.md), "Errors in settings", for errors in the setting itself.
 - The `timezone` option given when creating the ledger is not checked. When it is not a known zone and the ledger sets none, every time without its own zone is `parse.invalid-time`.
@@ -108,7 +106,7 @@ Status: `implemented`
 
 **Axis by use**
 
-The API defaults to `effective` (see [query.md](query.md), "Axis of a query"). Uses that need another axis, such as the income statement and primary-tag reports, must set it.
+Uses that need another axis than the API's default, `effective` (see [query.md](query.md), "Axis of a query"), must set it.
 
 | Use | Axis |
 | --- | --- |
@@ -121,8 +119,7 @@ The API defaults to `effective` (see [query.md](query.md), "Axis of a query"). U
 
 Status: `implemented`
 
-- A query time is compared with a record by local dates: the record's local dates in its own time zone, whatever the record's precision. Query times never have a time of day (see "Times given to the API").
-- **Calendar comparison.** A record is compared by the date written in the ledger. Example: a purchase in Tokyo at 2026-10-21T00:30 (UTC 2026-10-20T15:30) has local date 2026-10-21. A query for 2026-10-21 finds it; the balance at the end of 2026-10-20 does not include it.
+- **Calendar comparison.** A query time is compared with a record by local dates, whatever the record's precision: the dates written in the ledger, in the record's own time zone. Query times never have a time of day (see "Times given to the API"). Example: a purchase in Tokyo at 2026-10-21T00:30 (UTC 2026-10-20T15:30) has local date 2026-10-21. A query for 2026-10-21 finds it; the balance at the end of 2026-10-20 does not include it.
 - Sorting is described in [transactions.md](transactions.md), "Order of transactions".
 
 ### Points and periods
@@ -130,7 +127,7 @@ Status: `implemented`
 Status: `implemented`
 
 - **A point** used by a balance or a Balance assertion is the **end** of its time value. A date D means the end of day D.
-- `until(D)` counts a record when it has ended by the end of D: its last local date (`localEnd`) is D or earlier. On the effective axis that is every posting whose local date is D or earlier, since a posting's effective time is one day or one moment. On the accounting axis, an interval or a month counts only once it has ended.
+- `until(D)` counts a record when it has ended by the end of D: its last local date (`localEnd`) is D or earlier, so an interval or a month counts only once it has ended.
 - **Period reports do not spread amounts.** A record whose time is an interval (a yearly premium with accounting time `2026-07..2027-06`) shows in full in every period it overlaps. Such amounts cannot be added across periods.
 
 ### Time predicates
@@ -157,12 +154,12 @@ Status: `implemented`
 - Wherever the API takes a time, it accepts a time value or its text.
 - Text is read with the ledger's default time zone and week start, and checked by exactly the rules for ledger text: `2026-13`, `2026-02-30` and `T25:00` are rejected, never adjusted.
 - Text that cannot be read is a misuse of the API: the call throws an error whose message names the diagnostic code the same text would get in a ledger (`parse.invalid-time`, `time.nonexistent-local-time`, `time.ambiguous-local-time`, `time.nonexistent-week`, `time.offset-mismatch`).
-- A query time (`within`, `overlaps`, `covers`, `until`, and `reconcile`'s `at`) is a day, a week, a month or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
+- A query time (`within`, `overlaps`, `covers`, `until`, `reconcile`'s and `obligations`' `at`, and `holdings`' `at` and `trades`' `range` [specified]) is a day, a week, a month or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
 - Text is read before its time of day is checked, so text that cannot be read throws with its ledger code even when it has a time of day: `2026-03-08T02:30[America/New_York]` given to `within` names `time.nonexistent-local-time`. A time value given instead of text is checked only for a time of day.
 
 ## API
 
-- `timeOnAxis(transaction, posting, axis)` returns the time a posting has on an axis: the transaction's accounting time for `accounting`, the posting's effective time for `effective` (its own, or its transaction's when it has none), and the transaction's effective time for `txn-effective`. Queries order and filter postings by this time, and the CLI prints it as `date`.
+- `timeOnAxis(transaction, posting, axis)` returns the time a posting has on an axis (see "Time axes"). Queries order and filter postings by this time.
 - `timeText(value, timezone)` writes a time value for display: as written, except that when it was read in a zone other than `timezone` and its text names no zone, each of its points is followed by its zone in brackets, as a time value is written (see [../dsl/records.md](../dsl/records.md), "Time values"). A time whose text names a zone is written as it is. Given the ledger's `settings.timezone`, it shows which times are read in another zone, such as those of a group ledger with its own `timezone` (see [group-ledgers.md](group-ledgers.md)).
 
 | `timeText` of a value written | Read in | `timezone` | Result |

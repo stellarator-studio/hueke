@@ -15,8 +15,14 @@ const SCOPES: Readonly<Record<string, readonly ("transaction" | "posting")[]>> =
   tag: ["transaction", "posting"],
   refund: ["transaction"],
   shared: ["transaction"],
-  system: ["transaction", "posting"],
 };
+
+/**
+ * Whether a transaction or posting defines the anchor it writes: its ID is the anchor's key. One
+ * defined more than once takes another ID (docs/core/anchors.md, "Anchors").
+ */
+export const definesAnchor = (r: Transaction | Posting): boolean =>
+  r.origin?.anchor !== undefined && r.id === anchorKey(r.origin.anchor);
 
 /**
  * Reports every definition of an anchor after the first, in source order, and returns the anchors
@@ -97,11 +103,9 @@ export function resolveTags(
 ): Transaction[] {
   const definers = new Map<string, Definer>();
   for (const t of transactions) {
-    if (t.origin?.anchor && t.id === anchorKey(t.origin.anchor))
-      definers.set(t.id, { kind: "transaction", transaction: t });
+    if (definesAnchor(t)) definers.set(t.id, { kind: "transaction", transaction: t });
     for (const p of t.postings)
-      if (p.origin?.anchor && p.id === anchorKey(p.origin.anchor))
-        definers.set(p.id, { kind: "posting", posting: p, transaction: t });
+      if (definesAnchor(p)) definers.set(p.id, { kind: "posting", posting: p, transaction: t });
   }
   for (const a of accounts)
     if (a.anchor !== undefined) definers.set(a.anchor, { kind: "account", account: a });

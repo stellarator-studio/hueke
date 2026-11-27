@@ -2,8 +2,10 @@
 // Numbers and aliases are read with the ledger's settings and commodities, as resolved by
 // initialization; the directives are never read here.
 
+import { markedNumber } from "../../data/model/display.js";
 import type { Commodity, LedgerSettings } from "../../data/model/types.js";
 import { UNSUPPORTED_SCOPES } from "../../data/raw/anchor.js";
+import { unquote } from "../../data/raw/include.js";
 import type {
   AnchorRef,
   BalanceData,
@@ -14,10 +16,13 @@ import type {
   Note,
   PostingChild,
   PostingData,
+  PaidByLine,
   PriceData,
+  SplitLine,
   TagData,
   TransactionData,
 } from "../../data/raw/model.js";
+import { timeTextError } from "../../data/time/text.js";
 import {
   aliasTableOf,
   NumberError,
@@ -37,12 +42,15 @@ export interface SerializeLedger {
 
 const RECORD = "    ";
 const CHILD = "        ";
-/** Properties in their canonical order; others belong to features not supported yet. */
+/** Properties in their canonical order; others have no canonical form (docs/dsl/formatting.md). */
 const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>> = {
   commodity: ["display-name", "item", "precision", "format", "alias"],
-  account: ["display-name", "obligation", "pad-account", "primary"],
+  account: ["display-name", "obligation", "pad-account", "primary", "source", "self", "map"],
   entity: ["display-name"],
+  module: ["share"],
 };
+/** Properties whose value is a few tokens, written with single spaces between them. */
+const TOKENS = new Set(["alias", "source", "self", "map", "share"]);
 
 /** Thrown when a record has a part the canonical form does not cover or a value it cannot read. */
 class Unwritable extends Error {
@@ -75,7 +83,7 @@ class Writer {
   // ---- Records ----
 
   transaction(t: TransactionData): string[] {
-    const head = [t.accounting === undefined ? t.effective : `${t.effective}=${t.accounting}`];
+    const head = [timeOf(t.effective, t.accounting)];
     if (t.mark) head.push(t.mark);
     if (t.anchor) head.push(`%${scopedText(t.anchor)}`);
     if (t.description !== undefined) head.push(quote(t.description));
@@ -107,8 +115,7 @@ class Writer {
   }
 
   balance(b: BalanceData): string[] {
-    const time = b.accounting === undefined ? b.time : `${b.time}=${b.accounting}`;
-    const parts = [time, "balance", b.account];
+    const parts = [timeOf(b.time, b.accounting), "balance", b.account];
     if (b.entity !== undefined) parts.push(reference(b.entity));
     parts.push(this.amount(b.amount));
     if (b.pad) {
@@ -130,7 +137,6 @@ class Writer {
         break;
       }
       case "account-root":
-        if (d.args[1] === "shared") throw new Unwritable("account-root shared");
         head = ["account-root", ...d.args].join(" ");
         break;
       case "commodity":
@@ -138,10 +144,10 @@ class Writer {
         break;
       case "account":
       case "entity":
-        for (const line of d.lines)
-          if (line.kind === "property" && !PROPERTY_ORDER[d.kind]?.includes(line.key))
-            throw new Unwritable(`${d.kind} ${line.key}`);
         head = `${d.kind} ${d.args[0] ?? ""}${d.anchor ? ` %${anchorText(d.anchor)}` : ""}`;
+        break;
+      case "module":
+        head = `module ${d.args[0] ?? ""}${d.description === undefined ? "" : ` ${quote(d.description)}`}`;
         break;
       case "include":
         head = `include ${includePath(d.args[0] ?? "")}`;
@@ -149,7 +155,11 @@ class Writer {
       default:
         throw new Unwritable(d.kind);
     }
-    const lines = inOrder(d.lines, PROPERTY_ORDER[d.kind] ?? []);
+    const order = PROPERTY_ORDER[d.kind] ?? [];
+    for (const line of d.lines)
+      if (line.kind === "property" && !order.includes(line.key))
+        throw new Unwritable(`${d.kind} ${line.key}`);
+    const lines = inOrder(d.lines, order);
     return [trail(head, d.trailer), ...lines.map((l) => this.child(l, RECORD))];
   }
 
@@ -158,8 +168,8 @@ class Writer {
   private child(line: ItemChild, indent: string): string {
     if (line.kind === "note") return wholeLine(line.note, indent);
     if (line.children) throw new Unwritable(line.key);
-    // An alias is two tokens, a text and its side; other values run to the end of the line.
-    const written = line.key === "alias" ? line.value.split(/\s+/).join(" ") : value(line.value);
+    // Some values are a few tokens; the others run to the end of the line.
+    const written = TOKENS.has(line.key) ? this.tokens(line.key, line.value) : value(line.value);
     const text = line.value === "" ? line.key : `${line.key} ${written}`;
     return trail(`${indent}${text}`, line.trailer);
   }
@@ -179,7 +189,7 @@ class Writer {
           : `{${this.amount(p.cost.amount)}}`,
       );
     if (p.price) rest.push(this.price(p.price));
-    if (p.effective !== undefined) rest.push(`[${p.effective}]`);
+    if (p.effective !== undefined) rest.push(`[${timeOf(p.effective)}]`);
     if (p.anchor) rest.push(`%${anchorText(p.anchor)}`);
     rest.push(...p.refs.map(reference), ...p.tags.map(tag));
     const tail = rest.map((r) => ` ${r}`).join("");
@@ -192,13 +202,46 @@ class Writer {
 
   private postingChild(line: PostingChild): string {
     if (line.kind === "note") return wholeLine(line.note, CHILD);
-    if (line.kind !== "breakdown") throw new Unwritable(line.kind);
+    if (line.kind === "split") return trail(`${CHILD}${this.split(line)}`, line.trailer);
+    if (line.kind === "paid-by") return trail(`${CHILD}${paidBy(line)}`, line.trailer);
     return trail(this.breakdown(line), line.trailer);
+  }
+
+  /** `split @AMY *2 @BOB 500 -> Assets:Receivable:x`, or `split <table>`. */
+  private split(line: SplitLine): string {
+    const parts = ["split"];
+    if (line.table) parts.push(anchorText(line.table));
+    for (const m of line.members) {
+      const who = m.who === "self" ? "self" : reference(m.who);
+      if (m.weight === undefined) parts.push(who);
+      else if (m.times) parts.push(who, `*${this.bare(m.weight)}`);
+      else parts.push(who, this.bare(m.weight));
+    }
+    if (line.paidBy !== undefined) parts.push("paid-by", `@${line.paidBy}`);
+    if (line.into !== undefined) parts.push("->", line.into);
+    return parts.join(" ");
+  }
+
+  /**
+   * A value of a few tokens, with single spaces between them. A quoted token keeps its quotes; a
+   * `source` path is quoted as an `include` path is; references and a `share` ratio are canonical.
+   */
+  private tokens(key: string, text: string): string {
+    const parts = text.match(/"(?:[^"\\]|\\.)*"|\S+/g) ?? [];
+    return parts
+      .map((part, i) => {
+        if (key === "source" && i === 0)
+          return includePath(part.startsWith('"') ? unquote(part) : part);
+        if (part.startsWith("@") && key !== "alias") return reference(part.slice(1));
+        if (key === "share" && i === 1) return this.bare(part);
+        return part;
+      })
+      .join(" ");
   }
 
   private breakdown(b: BreakdownLine): string {
     if (b.name === "") throw new Unwritable("a breakdown line without a name");
-    const name = /;|\s\s|\t|^"/.test(b.name) ? quote(b.name) : b.name;
+    const name = /;|\s\s|\t|^["\s]|\s$/.test(b.name) ? quote(b.name) : b.name;
     if (b.figure === undefined) return `${CHILD}- ${name}`;
     return `${CHILD}- ${name}  ${this.figure(b.figure)}`;
   }
@@ -208,7 +251,7 @@ class Writer {
   /** `180 NTD`: the number in the ledger's marks, or the expression as written, then the code. */
   private amount(text: string): string {
     const a = parseAmount(text, this.format, this.aliases);
-    return `${a.expression ?? number(a.value, a.decimals, this.format)} ${a.commodity}`;
+    return `${a.expression ?? markedNumber(a.value, a.decimals, this.format)} ${a.commodity}`;
   }
 
   private price(p: PriceData): string {
@@ -236,13 +279,13 @@ class Writer {
 
   private figureValue(text: string): string {
     const v = parseFigureValue(text, this.format, this.aliases);
-    const n = number(v.value, v.decimals, this.format);
+    const n = markedNumber(v.value, v.decimals, this.format);
     return v.commodity === undefined ? n : `${n} ${v.commodity}`;
   }
 
   private bare(text: string): string {
     const n = parseNumber(text, this.format);
-    return n.expression ?? number(n.value, n.decimals, this.format);
+    return n.expression ?? markedNumber(n.value, n.decimals, this.format);
   }
 }
 
@@ -253,14 +296,18 @@ function aliasTable(commodities: readonly Commodity[]): AliasTable {
   return aliasTableOf(entries, (t) => codes.has(t)).table;
 }
 
-/** A decimal value in the ledger's marks, with group marks and the decimal places written. */
-function number(value: string, decimals: number, format: NumberFormat): string {
-  const negative = value.startsWith("-");
-  const [whole = "", fraction = ""] = (negative ? value.slice(1) : value).split(".");
-  const grouped =
-    format.groupMark === null ? whole : whole.replace(/\B(?=(\d{3})+$)/g, format.groupMark);
-  const places = fraction.padEnd(decimals, "0");
-  return `${negative ? "-" : ""}${grouped}${places ? `${format.decimalMark}${places}` : ""}`;
+/** A time as written, checked as the parser checks it; `effective=accounting` with both. */
+function timeOf(effective: string, accounting?: string): string {
+  for (const time of [effective, accounting]) {
+    const error = time === undefined ? undefined : timeTextError(time, false);
+    if (error !== undefined) throw new Unwritable(error);
+  }
+  return accounting === undefined ? effective : `${effective}=${accounting}`;
+}
+
+/** `paid-by @AMY -> Liabilities:Payable:x`. */
+function paidBy(line: PaidByLine): string {
+  return `paid-by ${reference(line.entity)}${line.into === undefined ? "" : ` -> ${line.into}`}`;
 }
 
 function trail(line: string, trailer: Note | undefined): string {
@@ -292,7 +339,8 @@ function wholeLine(n: Note, indent: string): string {
 }
 
 function note(n: Note): string {
-  return n.kind === "meta" ? `;; ${n.key}: ${value(n.value)}` : `; ${n.text}`;
+  if (n.kind === "comment") return n.text === "" ? ";" : `; ${n.text}`;
+  return n.value === "" ? `;; ${n.key}:` : `;; ${n.key}: ${value(n.value)}`;
 }
 
 /** Values are unquoted, unless they start with `"`, contain `;` or have leading or trailing spaces. */
@@ -329,7 +377,7 @@ function quote(text: string): string {
   return `"${text.replace(/["\\]/g, "\\$&")}"`;
 }
 
-/** A module or a period after an anchor is unsupported syntax, which has no canonical form. */
+/** A period after an anchor is unsupported syntax, which has no canonical form. */
 function anchorText(ref: AnchorRef): string {
   if (ref.module !== undefined) throw new Unwritable(`the module of #shared:${ref.module}:`);
   if (ref.period !== undefined) throw new Unwritable(`the period after ${ref.name}`);
@@ -346,9 +394,11 @@ function reference(text: string): string {
   return `@${text.startsWith("person:") ? text.slice("person:".length) : text}`;
 }
 
-/** `#travel`, never `#tag:travel`. */
+/** `#travel`, never `#tag:travel`; `#shared:<module>:<anchor>` names a group transaction. */
 function tag(t: TagData): string {
   if (t.scope !== undefined && UNSUPPORTED_SCOPES.has(t.scope))
     throw new Unwritable(`the tag scope ${t.scope}`);
-  return `#${t.scope === undefined || t.scope === "tag" ? "" : `${t.scope}:`}${anchorText(t.ref)}`;
+  const { module, ...ref } = t.ref;
+  const anchor = module === undefined ? anchorText(ref) : `${module}:${anchorText(ref)}`;
+  return `#${t.scope === undefined || t.scope === "tag" ? "" : `${t.scope}:`}${anchor}`;
 }

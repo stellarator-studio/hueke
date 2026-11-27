@@ -61,6 +61,6 @@ export function timeText(value: TimeValue, timezone: string): string {
   if (value.timezone === timezone || value.literal.includes("[")) return value.literal;
   return value.literal
     .split("..")
-    .map((point) => (point === "" ? point : `${point}[${value.timezone}]`))
+    .map((point) => `${point}[${value.timezone}]`)
     .join("..");
 }

@@ -1,6 +1,8 @@
 // Source positions, text patches and diagnostics shared by the parser, the Raw model and the
 // engine.
 
+import type { Code } from "./diagnostics.js";
+
 /** Logical path of a source file; given by the adapter and used as the ModuleData key. */
 export type SourcePath = string;
 
@@ -22,12 +24,12 @@ export interface TextPatch {
   readonly start: number;
   readonly end: number;
   readonly text: string;
-  /** The text being replaced; the platform refuses the patch when the file no longer matches. */
+  /** The text being replaced, as parsed; how the platform checks the file is in docs/core/ledger.md. */
   readonly expect: string;
 }
 
 export interface Diagnostic {
-  readonly code: string; // e.g. "txn.unbalanced"
+  readonly code: Code; // e.g. "txn.unbalanced"
   readonly severity: "error" | "warning" | "info";
   readonly message: string;
   readonly source?: SourcePath; // where `span` is

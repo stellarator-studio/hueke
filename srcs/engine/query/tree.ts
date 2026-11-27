@@ -3,7 +3,7 @@
 // under the merged root (docs/core/accounts.md, "Combined income and expense").
 
 import type { Hueke } from "../hueke.js";
-import { inAccount } from "../../data/model/account.js";
+import { inAccount, isPnl } from "../../data/model/account.js";
 import { compareText } from "../../data/model/order.js";
 import type { Amount, Id, Posting } from "../../data/model/types.js";
 import { add, decimal, rational, ZERO, type Rational } from "../../data/values/decimal.js";
@@ -23,14 +23,11 @@ export interface RegisterRow extends AccountTreeRow {
 export function mergedPnlAccount(hueke: Hueke): (account: Id) => Id {
   const merged = hueke.settings.incomeExpenseRoot;
   if (merged === undefined) return (account) => account;
-  const types = new Map(hueke.roots.map((r) => [r.name, r.type]));
+  const roots = new Map(hueke.roots.map((r) => [r.name, r]));
   return (account) => {
+    if (!isPnl(roots, account)) return account;
     const colon = account.indexOf(":");
-    const root = colon < 0 ? account : account.slice(0, colon);
-    const type = types.get(root);
-    return type === "income" || type === "expense"
-      ? merged + (colon < 0 ? "" : account.slice(colon))
-      : account;
+    return merged + (colon < 0 ? "" : account.slice(colon));
   };
 }
 

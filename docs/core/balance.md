@@ -28,11 +28,11 @@ Reconciliation has no record of its own. It is made of three things:
 | Field | Meaning |
 | --- | --- |
 | `source`, `span`, `origin` | Where it was written and its Raw record. |
-| `account` | The account asserted. Its sub-accounts are included. |
+| `account` | The account asserted. |
 | `entity` | The entity the assertion is limited to, if written (see "Entities in Balance assertions"). |
-| `effective` | The point asserted (see [time.md](time.md), "Points and periods"). Always one day. |
+| `effective` | The point asserted. |
 | `accounting` | The accounting time written, if any; used only for the transaction a `pad` generates. |
-| `amount` | The asserted balance, in one commodity. Only that commodity is asserted. |
+| `amount` | The asserted balance, in one commodity. |
 | `mode` | `hard` or `pad`. |
 | `pad` | The padding written, on the asserted account, signed, in the asserted commodity; absent when not written. |
 | `padPrice` | The total price of the padding, across commodities, if written. |
@@ -49,8 +49,8 @@ Reconciliation has no record of its own. It is made of three things:
 | `opening` | The balance at `after`, in the view's commodity. |
 | `postings` | The IDs of the account's postings in the view's commodity in the period, in effective order. |
 | `closing` | The balance at `until`, in the view's commodity. |
-| `uncleared` | The IDs of the account's postings in the view's commodity with status `none` up to `until`, earlier periods included. |
-| `asserted` | The amount of the Balance at `until` in the view's commodity, if one sits there. |
+| `uncleared` | The IDs of the account's postings in the view's commodity with status `none` up to `until`. |
+| `asserted` | The amount of the Balance at `until` in the view's commodity, if one sits there; of the first in source position when several do. |
 | `difference` | Recorded minus asserted: `closing − asserted`, when there is an assertion. |
 
 ## Behavior
@@ -81,12 +81,13 @@ The default. The computed balance must equal `amount`, within the tolerance.
 
 Status: `implemented`
 
-- The generated transaction has the Balance's effective time as its effective time, the Balance's accounting time as its accounting time when one is written, otherwise the effective time, and the tag `system:balance`. Its postings inherit the effective time, which is one day, so they always satisfy the rule for a posting's effective time (see [time.md](time.md), "Time axes"). The asserted account gets the padding, priced at `padPrice` when one is written; the counter-account gets the negated padding, or the negated `padPrice`.
+- The generated transaction has the Balance's effective time as its effective time, the Balance's accounting time as its accounting time when one is written, otherwise the effective time, and the tag `system:balance`. The asserted account gets the padding, priced at `padPrice` when one is written; the counter-account gets the negated padding, or the negated `padPrice`.
 - **Padding not written**: padding = `amount` − recorded balance. A difference within the tolerance generates nothing.
-- **Padding written**: recorded balance + padding must equal `amount` within the tolerance, otherwise `balance.mismatch` and nothing is generated; its difference is recorded balance + padding − `amount`. If an earlier entry is later corrected, the assertion fails loudly instead of silently absorbing the difference. Padding of zero generates nothing.
+- **Padding written**: recorded balance + padding must equal `amount` within the tolerance, otherwise `balance.mismatch` and nothing is generated; its difference is recorded balance + padding − `amount`. Padding of zero generates nothing.
 - A pad fills only the asserted commodity. Written padding in another commodity is `balance.pad-commodity`, and nothing is generated. `padPrice` may be in another commodity. The generated postings are checked against their accounts' `allow`, `deny` and `active`, like any posting (see [accounts.md](accounts.md)). [specified]
 - The counter-account is, in this order: the Balance's `padAccount`; the asserted account's `padAccount`, declared or inherited from an obligation account (see [accounts.md](accounts.md), "Obligation and pad settings"); the ledger's `pad-account`. With none, `balance.missing-pad-account` and nothing is generated.
-- The generated postings have status `none`. The transaction is a system-generated one (see [transactions.md](transactions.md), "System-generated transactions"). Later Balances see it.
+- The generated postings have status `none`. The transaction is a system-generated one (see [transactions.md](transactions.md), "System-generated transactions").
+- A pad that fails several of the checks above and in "Obligations in Balance assertions" reports only the first, in this order: `balance.pad-needs-amount`, `balance.ambiguous`, `balance.pad-commodity`, `balance.missing-pad-account`. Such a pad takes no part in the conflicts of "Point-by-point expansion".
 
 ### Point-by-point expansion
 
@@ -118,10 +119,9 @@ Status: `implemented`
 Obligations are checked and closed with Balances (see [obligations.md](obligations.md), "Settling an obligation").
 
 - A Balance on an obligation account or an obligation asserts whole obligations; an entity never narrows it.
-- Only a pad on one obligation may write `@<entity>`: it asserts the whole obligation, and puts the entity on the posting it generates there, to say who the write-off is with. Any other Balance on an obligation account or inside one with an entity, such as a `hard` Balance or one on the obligation account itself, is `balance.obligation-entity` (error), and the Balance is not loaded.
-- A pad on an obligation account, an obligation, or an account inside one must write its padding. Without it, the pad would quietly cover a repayment left unrecorded, so it is `balance.pad-needs-amount` (error), and nothing is generated.
-- A pad must close one obligation. On the obligation account itself, it is `balance.ambiguous` (error), and nothing is generated.
-- When both apply, only `balance.pad-needs-amount` is reported.
+- Only a pad on one obligation may write `@<entity>`: it asserts the whole obligation, and puts the entity on the posting it generates there, to say who the write-off is with. Any other Balance on an obligation account or inside one with an entity, such as a `hard` Balance or one on the obligation account itself, is `balance.obligation-entity`, and the Balance is not loaded.
+- A pad on an obligation account, an obligation, or an account inside one must write its padding; otherwise `balance.pad-needs-amount`, and nothing is generated.
+- A pad must close one obligation. On the obligation account itself, it is `balance.ambiguous`, and nothing is generated.
 - The generated posting on the obligation is a repayment or a lending by its sign, like any posting.
 
 ### Shared accounts in Balance assertions
@@ -130,7 +130,7 @@ Status: `implemented`
 
 A shared account holds the owner's position in a group ledger, and is checked and closed with Balances (see [group-ledgers.md](group-ledgers.md), "Closing a shared account").
 
-- A pad on a shared account must write its padding; otherwise `balance.pad-needs-amount` (error), and nothing is generated.
+- A pad on a shared account must write its padding; otherwise `balance.pad-needs-amount`, and nothing is generated.
 - Its counter-account follows the usual order, starting with the shared account's own `pad-account`.
 
 ### Reconciliation view
@@ -142,13 +142,12 @@ The view is a statement for one commodity: opening balance, plus the period's po
 - There is one view per commodity that the account, sub-accounts included, has a posting in up to `at`, or that a Balance on the account asserts up to `at`. Views are sorted by commodity.
 - Each commodity has its own period: `after` is the point of the account's latest Balance in that commodity strictly before `at`. Without one, the period starts at the beginning of the ledger. A Balance in another commodity does not start a period.
 - Only Balances on exactly this account count, not those on its sub-accounts, nor those with an entity. Postings of sub-accounts are included.
-- It always uses the effective axis, and counts only `occurred` postings. A running balance is the presentation layer's job.
+- It always uses the effective axis, and counts only `occurred` postings.
 - `uncleared` covers the whole ledger up to `at`, because postings left unchecked in earlier periods carry over.
-- Reconciling is: mark postings cleared one by one, then write a Balance at the statement's point.
 
 ## API
 
-- `reconcile(ledger, { account, at })` returns the account's reconciliation views, one per commodity, `at` being a time (see [time.md](time.md), "Times given to the API"). The list is empty when the account has nothing in any commodity up to `at`. It throws when `at` is rejected (see [time.md](time.md), "Times given to the API").
+- `reconcile(ledger, { account, at })` returns the account's reconciliation views, one per commodity, `at` being a time (see [time.md](time.md), "Times given to the API"). The list is empty when the account has nothing in any commodity up to `at`. It throws before initialization, and when `at` is rejected.
 - Balances themselves are in the ledger's `balances`; their failures come from `check` (see [ledger.md](ledger.md)).
 
 ## Examples

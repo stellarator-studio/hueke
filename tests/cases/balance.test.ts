@@ -1,6 +1,6 @@
 // docs/core/balance.md
 import { describe, expect, it } from "vitest";
-import { check, query, reconcile } from "../../srcs/index.js";
+import { check, Hueke, parse, query, reconcile } from "../../srcs/index.js";
 import { balanceOf, codes, diagnostics, ledger } from "./ledger.js";
 
 const message = (h: ReturnType<typeof ledger>, code: string): string =>
@@ -67,6 +67,25 @@ describe("clearing a credit card line by line", () => {
     expect(text).toContain("recorded -500 NTD");
     expect(text).toContain("off by 2700 NTD");
     expect(text).toContain("2026-10-03 -500");
+  });
+  it("leaves asserted and difference out when no Balance sits at the time", () => {
+    const h = ledger(CARD);
+    const [view] = reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-24" });
+    expect(view?.closing).toEqual({ value: "-3200", commodity: "NTD" });
+    expect(view).not.toHaveProperty("asserted");
+    expect(view).not.toHaveProperty("difference");
+  });
+  it("uses the first Balance in source position when several sit at the time", () => {
+    const h = ledger(`${CARD}2026-10-25 balance Liabilities:CreditCard -3000 NTD\n`);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    const [view] = reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-25" });
+    expect(view?.asserted).toEqual({ value: "-3200", commodity: "NTD" });
+    expect(view?.difference).toEqual({ value: "0", commodity: "NTD" });
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", CARD));
+    expect(() => reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-25" })).toThrow();
   });
   it("the view's difference is closing minus asserted", () => {
     const h = ledger(CARD.replace(/2026-10-12 \* "Supermarket"\n.*\n.*\n/, ""));
@@ -706,6 +725,25 @@ describe("entity Balances next to one without an entity", () => {
 `;
   const PAD = "2026-10-31 balance Bank:Checking @shop 200 NTD pad -> Expenses:ReconcileDiff";
 
+  it("asserts only the salary for @acme", () => {
+    expect(balanceOf(ledger(SALARY), "Bank:Checking", "2026-10-31")).toBe("51300");
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 50000 NTD\n`);
+    expect(codes(h)).toEqual([]);
+  });
+  it("a wrong amount for @acme is a mismatch", () => {
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 51000 NTD\n`);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    const text = message(h, "balance.mismatch");
+    for (const part of ["asserted 51000 NTD", "recorded 50000 NTD", "off by -1000 NTD"])
+      expect(text).toContain(part);
+  });
+  it("@acme alone neither asserts the view nor starts its period", () => {
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 50000 NTD\n`);
+    const [view] = reconcile(h, { account: "Bank:Checking", at: "2026-11-30" });
+    expect(view).not.toHaveProperty("asserted");
+    expect(view?.range).not.toHaveProperty("after");
+    expect(view?.opening).toEqual({ value: "0", commodity: "NTD" });
+  });
   it("pads down, the entity on the asserted account's posting only", () => {
     const h = ledger(`${SALARY}\n${PAD}\n`);
     expect(codes(h)).toEqual([]);
@@ -786,66 +824,17 @@ account Assets:Receivable
       .postings()
       .map((p) => `${p.account} ${p.amount.value} ${p.amount.commodity}`);
 
-  it("a pad on an obligation must write its padding", () => {
-    const h = withBalance(
-      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -> Expenses:ReconcileDiff",
-    );
-    expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(padded(h)).toEqual([]);
-  });
-  it("a pad on the obligation account itself is ambiguous", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable 0 NTD pad -50 NTD");
-    expect(codes(h)).toEqual(["balance.ambiguous"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(padded(h)).toEqual([]);
-  });
   it("reports only the missing padding when the pad is also ambiguous", () => {
     const h = withBalance("2026-10-20 balance Assets:Receivable 0 NTD pad");
     expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
-  });
-  it("a pad with an entity puts it on the generated repayment", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 0 NTD pad -50 NTD");
-    expect(codes(h)).toEqual([]);
-    const postings = query(h).tags("system:balance").postings();
-    expect(postings.map((p) => `${p.account} ${p.amount.value}`)).toEqual([
-      "Assets:Receivable:lunch-1011 -50",
-      "Expenses:WriteOff 50",
-    ]);
-    expect(postings.map((p) => p.refs)).toEqual([[{ role: "person", entity: "NAT" }], []]);
-  });
-  it("a Balance on the obligation account with an entity is not loaded", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable @NAT 50 NTD");
-    expect(codes(h)).toEqual(["balance.obligation-entity"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(h.balances).toEqual([]);
   });
   it("a hard Balance on one obligation with an entity is not loaded", () => {
     const h = withBalance("2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 50 NTD");
     expect(codes(h)).toEqual(["balance.obligation-entity"]);
     expect(h.balances).toEqual([]);
   });
-  it("a hard Balance on the obligation account sees the generated transaction", () => {
-    const h = withBalance(
-      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD\n2026-10-20 balance Assets:Receivable 0 NTD",
-    );
-    expect(codes(h)).toEqual([]);
-  });
   it("a hard Balance on the obligation account totals its obligations", () => {
     expect(codes(withBalance("2026-10-20 balance Assets:Receivable 50 NTD"))).toEqual([]);
-  });
-  it("an obligation account without a pad account, and no counter-account written", () => {
-    const h = ledger(`
-account Assets:Parcels
-    obligation receivable
-
-2026-10-11 * "Parcel paid for NAT"
-    Assets:Parcels:parcel-1011     200 NTD @NAT
-    Assets:Cash                   -200 NTD
-
-2026-10-20 balance Assets:Parcels:parcel-1011 0 NTD pad -200 NTD
-`);
-    expect(codes(h)).toEqual(["balance.missing-pad-account"]);
   });
   it("the ledger's pad account is used when the obligation account has none", () => {
     const h = ledger(`

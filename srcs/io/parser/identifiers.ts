@@ -19,7 +19,7 @@ const SCOPE = /^[a-z-]+$/;
 const ALIAS_BAD = /[\s0-9;",%#^@*×[\]{}=()+/]/u;
 
 export function accountError(name: string): string | undefined {
-  if (/[\s;",]/.test(name) || /^[%#^@]/.test(name)) return `"${name}" is not an account name`;
+  if (/[\s;",[\]{}]/.test(name) || /^[%#^@]/.test(name)) return `"${name}" is not an account name`;
   const segments = name.split(":");
   if (segments.some((s) => s === "")) return `"${name}" has an empty segment`;
   return rootError(segments[0] ?? "");

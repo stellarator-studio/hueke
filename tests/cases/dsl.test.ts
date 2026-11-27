@@ -78,6 +78,23 @@ describe("token order", () => {
   });
 });
 
+describe("parts out of their place on a posting", () => {
+  const posting = (line: string) => ledger(`2026-10-12 * "x"\n    ${line}\n    Assets:Cash\n`);
+  it.each([
+    ["an anchor before the amount", "Expenses:Food %a 1 NTD"],
+    ["a price before the cost", "Assets:Brokerage  -5 AAPL @ 170 USD {150 USD}"],
+  ])("%s is parse.syntax", (_, line) => {
+    const h = posting(line);
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(h.transactions).toEqual([]);
+  });
+  it("an anchor after a tag is parse.token-order", () => {
+    const h = posting("Expenses:Food  1 NTD #t %a");
+    expect(codes(h)).toEqual(["parse.token-order"]);
+    expect(h.transactions).toEqual([]);
+  });
+});
+
 describe("once-only parts and line breaks", () => {
   it.each([
     ["a second anchor", '2026-10-12 * %a %b "Lunch"'],
@@ -714,6 +731,16 @@ describe("header marks", () => {
     ]);
     expect(h.transactions[4]?.tags.map((t) => t.ref.name)).toEqual(["travel"]);
   });
+  it("takes one mark on a header", () => {
+    const h = ledger('2026-10-15 * ! "Two marks"\n    Expenses:Other  100 NTD\n    Assets:Cash\n');
+    expect(codes(h)).toEqual(["parse.token-order"]);
+    expect(h.transactions).toEqual([]);
+  });
+  it("marks a posting only with *", () => {
+    const h = ledger('2026-10-14 "Withdrawal"\n    ! Assets:Cash  1000 NTD\n    Bank:Checking\n');
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(h.transactions).toEqual([]);
+  });
 });
 
 describe("Balance times", () => {
@@ -798,6 +825,7 @@ entity NAT
       "a pad account that is not an account",
       "account Bank:Checking\n    pad-account Expenses::A\n",
     ],
+    ["a pad account with a bracket", "account Bank:Checking\n    pad-account Expenses:A[b]\n"],
     ["an entity starting with a digit", "entity 1NAT\n"],
     ["an entity with a dot", "entity N.AT\n"],
     ["an entity without an ID", "entity\n"],
@@ -808,6 +836,19 @@ entity NAT
     expect(h.entities).toEqual([]);
     expect(h.balances).toEqual([]);
   });
+  it.each([
+    ["the group account", "map Pay:Card[1] -> Liabilities:Card"],
+    ["the account it maps to", "map Pay:Card -> Liabilities:Card[1]"],
+  ])(
+    "reject a map on a shared account with a bracket in %s, and the block is not loaded",
+    (_, line) => {
+      const h = ledger(
+        `account-root Shared shared\naccount Shared:trip\n    source trip.hueke as trip\n    self @ME\n    ${line}\n`,
+      );
+      expect(codes(h)).toEqual(["parse.syntax"]);
+      expect(h.accounts.some((a) => a.id === "Shared:trip")).toBe(false);
+    },
+  );
   it.each(["display-name A", "obligation payable", "pad-account Expenses:A"])(
     "reject %s written twice",
     (line) => {
@@ -844,10 +885,7 @@ entity NAT
 
 describe("properties that may repeat", () => {
   it.each([
-    [
-      "share on a transaction",
-      '2026-10-12 "x"\n    share @NAT\n    share @AMY\n    Expenses:Food  2 NTD\n    Assets:Cash\n',
-    ],
+    ["share on a transaction", '2026-10-12 %x "x"\n    share @NAT 1\n    share @AMY 2\n'],
     ["from on a schedule", 'schedule %rent "Rent"\n    from 2026-01\n    from 2026-07\n'],
     [
       "active, cap and minimum on a rule",
@@ -857,8 +895,9 @@ describe("properties that may repeat", () => {
     ],
     [
       "rate, fixed and rounding once in each segment of a rule",
-      "rule %dining\n    active 2026-01..2026-06\n    rate 2%\n    fixed 5 NTD\n    rounding floor\n" +
-        "    active 2026-07..\n    rate 3%\n    fixed 15 NTD\n    rounding floor\n",
+      "rule %dining\n    active 2026-01..2026-03\n    rate 2%\n    rounding down\n" +
+        "    active 2026-04..2026-06\n    rate 3%\n    rounding per month half-up\n" +
+        "    active 2026-07..2026-09\n    fixed 5 NTD\n    active 2026-10..\n    fixed 15 NTD\n",
     ],
   ])("accepts %s, as reserved syntax", (_, text) => {
     expect(codes(ledger(text))).toEqual(["syntax.unsupported"]);
@@ -1110,6 +1149,57 @@ describe("commodity display names and formats", () => {
   });
 });
 
+describe("strings", () => {
+  it("are unterminated with a backslash before any other character", () => {
+    const h = ledger('2026-10-12 "C:\\path"\n    Expenses:Food  1 NTD\n    Assets:Cash\n');
+    expect(codes(h)).toEqual(["parse.unterminated-string"]);
+    expect(h.transactions).toEqual([]);
+  });
+});
+
+describe("account roots", () => {
+  it("names every type in the error", () => {
+    const [d] = parse("main.hueke", "account-root Bank\n").diagnostics;
+    expect(d?.code).toBe("parse.syntax");
+    for (const type of ["asset", "liability", "equity", "income", "expense", "shared"])
+      expect(d?.message).toContain(type);
+  });
+});
+
+describe("splits", () => {
+  it("reads the examples into split and paid-by lines", () => {
+    const data = parse(
+      "main.hueke",
+      `2026-10-13 * "Dinner"
+    Expenses:Food   1200 NTD
+        split @AMY @BOB -> Assets:Receivable:dinner-1013
+    Assets:Cash    -1200 NTD
+
+2026-10-12 * "Lunch, AMY paid"
+    Expenses:Food   180 NTD
+        paid-by @AMY -> Liabilities:Payable:lunch-1012
+`,
+    );
+    expect(data.diagnostics).toEqual([]);
+    const lines = data.items.flatMap((i) =>
+      i.kind === "transaction" ? i.postings.flatMap((p) => p.lines) : [],
+    );
+    expect(lines).toMatchObject([
+      {
+        kind: "split",
+        members: [
+          { who: "AMY", times: false },
+          { who: "BOB", times: false },
+        ],
+        into: "Assets:Receivable:dinner-1013",
+      },
+      { kind: "paid-by", entity: "AMY", into: "Liabilities:Payable:lunch-1012" },
+    ]);
+    expect(lines[0]).not.toHaveProperty("table");
+    expect(lines[0]).not.toHaveProperty("paidBy");
+  });
+});
+
 describe("group ledgers and shared accounts", () => {
   const SHARED_ACCOUNT = "account-root Shared shared\naccount Shared:trip\n";
   it("reads a module declaration and its shares", () => {
@@ -1160,6 +1250,7 @@ describe("group ledgers and shared accounts", () => {
     ["self with two entities", `${SHARED_ACCOUNT}    self @AMY @BOB\n`],
     ["map without ->", `${SHARED_ACCOUNT}    map Pay Assets:Cash\n`],
     ["map from an entity to an account", `${SHARED_ACCOUNT}    map @AMY -> Assets:Cash\n`],
+    ["map from an account with a bracket", `${SHARED_ACCOUNT}    map Pay[x] -> Assets:Cash\n`],
     [
       "map commodity with a code that is not one",
       `${SHARED_ACCOUNT}    map commodity 1NTD -> NTD\n`,

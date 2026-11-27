@@ -1,6 +1,6 @@
 // The derived model: what init() builds from the Raw model. Inheritance, name resolution and
 // expansion are applied; system-generated records exist only here. Each record points back to the
-// Raw record it came from through `origin`. Fields of later features are added with them.
+// Raw record it came from through `origin`.
 
 import type { AnchorRef, BalanceData, PostingData, TransactionData } from "../raw/model.js";
 import type { SourcePath, SourceSpan } from "../source/source.js";

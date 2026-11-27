@@ -12,7 +12,7 @@ import { includedPath, sourceLine, sourcePath } from "../../data/raw/include.js"
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { DECLARATIONS } from "./declarations.js";
 import type { SourcedItem } from "./shared.js";
-import { supported } from "./unsupported.js";
+import { isSupported, supported } from "./unsupported.js";
 
 /** A group ledger that a shared account refers to. */
 export interface Referenced {
@@ -48,7 +48,8 @@ export function collectModules(
   out: Diagnostic[],
 ): Modules {
   const rootModule = data.get(root);
-  const [first] = rootModule?.items ?? [];
+  if (!rootModule) throw new Error(`${root} is not loaded`);
+  const [first] = rootModule.items;
   const standalone = first?.kind === "module" ? first : undefined;
   const result: Modules = {
     ledger: [],
@@ -57,7 +58,6 @@ export function collectModules(
     groups: [],
     ...(standalone && { standalone }),
   };
-  if (!rootModule) return result;
 
   // The group ledgers the root's shared accounts refer to, each with its accounts.
   const referred = new Map<SourcePath, { account: Id; item: DeclarationData }[]>();
@@ -89,8 +89,8 @@ export function collectModules(
     // Only the root reaches here with a `module` declaration: an included module with one is
     // not visited. A root that starts with one holds only what a group ledger may hold.
     const own = path === root && standalone !== undefined;
-    const items = own ? allowedItems(module.items.slice(1), path, out) : module.items;
-    for (const { item, dropped } of supported(items, path, out, own)) {
+    const records = own ? groupLedgerItems(module, path, out) : supported(module.items, path, out);
+    for (const { item, dropped } of records) {
       if (item.kind === "module") {
         out.push(
           diagnostic(
@@ -188,7 +188,8 @@ function sharedAccounts(
   const seen = new Set<Id>();
   const found = [];
   for (const item of module.items) {
-    if (item.kind !== "account") continue;
+    // An account dropped as unsupported refers to nothing.
+    if (item.kind !== "account" || !isSupported(item)) continue;
     const account = item.args[0] ?? "";
     if (seen.has(account)) continue;
     seen.add(account);
@@ -224,15 +225,21 @@ function referencedModule(
     );
     return undefined;
   }
-  const items: SourcedItem[] = [];
-  for (const { item, dropped } of supported(
-    allowedItems(module.items.slice(1), path, out),
-    path,
-    out,
-    true,
-  ))
-    items.push({ item, source: path, ...(dropped && { dropped }) });
+  const items: SourcedItem[] = groupLedgerItems(module, path, out).map(({ item, dropped }) => ({
+    item,
+    source: path,
+    ...(dropped && { dropped }),
+  }));
   return { account, path, declaration: first, items };
+}
+
+/** The supported records after a group ledger's `module` declaration that it may hold. */
+function groupLedgerItems(
+  module: ModuleData,
+  path: SourcePath,
+  out: Diagnostic[],
+): { item: ItemData; dropped?: true }[] {
+  return supported(allowedItems(module.items.slice(1), path, out), path, out, true);
 }
 
 /** The records after a group ledger's `module` declaration that it may hold; reports the others. */

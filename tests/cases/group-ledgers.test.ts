@@ -1,7 +1,7 @@
 // docs/core/group-ledgers.md
 import { describe, expect, it } from "vitest";
-import { balance, query } from "../../srcs/index.js";
-import type { Hueke, Transaction } from "../../srcs/index.js";
+import { balance, Hueke, query } from "../../srcs/index.js";
+import type { Transaction } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, modules, rows } from "./ledger.js";
 
 const GROUP = `module shared "Tokyo trip"
@@ -326,6 +326,19 @@ describe("actual payments", () => {
     const h = trip(`${OPEN}${PAID.replace("#shared:tokyo-trip:hotel", tag)}`);
     expect(codes(h)).toContain("tag.wrong-target");
   });
+  it("cannot name a transaction of a group ledger that does not convert", () => {
+    const h = trip(`${OPEN.replace("self @SUBANG", "self @CAROL")}${PAID}`);
+    expect(codes(h)).toEqual(["shared.unknown-module", "tag.wrong-target"]);
+    expect(h.transactions.find((t) => t.description === "Hotel")?.tags).toEqual([]);
+  });
+  it("is not checked for its amounts when its group transaction has a member money without a member", () => {
+    const group = GROUP.replace(
+      "Pay:Card          -10000 NTD @SUBANG",
+      "Pay:Card          -10000 NTD",
+    );
+    const h = trip(`${OPEN}${PAID.replaceAll("10000 NTD", "9000 NTD")}`, group);
+    expect(codes(h)).toEqual(["shared.missing-member"]);
+  });
   it("stands on a transaction header only", () => {
     const h = trip(
       `${OPEN}\n2026-10-18 * "Hotel"\n    Shared:tokyo-trip  10000 NTD  #shared:tokyo-trip:hotel\n    Liabilities:Card\n`,
@@ -358,6 +371,13 @@ account-root Other shared
     expect(converted(late)).toEqual([]);
     const twice = trip(OPEN, `${GROUP}\nmodule shared "Other"\n`);
     expect(codes(twice)).toEqual(["module.missing-declaration"]);
+  });
+  it("reports a merged root that is already an account root, in the group ledger", () => {
+    const h = trip(OPEN, `${GROUP}\noption income-expense on Expenses\n`);
+    expect(codes(h)).toEqual(["option.invalid-root"]);
+    expect(diagnostics(h, "option.invalid-root").map((d) => d.source)).toEqual([
+      "trips/tokyo.hueke",
+    ]);
   });
   it("takes the ledger's settings it does not write", () => {
     const h = trip(OPEN, GROUP.replace("option timezone Asia/Taipei\n", ""));
@@ -421,12 +441,30 @@ account-root Other shared
     ["amounts beyond the posting", "split @AMY 4000 @SUBANG", "split.exceeds"],
     ["ratios of zero", "split @AMY *0 @SUBANG *0", "split.zero-ratio"],
     ["self", "split self @AMY", "shared.invalid-split"],
+    ["a ratio written as an expression", "split @SUBANG @AMY *(2)", "parse.invalid-number"],
   ])("falls back to the default ratios on %s", (_, split, code) => {
     const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", split));
     expect(codes(h)).toEqual([code]);
     expect(converted(h)[1]).toBe(
       "shared:tokyo-trip:dinner: Expenses:Travel:Food 1000, Assets:Cash -3000, Shared:tokyo-trip 2000",
     );
+  });
+  it("shares the amount filled in for a posting whose amount is omitted", () => {
+    const h = trip(OPEN, GROUP.replace("Expenses:Food   3000 NTD", "Expenses:Food"));
+    expect(codes(h)).toEqual([]);
+    expect(converted(h)[1]).toBe(
+      "shared:tokyo-trip:dinner: Expenses:Travel:Food 1500, Assets:Cash -3000, Shared:tokyo-trip 1500",
+    );
+  });
+  it("leaves out a member whose ratio is written as an expression", () => {
+    const h = trip(OPEN, GROUP.replace("share @AMY 1", "share @AMY (1/3)"));
+    expect(diagnostics(h, "parse.invalid-number").map((d) => d.source)).toEqual([
+      "trips/tokyo.hueke",
+    ]);
+    expect(h.groups[0]?.shares.map((m) => m.entity)).toEqual(["SUBANG", "BOB"]);
+    // AMY's payment for the taxi now names someone not a member.
+    expect(codes(h)).toContain("shared.unknown-member");
+    expect(h.transactions.map((t) => t.id)).not.toContain("shared:tokyo-trip:taxi");
   });
   it("does not convert a split naming someone not a member", () => {
     const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", "split @SUBANG @CAROL"));
@@ -483,6 +521,11 @@ describe("shared accounts", () => {
   it("reports source, self and map on other accounts", () => {
     const h = trip(`${OPEN}\naccount Assets:Wallet\n    self @SUBANG\n    map A -> B\n`);
     expect(codes(h)).toEqual(["shared.wrong-account"]);
+  });
+  it("reports source on another account", () => {
+    const h = trip(`${OPEN}\naccount Assets:Wallet\n    source trips/tokyo.hueke as wallet\n`);
+    expect(codes(h)).toEqual(["shared.wrong-account"]);
+    expect(h.accounts.find((a) => a.id === "Assets:Wallet")?.shared).toBeUndefined();
   });
   it("needs a loaded group ledger", () => {
     const h = modules({ "main.hueke": OPEN });
@@ -611,6 +654,28 @@ describe("shared accounts", () => {
       .find((t) => t.id === "shared:tokyo-trip:hotel")
       ?.postings.find((p) => p.account === "Liabilities:Card");
     expect(card?.effective.localDate).toBe("2026-10-25");
+  });
+  it("balances on the shared account by commodity code, comparing code points", () => {
+    const h = trip(
+      OPEN,
+      `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @AMY
+    Pay:Cash        -30 B @AMY
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const gifts = h.transactions.find((t) => t.id === "shared:tokyo-trip:gifts");
+    expect(
+      gifts?.postings.map((p) => `${p.account} ${p.amount.value} ${p.amount.commodity}`),
+    ).toEqual([
+      "Expenses:Travel:Gifts 10 a",
+      "Expenses:Travel:Gifts 10 B",
+      "Shared:tokyo-trip -10 B",
+      "Shared:tokyo-trip -10 a",
+    ]);
   });
 });
 

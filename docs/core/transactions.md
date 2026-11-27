@@ -19,9 +19,7 @@ A **transaction** records one event; its **postings** change the balances of acc
 
 ## Concepts
 
-Posting amounts are signed: debit positive, credit negative. Breakdown lines are, for example, the items on a receipt.
-
-Each transaction has an **occurrence** (did it happen?) and each posting a **status** (has it been checked against a statement?).
+Posting amounts are signed: debit positive, credit negative.
 
 **Transaction**
 
@@ -29,12 +27,12 @@ Each transaction has an **occurrence** (did it happen?) and each posting a **sta
 | --- | --- |
 | `id` | Its ID (see [ledger.md](ledger.md), "IDs"). |
 | `source` | The module it was written in; for a generated transaction, the module of the record that generated it. |
-| `span` | The place it was written; absent on generated transactions. |
+| `span` | The place it was written; absent on generated transactions, except converted ones (see "System-generated transactions"). |
 | `origin` | The Raw record it came from; absent on generated transactions. |
 | `effective` | The time at the start of the header. |
 | `accounting` | The accounting time; the effective time when not written. |
 | `description` | The quoted description, if any. |
-| `occurrence` | `occurred` (default), `planned` or `cancelled`. |
+| `occurrence` | Whether it happened (see "Status and occurrence"). |
 | `status` | `none` (default) or `cleared`: the default for its postings. |
 | `primaryTag` | The key of the anchor after `^`, if any, such as `travel` or `shared:tokyo-trip`: what the transaction is mainly about. |
 | `primaryTarget` | The ID of the record the primary tag names, if one defines it (see [anchors.md](anchors.md)). |
@@ -113,10 +111,12 @@ Status: `implemented`
 
 Status: `implemented`
 
-| Field | Question | Values | Written |
-| --- | --- | --- | --- |
-| `occurrence` | Did it happen? | `occurred` (default), `planned`, `cancelled` | `!` (planned) or `#` (cancelled) after the header's time |
-| `status` | Has it been checked against a statement? | `none` (default), `cleared` | `*` after the header's time, or `*` at the start of a posting line |
+| Field | Question | Values |
+| --- | --- | --- |
+| `occurrence` | Did it happen? | `occurred` (default), `planned`, `cancelled` |
+| `status` | Has it been checked against a statement? | `none` (default), `cleared` |
+
+How they are written is in [../dsl/records.md](../dsl/records.md), "Transaction headers" and "Postings".
 
 - Only `occurred` transactions count toward balances. `planned` and `cancelled` ones are kept but never counted.
 - For `occurred` postings, `none` and `cleared` count exactly the same; `cleared` only records that the user has checked the posting.
@@ -136,7 +136,8 @@ A transaction with postings must balance.
 
 - Without prices, k = 1, so a whole-number currency must balance exactly. Each price conversion allows one more half unit of rounding.
 - A transaction that does not balance is `txn.unbalanced`; the message lists each commodity's sum. Its postings still count with the amounts written.
-- Generated transactions are not checked; they balance by construction. A transaction with generated postings is checked with them, after expansion (see [ledger.md](ledger.md), "Normalization"). [specified]
+- Generated transactions are not checked; they balance by construction.
+- A transaction with generated postings is checked with them, after expansion (see [ledger.md](ledger.md), "Normalization"). [specified]
 
 ### Filling in an omitted amount
 
@@ -144,7 +145,7 @@ Status: `implemented`
 
 - At most one posting in a transaction may omit its amount.
 - The amount is filled in after splits and rules are expanded, so generated postings count among the other postings (see [generators.md](generators.md), "Generated postings"). [specified]
-- The other postings' weights must all be in one commodity, and there must be at least one. The omitted amount is the negated sum of those weights, in that commodity. Example: beside `100 USD @ 32 NTD`, the omitted line becomes −3200 NTD.
+- The other postings' weights must all be in one commodity, and there must be at least one. The omitted amount is the negated sum of those weights, in that commodity.
 - Otherwise, including when no other posting has an amount, the whole transaction is `txn.amount-not-inferable` and is not loaded.
 - The filled-in posting keeps its own effective time if one is written.
 
@@ -153,7 +154,7 @@ Status: `implemented`
 Status: `implemented`
 
 - A posting line holds only a total. Quantity times unit price is written as a breakdown.
-- An amount with more decimal places than its commodity's **declared** precision, written on it or inherited from a commodity above (see [commodities.md](commodities.md), "Commodity hierarchy"), is `posting.excess-precision` (warning) and is used as written. Inferred precision never triggers it; item commodities, prices, costs and filled-in amounts are never checked.
+- An amount with more decimal places than its commodity's **declared** precision, written on it or inherited from a commodity above (see [commodities.md](commodities.md), "Commodity hierarchy"), is `posting.excess-precision` and is used as written. Inferred precision never triggers it; item commodities, prices, costs and filled-in amounts are never checked.
 
 ### Breakdowns
 
@@ -163,28 +164,26 @@ A breakdown line is a note for display, such as one item on a receipt. It need n
 
 - Core never computes with breakdowns. They never affect balances, income or balancing. No total is computed from quantity and unit price, and nothing checks that the two agree or that the lines add up to the posting's amount.
 - Every part except the name is optional, and only what is written is kept. A commodity is never taken from the posting: a figure written without one has none.
-- Numbers are read with the ledger's marks (see [values.md](values.md), "Numbers as written"). Expressions are not allowed. Decimal places are not checked against precision.
+- Numbers are read with the ledger's marks (see [values.md](values.md), "Numbers as written"). Decimal places are not checked against precision.
 - A commodity written in a breakdown is not a use of it: it creates no commodity, is never `strict.undeclared` or `name.inferred-commodity`, and does not affect inferred precision. An alias is read as its commodity's code; any other code is kept as written.
-- A figure that cannot be read, such as a number that does not fit the marks, an expression, parts out of order, or an alias on the wrong side, is `breakdown.invalid-figure` (warning). The line keeps its name and drops all its figures; the transaction loads.
-- The commodities written on a line's unit price and total must be the same, and must be one written on the posting: its amount's, its price's or its cost's. Only commodities written are compared: a line with none written always agrees, and under an omitted amount only the line's own two are compared. Each line chooses on its own: under `1200 JPY @@ 260 NTD`, one line may be in JPY and the next in NTD, but one line may not hold both. A difference is `breakdown.commodity-mismatch` (error); the line is kept as written and the transaction loads.
+- A figure that cannot be read, such as a number that does not fit the marks, an expression, parts out of order, or an alias on the wrong side, is `breakdown.invalid-figure`. The line keeps its name and drops all its figures; the transaction loads.
+- The commodities written on a line's unit price and total must be the same, and must be one written on the posting: its amount's, its price's or its cost's. Only commodities written are compared: a line with none written always agrees, and under an omitted amount only the line's own two are compared. Each line chooses on its own: under `1200 JPY @@ 260 NTD`, one line may be in JPY and the next in NTD, but one line may not hold both. A difference is `breakdown.commodity-mismatch`; the line is kept as written and the transaction loads.
 
 ### System-generated transactions
 
 Status: `implemented`
 
 - Transactions generated by Core carry a `system:<kind>` tag, such as `system:balance` for `pad` (see [balance.md](balance.md)), or `system:shared` for a group ledger's conversion (see [group-ledgers.md](group-ledgers.md), "Conversion"). There is no separate flag.
-- They have no `origin`, are never cleared automatically, and are never written back to the user's files. They have no `span` either, except a transaction converted from a group ledger, which has the span of the group transaction in the group ledger's file (see [group-ledgers.md](group-ledgers.md), "Conversion").
+- They have no `origin`, are never cleared automatically, and are never written back to the user's files. They have no `span`, except a converted transaction (see [group-ledgers.md](group-ledgers.md), "Conversion").
 
 ### Generated postings
 
 Status: `specified`
 
-- Splits and rules add postings to the transaction they read (see [generators.md](generators.md), "Generated postings"). Each carries `system:split` or `system:rule` besides the transaction's tags, has no `span` or `origin`, and has status `none`.
+- Splits and rules add postings to the transaction they read; how they are marked is in [generators.md](generators.md), "Generated postings".
 - The transaction itself is not generated: it keeps its `span`, `origin` and status, and only its generated postings are marked.
 
 ## Examples
-
-Commodities: NTD precision 0, JPY precision 0, USD precision 2.
 
 | Postings | Result |
 | --- | --- |
@@ -224,7 +223,6 @@ The `Expenses:Food` posting has five breakdown lines: "Bubble tea" with quantity
 | `- Toast  1 * 65 NTD = 65 USD` | `breakdown.commodity-mismatch` |
 | `- Toast  = (130/2)` | `breakdown.invalid-figure`; the line keeps the name `Toast` and has no figures |
 | `- Points  = 40 POINT`, under a posting whose amount is omitted, with `option strict commodity` and `POINT` not declared | No diagnostic, and no commodity `POINT` is created |
-| `- Toast 65` (one space) | One line named `Toast 65`, with no figures |
 
 ```hueke
 2026-10-12 "Supermarket"
@@ -241,7 +239,4 @@ Posting statuses, in order: `Expenses:Groceries` cleared, `Assets:Cash` none, `E
 | Ledger text | Result |
 | --- | --- |
 | `2026-11-15 ! "Tax due"` with a posting marked `*` | `txn.cleared-not-occurred` |
-| `2026-10-15 * ! "Two marks"` | `parse.token-order` |
-| A posting line starting with `!` | `parse.syntax`: only `*` can mark a posting |
 | `2026-10-12 # "Lunch"` with 180 NTD, and `2026-10-12 * "Lunch (corrected to 150)"` with 150 NTD | `Assets:Cash` is −150 NTD; a query for cancelled transactions lists the 180 NTD lunch |
-| `2026-10-13 #travel` (no space) | A tag on the transaction, not a cancel mark |

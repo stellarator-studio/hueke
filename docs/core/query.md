@@ -18,7 +18,6 @@ A **query** selects transactions and postings, then optionally groups and aggreg
 | Breakdown lines | `implemented` |
 | `balance` | `implemented` |
 | `register` | `implemented` |
-| Settled obligations in `balance` and `register` | `implemented` |
 
 ## Concepts
 
@@ -55,12 +54,12 @@ Status: `implemented`
 
 | Clause | Level | Meaning |
 | --- | --- | --- |
-| `axis` | — | Which time the time clauses compare: `accounting`, `effective` or `txn-effective` (see [time.md](time.md), "Time axes"), or `meta:<key>`, a time written in metadata (see "Metadata axes"). |
+| `axis` | — | Which time the time clauses compare: `accounting`, `effective` or `txn-effective` (see [time.md](time.md), "Time axes"), or `meta:<key>`, a time written in metadata (see "Metadata axes") [specified]. |
 | `within`, `overlaps`, `covers`, `until` | By axis | Time predicates (see [time.md](time.md), "Time predicates"). |
 | `accounts` | Posting | Account IDs, sub-accounts included. |
 | `entities` | Posting | Entity IDs in the posting's references (see "Matched postings"). |
 | `ids` | By ID | Transaction and posting IDs: anchors or generated IDs. A transaction's ID is a transaction-level condition; a posting's ID is a posting-level one (see [anchors.md](anchors.md), "Looking up by ID"). |
-| `tags` | Posting | The posting's tags (see "Matched postings"). A tag is given as a tag, or as text written in full, `<scope>:<anchor>`, with or without `#`: `tag:travel`, `#system:balance`, `shared:trip:hotel`. Text without a scope, such as `travel`, throws `query.tag-without-scope`. Text matches a tag exactly, period included: `tag:trip` does not match `#trip/2026-10`. |
+| `tags` | Posting | The posting's tags (see "Matched postings"). A tag is given as a tag, whose `scope` may be left out for `tag`, or as text written in full, `<scope>:<anchor>`, with or without `#`: `tag:travel`, `#system:balance`, `shared:trip:hotel`. Text without a scope, such as `travel`, throws `query.tag-without-scope`. Text matches a tag exactly, period included: `tag:trip` does not match `#trip/2026-10`. |
 | `status` | Posting | The posting's status: `none`, `cleared`. |
 | `breakdown` | Posting | The posting has a breakdown line with one of the names. Names match exactly, as written: `Black tea` does not match `black tea` or `Black tea `. |
 | `primaryTag` | Transaction | The transaction's primary tag. |
@@ -100,7 +99,7 @@ Status: `implemented`
 
 Status: `implemented`
 
-- Without an axis, every use of a query (listing transactions, listing postings, grouping, `balance` and `register`) uses `effective`. The `accounting` and `txn-effective` axes, and metadata axes, are used only when the query sets them.
+- Without an axis, every use of a query (listing transactions, listing postings, grouping, `balance` and `register`) uses `effective`; another axis only when the query sets it. Any other value of `axis` is a misuse of the API and throws.
 
 ### Metadata axes
 
@@ -119,8 +118,8 @@ Status: `implemented`
 
 | Output | Ordered by |
 | --- | --- |
-| Transactions | The transaction's time on the axis: its accounting time for `accounting`, its effective time otherwise, including for `meta:<key>` |
-| Postings | The posting's time on the axis: its own effective time for `effective`, its metadata time for `meta:<key>` (see "Metadata axes"), its transaction's time otherwise |
+| Transactions | The transaction's time on the axis: its accounting time for `accounting`, its effective time otherwise, including for `meta:<key>` [specified] |
+| Postings | The posting's time on the axis: its own effective time for `effective`, its metadata time for `meta:<key>` (see "Metadata axes") [specified], its transaction's time otherwise |
 
 - Each time sorts at its end, and ties are broken, as in [transactions.md](transactions.md), "Order of transactions".
 - A running balance is built by the presentation layer: start from `balance` at the beginning of the range and add each posting in order.
@@ -141,11 +140,10 @@ Only matched postings are grouped.
 | `day`, `week`, `month`, `quarter`, `year` | Local dates on the query's axis; weeks follow `week-start`. Labels: `2026-10-11`, `2027-W01`, `2026-10`, `2026-Q4`, `2026` |
 | `meta:<key>` | The posting's metadata value for `key` (see "Matched postings") |
 
-- Several keys combine into nested groups; a key given twice counts once. With no key, there is one group, whose `key` is empty.
+- Several keys combine into nested groups; a key given twice counts once. With no key, there is one group, whose `key` is empty; when no posting matches, there is none.
 - A posting with no value for a key falls in the "none" group.
-- A posting with several values (several tags, several references, a time spanning several buckets) belongs to each of them, so such groups may add up to more than the whole. A record spanning several buckets counts in full in each one it overlaps (see [time.md](time.md), "Points and periods"). When the query has a time range, only buckets inside it are listed.
+- A posting with several values (several tags, several references, a time spanning several buckets) belongs to each of them, so such groups may add up to more than the whole. A record spanning several buckets counts in full in each one it overlaps (see [time.md](time.md), "Points and periods"). When the query has a time range, only buckets inside it are listed, so a record whose time clauses share no bucket is in none.
 - Rows are sorted by their key values in key order, comparing code points; the "none" group comes first.
-- The account tree is not a grouping key; it is laid out by `balance` and `register` (see "Account tree").
 
 ### Period labels
 
@@ -162,7 +160,6 @@ The account tree lays matched postings out by account, with subtotals for parent
 
 - Each account with postings of its own has a row with `subtotal` false, holding only those postings.
 - A parent account gets a row with `subtotal` true that includes all its sub-accounts, but only when some sub-account has postings of its own.
-- So an account with postings of its own and sub-accounts with postings has two rows: its subtotal, then its own.
 - Rows are sorted by account name segment by segment, comparing each segment's code points, so that `Assets:Cash` follows `Assets` before `Assets-X`; for the same account, the subtotal comes first.
 - With `income-expense` on, income and expense accounts appear under the merged root, by their merged names (see [accounts.md](accounts.md), "Combined income and expense").
 
@@ -193,7 +190,6 @@ Status: `implemented`
 
 `balance` sums the matched postings on the account tree.
 
-- On the default `effective` axis, each posting counts on the day it hit its account, so account balances agree with the bank. On `accounting`, whole transactions move together, so all accounts add up to zero and income agrees with equity.
 - It is a period report: `within` is read as `overlaps`, so a record whose time spans the period's boundary still shows, in full. A query listing keeps `within` literal.
 
 ### `register`
@@ -201,12 +197,6 @@ Status: `implemented`
 Status: `implemented`
 
 `register` gives the same rows as `balance` for the same query, and each row that is not a subtotal also lists the postings it counts. It reads `within` as `balance` does.
-
-### Settled obligations in `balance` and `register`
-
-Status: `implemented`
-
-- `balance` and `register` leave out the rows of settled obligations unless the option `all` is set, as described in [obligations.md](obligations.md), "Hiding settled obligations".
 
 ## API
 
@@ -217,7 +207,7 @@ Status: `implemented`
 - `breakdownLines()` returns the breakdown line rows of the matched postings (see "Breakdown lines").
 - `groupBy(...keys)` returns a grouped query with `sum()` and `count()`, each returning a list of groups.
 - `periodLabel(ledger, date, key)` returns the label of the period a local date falls in, for one time key (see "Period labels").
-- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations.
+- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations, which it otherwise leaves out (see [obligations.md](obligations.md), "Hiding settled obligations").
 - `register(ledger, query?, options?)` returns the account tree rows of `register`; without a query, it covers the whole ledger. It takes the same option `all`.
 - The rows of an obligation's progress come from `obligations` (see [obligations.md](obligations.md), "API"); `query` has no aggregate for them.
 
@@ -232,7 +222,7 @@ Which axis suits which use is described in [time.md](time.md), "Time axes".
 | Register of an account in a period | `query(ledger).accounts(id).within(period)` |
 | Register laid out by account | `register(ledger, query(ledger).within(period))` |
 | Calendar view | `query(ledger).axis("txn-effective").overlaps(month)` |
-| Invoices dated in a month | `query(ledger).axis("meta:invoice_date").within(month)` |
+| Invoices dated in a month [specified] | `query(ledger).axis("meta:invoice_date").within(month)` |
 | Members of a group | `query(ledger).tags("<scope>:<anchor>")` or `query(ledger).primaryTag(name)`; the anchor's record with `query(ledger).ids(anchor)` (see [anchors.md](anchors.md), "Groups") |
 | One item's prices over time | `query(ledger).breakdown(name).within(period).breakdownLines()`; with `entities(…)`, at given shops |
 
@@ -323,7 +313,7 @@ The periods are accounting times: a posting's effective time is one day or one m
 2026-10-25 balance Bank:Checking 950 NTD pad -> Expenses:ReconcileDiff
 ```
 
-`query(ledger).accounts("Bank:Checking").postings()` lists the opening, the late transfer, then the generated 50 NTD padding: it comes after the transfer, which has the same time.
+`query(ledger).accounts("Bank:Checking").postings()` lists the opening, the late transfer, then the generated 50 NTD padding.
 
 **Grouping and aggregation**
 

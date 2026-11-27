@@ -10,13 +10,13 @@ A **group ledger** records what a group of people spent together, such as a trip
 | Shared accounts | `implemented` |
 | Conversion | `implemented` |
 | Actual payments | `implemented` |
+| Group tags | `implemented` |
 | Closing a shared account | `implemented` |
 | A group ledger on its own | `implemented` |
-| Group tags | `implemented` |
 
 ## Concepts
 
-A group ledger is a module that starts with a `module shared` declaration (see [modules.md](modules.md), "Referenced modules"). It is not part of the ledger that refers to it: it has its own settings, account roots, commodities, accounts, entities and anchors, and reaches the owner's ledger only through conversion. It records no settlement plan: who pays whom is up to the members, and a payment between them is one more group transaction.
+A group ledger is a referenced module that starts with a `module shared` declaration (see [modules.md](modules.md), "Referenced modules", for its namespace and settings). It records no settlement plan: who pays whom is up to the members, and a payment between them is one more group transaction.
 
 **Group ledger** (one of the ledger's `groups`)
 
@@ -55,10 +55,10 @@ A member's **position** in a group is what the member paid minus the member's sh
 
 Status: `implemented`
 
-- A group ledger holds only shared spending. Besides its `module` declaration, it may have `option`, `account-root`, `commodity`, `account` and `entity` declarations, and transactions. Anything else is `module.forbidden-record` (error), and that record is not loaded: a Balance, a rule, `include`, an account property other than `display-name` and metadata, or an account root of type `shared`.
-- Its declarations take effect only inside it. Settings it does not write take the referring ledger's values. Its times are read in its own time zone.
-- `share @<entity> <ratio>` lines in the `module` declaration give the members and their default ratios. `self` cannot be a member. A ratio that cannot be read is `parse.invalid-number`, and leaves its member out.
-- **Shares of spending.** A spending posting is shared by its own `split` when it has one, otherwise by the module's ratios, with the rules of [generators.md](generators.md), "Splits", for amounts, ratios and exact fractions. A split in a group ledger lists only members, with amounts or ratios: `self`, a table, `paid-by` or `->` is `shared.invalid-split`, and the posting is shared by the module's ratios. Ratios adding up to zero is `split.zero-ratio`; in the module's ratios, it stops every transaction of the group from converting. A split of its own with an error, `split.exceeds`, `split.zero-ratio` or an amount that cannot be read (`parse.invalid-number`), is not used either: the posting is shared by the module's ratios. A split naming someone who is not a member is `shared.unknown-member`, and that group transaction is not converted.
+- A group ledger holds only shared spending. Besides its `module` declaration, it may have `option`, `account-root`, `commodity`, `account` and `entity` declarations, and transactions. Anything else is `module.forbidden-record`, and that record is not loaded: a Balance, a rule, `include`, an account property other than `display-name` and metadata, or an account root of type `shared`.
+- Its times are read in its own time zone.
+- `share @<entity> <ratio>` lines in the `module` declaration give the members and their default ratios. A ratio that cannot be read is `parse.invalid-number`, and leaves its member out.
+- **Shares of spending.** A spending posting is shared by its own `split` when it has one, otherwise by the module's ratios, with the rules of [generators.md](generators.md), "Splits", for amounts, ratios and exact fractions. A posting whose amount is omitted is shared by the amount filled in. A split in a group ledger lists only members, with amounts or ratios: `self`, a table, `paid-by` or `->` is `shared.invalid-split`, and the posting is shared by the module's ratios. Ratios adding up to zero is `split.zero-ratio`; in the module's ratios, it stops every transaction of the group from converting. A split of its own with an error, `split.exceeds`, `split.zero-ratio` or an amount that cannot be read (`parse.invalid-number`), is not used either: the posting is shared by the module's ratios. A split naming someone who is not a member is `shared.unknown-member`, and that group transaction is not converted.
 - Each group transaction must balance, as any transaction (`txn.unbalanced`).
 - A member-money posting's member is read as queries read references: its own, else its transaction's. Without an entity, or with more than one, it is `shared.missing-member`; with an entity that is not a member, `shared.unknown-member`. That group transaction is not converted.
 - Accounts, commodities and entities a group ledger uses without declaring them are not created in the owner's ledger, and get no diagnostics, in strict mode or not. Its balancing uses its own commodities' precisions, declared or inferred from its own amounts.
@@ -70,12 +70,13 @@ Status: `implemented`
 Status: `implemented`
 
 - An account root of type `shared`, such as `account-root Shared shared`, makes its accounts shared accounts. A shared account is declared with `source` and `self` (see [../dsl/records.md](../dsl/records.md), "Group ledgers and shared accounts"); without either, it is `shared.missing-source`, and nothing is converted for it. The account still loads.
-- `source` must resolve to a loaded module that starts with a `module shared` declaration, and `self` must be one of its members; otherwise `shared.unknown-module`, and nothing is converted.
-- Each group ledger appears once in a ledger: two shared accounts referring to the same module, or a module both included and referred to, are `module.duplicate` (see [modules.md](modules.md), "Referenced modules").
+- `source` must resolve to a loaded module, and `self` must be one of its members; otherwise `shared.unknown-module`, and nothing is converted. A module that does not start with its `module` declaration is not loaded (see [modules.md](modules.md), "Referenced modules").
+- `source`, `self` and `map` on an account whose root is not of type `shared` are `shared.wrong-account`, and are ignored.
+- Each group ledger appears once in a ledger (`module.duplicate`, see [modules.md](modules.md), "Referenced modules").
 - Two group ledgers with the same name in this ledger are `module.name-conflict`; neither is converted.
 - **Account mapping.** A group account maps by the longest `accountMap` entry that is a prefix of it, segment by segment, and the rest of its name is carried over: with `map Expenses -> Expenses:Travel`, `Expenses` maps to `Expenses:Travel` and `Expenses:Food` to `Expenses:Travel:Food`. `Pay:Cash` maps by an entry for `Pay:Cash` before one for `Pay`. A group account that conversion needs and that no entry maps is `shared.unmapped-account`, and that group transaction is not converted. Every mapping must be written: accounts never map by name.
 - Entities and commodities map by `entityMap` and `commodityMap`, or to the same name. Amounts keep their values; the target commodity's precision applies.
-- A shared account is not an income or expense account: its postings may have their own effective time. Where it stands in a balance sheet is not decided.
+- A shared account is not an income or expense account: its postings may have their own effective time.
 
 ### Conversion
 
@@ -94,7 +95,7 @@ Each group transaction T is converted, for the shared account A with self S, int
 - A converted posting keeps its group posting's metadata, breakdown and references, mapped by `entityMap`; its status is `none`. The postings follow T's order, then A's, by commodity code.
 - Its ID is `shared:<name>:<anchor>` when T defines an anchor, such as `shared:tokyo-trip:hotel`; otherwise `shared:<name>:~<n>`, numbering T among the group ledger's transactions without an anchor, as in [ledger.md](ledger.md), "IDs". Its postings are numbered under it.
 - When S has no share and paid nothing, nothing is converted.
-- Conversion runs first in expansion (see [ledger.md](ledger.md), "Normalization"), so splits, rules, pads and Balances of the owner's ledger see the converted transactions. Converted postings are checked against `allow`, `deny` and `active` like any posting.
+- Conversion runs first in expansion (see [ledger.md](ledger.md), "Normalization"), so splits, rules, pads and Balances of the owner's ledger see the converted transactions. Converted postings are checked against `allow`, `deny` and `active` like any posting [specified].
 - Shares may be fractions, so a shared account may hold fractions; Balances on it use the tolerance of [generators.md](generators.md), "Tolerance for split fractions".
 
 ### Actual payments
@@ -104,12 +105,12 @@ Status: `implemented`
 The owner may have paid from another account than the mapping says, or may already have recorded the payment from a statement. A transaction of the owner's ledger tagged `#shared:<name>:<anchor>` names the group transaction it pays for.
 
 - It replaces S's member money in that group transaction's conversion, and the part of A that balances it. S's share is still converted. The replaced money needs no account mapping.
-- It is checked even when nothing of the group transaction converts.
+- It is checked even when nothing of the group transaction converts, except its amounts when the group transaction has `shared.missing-member` or `shared.unknown-member`: S's member money is not known then.
 - Any transaction with the tag counts, whatever its occurrence.
-- Its postings on A, and on accounts under A, must equal the negated sum of the weights of S's member money in T, per commodity, after `commodityMap`: what A would have balanced in the conversion. A weight is the posting's cost if written, else its price, else its amount, with the posting's sign (see [transactions.md](transactions.md), "Balancing"), so `-7227 JPY @@ 1618 TWD` asks for 1618 TWD. Each commodity may differ by the tolerance of balancing in that commodity of the owner's ledger, with k the number of those weights that came from a price or cost (at least 1). Otherwise `shared.payment-mismatch` (error). It counts as written and still replaces.
-- One group transaction is replaced by one transaction at most; each one after the first, in transaction order, is `shared.multiple-replacement` (error). Each counts as written, and the conversion is still replaced.
+- Its postings on A, and on accounts under A, must equal the negated sum of the weights of S's member money in T, per commodity, after `commodityMap`: what A would have balanced in the conversion. Weights are as in [transactions.md](transactions.md), "Balancing", so `-7227 JPY @@ 1618 TWD` asks for 1618 TWD. Each commodity may differ by the tolerance of balancing in that commodity of the owner's ledger, with k the number of those weights that came from a price or cost (at least 1). Otherwise `shared.payment-mismatch`. It counts as written and still replaces.
+- One group transaction is replaced by one transaction at most; each one after the first, in transaction order, is `shared.multiple-replacement`. Each counts as written, and the conversion is still replaced.
 - **Pairs.** When a converted transaction exists, it and the actual payment that replaced its money name each other: the converted transaction's `payment` is the payment's ID, and the payment's `pays` is the converted transaction's ID. They stay two transactions, with their own times, sources and postings; a reader may show them as one. A payment after the first, or one whose group transaction converts nothing, has no `pays`.
-- A `shared` tag stands on a transaction header. A `#shared:<name>:<anchor>` naming anything other than a group transaction with that anchor, or a group transaction without an anchor, is `tag.wrong-target` (see [anchors.md](anchors.md), "Scopes").
+- A `shared` tag stands on a transaction header. A `#shared:<name>:<anchor>` naming anything other than a group transaction with that anchor, a group transaction without an anchor, or one of a group ledger that does not convert, is `tag.wrong-target` (see [anchors.md](anchors.md), "Scopes").
 - An actual payment is not in the group ledger's group (see "Group tags") unless it is tagged so: `#shared:<name>:<anchor>` and `#shared:<name>` are different tags.
 
 ### Group tags
@@ -131,8 +132,7 @@ Status: `implemented`
 A shared account is checked and closed with Balances, like an obligation (see [balance.md](balance.md)). A position of zero is settled.
 
 - A `hard` Balance asserts the owner's position.
-- Members often pay each other round sums, leaving a small remainder. A pad with written padding closes it: `balance Shared:tokyo-trip 0 NTD pad 3 NTD`. Its counter-account defaults to the shared account's `pad-account`.
-- A pad on a shared account must write its padding; otherwise `balance.pad-needs-amount`, and nothing is generated. Without padding, the pad would also cover a group transaction that was never recorded.
+- Members often pay each other round sums, leaving a small remainder. A pad with written padding closes it: `balance Shared:tokyo-trip 0 NTD pad 3 NTD` (see [balance.md](balance.md), "Shared accounts in Balance assertions").
 
 ### A group ledger on its own
 
@@ -141,8 +141,7 @@ Status: `implemented`
 A group ledger can also be opened as a ledger of its own, to see what the group spent and who paid it. The same file may still be referred to by shared accounts of other ledgers; each ledger reads it separately.
 
 - A root whose first record is a `module shared` declaration loads as a group ledger on its own (see [modules.md](modules.md), "Referenced modules"). Its transactions are the ledger's, as written: nothing is converted, and there is no self.
-- It holds what a group ledger holds: any other record is `module.forbidden-record`, and is not loaded, as under "Group ledgers".
-- Its members, ratios, splits and member money are checked as under "Group ledgers", with the same diagnostics: `parse.invalid-number`, `split.zero-ratio`, `split.exceeds`, `shared.invalid-split`, `shared.missing-member` and `shared.unknown-member`. A transaction they would stop from converting still loads.
+- It holds what a group ledger holds, and its members, ratios, splits and member money are checked the same way, with the same diagnostics (see "Group ledgers"). A transaction they would stop from converting still loads.
 - A split stays on its posting: it says how the group shares the spending, and generates nothing.
 - Otherwise it loads as any ledger: settings it does not write take their defaults, and accounts, commodities and entities it uses without declaring them are created as usual (see [ledger.md](ledger.md)).
 - Its `groups` is empty.

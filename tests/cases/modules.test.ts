@@ -280,3 +280,57 @@ describe("entities and anchors across modules", () => {
     expect(h.transactions.map((t) => t.id).sort()).toEqual(["~1", "~2"]);
   });
 });
+
+describe("referenced modules", () => {
+  const GROUP = `module shared "Trip"
+    share @ME 1
+    share @AMY 1
+account-root Pay asset
+
+2026-10-18 * %hotel "Hotel"
+    Expenses:Lodging   1000 NTD
+    Pay:Card          -1000 NTD @ME
+`;
+  const ROOT = "option timezone Asia/Taipei\naccount-root Shared shared\n";
+  /** A shared account referring to `source`, with any further lines. */
+  const shared = (name: string, source: string, extra = ""): string => `account Shared:${name}
+    source ${source} as ${name}
+    self @ME
+    map Expenses -> Expenses:Travel
+    map Pay:Card -> Liabilities:Card
+${extra}`;
+  const withGroup = (main: string) => modules({ "main.hueke": main, "trip.hueke": GROUP });
+
+  it("a shared account dropped for unsupported syntax refers to nothing", () => {
+    const h = withGroup(
+      ROOT +
+        shared("trip", "trip.hueke") +
+        shared("copy", "trip.hueke", "    allow NTD\n") +
+        shared("gone", "missing.hueke", "    allow NTD\n"),
+    );
+    expect(codes(h)).toEqual(["syntax.unsupported", "syntax.unsupported"]);
+    expect(h.transactions.map((t) => t.id)).toEqual(["shared:trip:hotel"]);
+  });
+  it("a source naming the root module is module.duplicate, on the source line", () => {
+    const main = ROOT + shared("me", "main.hueke");
+    const h = withGroup(main);
+    expect(check(h).map((d) => [d.code, d.span?.start])).toEqual([
+      ["module.duplicate", main.indexOf("source ")],
+    ]);
+    expect(h.transactions).toEqual([]);
+  });
+  it("a module declaration that is not the first record of the root is ignored", () => {
+    const h = withGroup('option timezone UTC\n\nmodule shared "Trip"\n');
+    expect(codes(h)).toEqual(["module.forbidden-record"]);
+    expect(h.groups).toEqual([]);
+  });
+  it("a faulty source path is path.invalid on the source line, and nothing converts", () => {
+    const main = ROOT + shared("bad", "https://x/trip.hueke");
+    const h = withGroup(main);
+    expect(check(h).map((d) => [d.code, d.source, d.span?.start])).toEqual([
+      ["path.invalid", "main.hueke", main.indexOf("source ")],
+    ]);
+    expect(h.transactions).toEqual([]);
+    expect(h.groups).toEqual([]);
+  });
+});

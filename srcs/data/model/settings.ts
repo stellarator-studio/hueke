@@ -2,7 +2,7 @@
 // the engine, which reads the settings a ledger writes, and by setOption, which refuses a value
 // the engine would not read.
 
-import { isTimeZone } from "../time/time.js";
+import { isTimeZone, WEEKDAYS } from "../time/time.js";
 import type { LedgerSettings, Weekday } from "./types.js";
 
 const SETTING_NAMES = [
@@ -29,19 +29,7 @@ export interface SettingValues {
   readonly "group-mark": LedgerSettings["groupMark"];
 }
 
-const WEEKDAYS: readonly Weekday[] = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-];
-const DECIMAL_MARKS = new Map<string, LedgerSettings["decimalMark"]>([
-  [".", "."],
-  [",", ","],
-]);
+const DECIMAL_MARKS: readonly string[] = [".", ","];
 const GROUP_MARKS = new Map<string, LedgerSettings["groupMark"]>([
   [",", ","],
   [".", "."],
@@ -75,7 +63,8 @@ export function readSetting<N extends SettingName>(
     case "week-start":
       return (WEEKDAYS as readonly string[]).includes(text) ? ok(text) : undefined;
     case "strict": {
-      const kinds = text.split(",").map((s) => s.trim());
+      // A kind written twice counts once.
+      const kinds = [...new Set(text.split(",").map((s) => s.trim()))];
       return kinds.every((k) => STRICT_KINDS.has(k)) ? ok(kinds) : undefined;
     }
     case "income-expense": {
@@ -83,7 +72,7 @@ export function readSetting<N extends SettingName>(
       return on === "on" && rest.length === 0 && MERGED_ROOT.test(root) ? ok(root) : undefined;
     }
     case "decimal-mark":
-      return DECIMAL_MARKS.has(text) ? ok(DECIMAL_MARKS.get(text)) : undefined;
+      return DECIMAL_MARKS.includes(text) ? ok(text) : undefined;
     case "group-mark":
       return GROUP_MARKS.has(text) ? ok(GROUP_MARKS.get(text)) : undefined;
   }

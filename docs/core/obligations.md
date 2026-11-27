@@ -42,16 +42,16 @@ An obligation has no record of its own. It is made of the postings on one sub-ac
 
 Status: `implemented`
 
-- An obligation account's sub-accounts inherit its `obligation` and its `pad-account`. They need no declaration, even when strict mode covers accounts; declare one only to give it a display name or metadata.
-- A posting on the obligation account itself, not on one of its sub-accounts, is `obligation.root-posting` (error). It counts in balances, but belongs to no obligation.
-- Obligations have one level: an obligation has no sub-accounts. Use a reference, `@NAT`, to say who it is with, not a sub-account. Anything written on an account inside an obligation, such as `Assets:Receivable:NAT:snack-1012`, is `obligation.nested` (error), reported on what was written:
+- An obligation account's sub-accounts inherit its `obligation`, and its `pad-account` unless they declare their own. They need no declaration, even when strict mode covers accounts.
+- A posting written on the obligation account itself, not on one of its sub-accounts, is `obligation.root-posting`; a generated posting there is not reported. It counts in balances, but belongs to no obligation.
+- Obligations have one level: an obligation has no sub-accounts. Use a reference, `@NAT`, to say who it is with, not a sub-account. Anything written on an account inside an obligation, such as `Assets:Receivable:NAT:snack-1012`, is `obligation.nested`, reported on what was written:
   - a posting on it: the posting counts in balances but belongs to no obligation;
   - an `account` declaration of it;
-  - a Balance on it, `pad` included. The posting a pad generates there is not reported again, since it has no place in the files; it counts in balances but belongs to no obligation.
+  - a Balance on it, `pad` included, unless it has an entity: that is `balance.obligation-entity`, and the Balance is not loaded. The posting a pad generates there is not reported again, since it has no place in the files; it counts in balances but belongs to no obligation.
 - An `obligation` declared on an account inside an obligation account is also `obligation.nested`, and that declaration's `obligation` takes no effect. A declaration that is both inside an obligation and declares `obligation` is reported once.
 - An account inside an obligation inherits like any other sub-account (see above); `obligation.nested` already reports everything written on it.
 - An obligation account may stand under any root, whatever its type, or under an unknown root. Its type changes nothing about obligations; rules that depend on type still apply to its postings, such as `posting.pnl-effective` under an expense root.
-- An obligation opens with its first posting; it needs no declaration. It may have several lending postings.
+- An obligation opens with its first posting. It may have several lending postings.
 - The same last segment under a receivable and under a payable account, such as `Assets:Receivable:tokyo-trip` and `Liabilities:Payable:tokyo-trip`, gives two obligations that never offset each other.
 
 ### Lending and repayment
@@ -62,7 +62,6 @@ Status: `implemented`
 - A posting of zero is neither lending nor repayment. It is one of the obligation's postings, but adds nothing to its progress and gives it no entity, even when it is the only posting that names anyone.
 - Any posting that reduces an obligation is a repayment, with or without money moving: offsetting what someone owes you against what you owe them is two repayment postings in one transaction.
 - One payment covering several obligations is one transaction with a repayment posting on each. One obligation repaid in parts is several repayment postings on it.
-- Only `occurred` postings count, as for balances.
 
 ### Entities of an obligation
 
@@ -70,9 +69,9 @@ Status: `implemented`
 
 - The entities of an obligation are those accumulating it: the entities in the own references of its `occurred` lending postings, anywhere in the ledger. When no lending posting names anyone, as with a prepayment never followed by lending, the own references of its repayment postings are used instead. A transaction's references are never used, because the header usually names the shop.
 - In queries, every posting on an obligation, its repayments included, takes the obligation's entities as its references (see [query.md](query.md), "Matched postings"). So `entities("NAT")`, or `--who NAT`, gives the whole chain of every obligation NAT accumulates, and grouping by entity puts each obligation's postings under those entities.
-- **Every obligation is with at least one entity.** An obligation whose postings name no one at all is `obligation.missing-entity` (error), reported once, on its first posting in transaction order; it counts as written. `check` lists every such obligation, and `obligations` without an entity lists their rows with empty `entities`.
+- **Every obligation is with at least one entity.** An obligation without entities is `obligation.missing-entity`, reported once, on its first posting in transaction order; it counts as written. `check` lists every such obligation, and `obligations` without an entity lists their rows with empty `entities`.
 - A single posting may leave its reference out, lending or repayment, as long as the obligation has an entity. A repayment that writes one keeps it in its `refs`; it adds to the obligation's entities only when no lending posting names anyone.
-- Entities do not depend on time. They are collected once from the whole ledger, not as of the point a query or `obligations` looks at, because what matters is who the obligation is with and whether it is settled. Example: NAT sends 500 NTD to `trip-1001` on 2026-10-01 as a prepayment, a repayment posting, and the first lending posting `@NAT` comes on 2026-10-05. `trip-1001` has the entity NAT throughout, so `obligations` with `entity` NAT at 2026-10-01 already lists it, with `remaining` −500, and `--who NAT` matches the 2026-10-01 posting.
+- Entities do not depend on time. They are collected once from the whole ledger, not as of the point a query or `obligations` looks at, because what matters is who the obligation is with and whether it is settled.
 - A posting may name several entities, and an obligation may be with several people. Entities never split an obligation: its progress and whether it is settled are computed over all its postings, whoever they name.
 - To follow what each person owes separately, give each person an obligation of their own, such as `dinner-1013-amy` and `dinner-1013-bob`.
 
@@ -85,8 +84,8 @@ Status: `implemented`
 - `settled` means `remaining` is zero within the tolerance of Balance assertions (see [balance.md](balance.md), "Balance assertions"). A difference that small is ignored, so a `balance <obligation> 0 <commodity>` that passes always leaves the obligation settled. `remaining` itself is shown as computed. Everything else is open, including a negative `remaining`, such as a prepayment not yet used up. There are no separate states for "not repaid", "partly repaid" or "overpaid": look at whether `repaid` is zero and at the sign of `remaining`.
 - An obligation is **settled** when it is settled in every commodity it has.
 - An obligation has no due date, so it is never overdue.
-- When one obligation has several commodities and none of its postings has a price or a cost, that is `obligation.unlinked-commodity` (warning): a repayment was probably written in the wrong commodity. Each commodity is computed as usual. It is reported once per obligation, on its first posting, in transaction order, in a commodity other than the obligation's first commodity.
-- An obligation's entities, `obligation.missing-entity` and `obligation.unlinked-commodity` look only at `occurred` postings, as progress does. `obligation.root-posting` and `obligation.nested` are about where a record is written, so they look at every posting, whatever its occurrence.
+- When one obligation has several commodities and none of its postings has a price or a cost, that is `obligation.unlinked-commodity`: a repayment was probably written in the wrong commodity. Each commodity is computed as usual. It is reported once per obligation, on its first posting, in transaction order, in a commodity other than the obligation's first commodity.
+- An obligation's entities, `obligation.missing-entity` and `obligation.unlinked-commodity` look only at `occurred` postings, as progress does. `obligation.root-posting` and `obligation.nested` are about where a record is written, so they look at every written posting, whatever its occurrence.
 
 ### Hiding settled obligations
 
@@ -98,17 +97,15 @@ Obligations keep piling up, so settled ones are hidden by default.
 - Only the `all` option lists them, even when the query names the obligation itself.
 - Hiding changes only which rows are listed, never a total: a parent's subtotal row stays, even when all its obligations are hidden, and still includes them, whose net is zero anyway.
 - With `income-expense` on, rows may merge accounts (see [accounts.md](accounts.md), "Combined income and expense"). A row is left out only when every posting it counts is on a settled obligation, so a merged row that also counts another account's postings stays.
-- `obligations` hides settled rows in the same way (see "`obligations`").
 
 ### Settling an obligation
 
 Status: `implemented`
 
-Obligations are checked and closed with `balance` (see [balance.md](balance.md), "Obligations in Balance assertions").
+Obligations are checked and closed with Balances, whose rules are in [balance.md](balance.md), "Obligations in Balance assertions".
 
-- **Checking**: `balance <obligation> <amount>` asserts one obligation's balance at a point; `balance <obligation account> <amount>`, the total of its obligations. Entities never narrow these assertions (see [balance.md](balance.md), "Obligations in Balance assertions"). Closing is always done on one obligation, one Balance each.
-- **Closing**: an amount nobody will pay is written off with `balance <obligation> [@<entity>] 0 <commodity> pad <padding>`. The padding must be written, and `@<entity>` says who the write-off is with (see [balance.md](balance.md), "Obligations in Balance assertions"). The generated posting goes to the same obligation carrying `@<entity>`, and is a repayment or a lending by its sign; the counter-account is the `pad-account` inherited from the obligation account unless `->` names one.
-- A pad may carry a price, as a posting does, to settle a debt in another commodity.
+- **Checking**: `balance <obligation> <amount>` asserts one obligation's balance at a point; `balance <obligation account> <amount>`, the total of its obligations.
+- **Closing**: an amount nobody will pay is written off with `balance <obligation> [@<entity>] 0 <commodity> pad <padding>`, one Balance per obligation. A pad may carry a price, as a posting does, to settle a debt in another commodity.
 - An obligation can also be closed by an ordinary transaction moving the remainder to an income or expense account; the only difference is that nothing is asserted.
 
 ### `obligations`
@@ -263,7 +260,7 @@ No diagnostics: the 2026-10-15 repayment needs no reference. The obligation's `e
 | `2026-10-20 balance Assets:Receivable @NAT 50 NTD` | `balance.obligation-entity`; the Balance is not loaded. Write `balance Assets:Receivable 50 NTD`, or one Balance per obligation |
 | `2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD` and `2026-10-20 balance Assets:Receivable 0 NTD` | No diagnostics: the hard Balance sees the generated transaction |
 
-With `commodity USD` and `precision 2`, an obligation lent `10.004 USD` and repaid `10.00 USD` has `remaining` 0.004 USD and is settled; `balance … 0 USD` on it passes.
+An obligation lent `10.004 USD` and repaid `10.00 USD` has `remaining` 0.004 USD and is settled; `balance … 0 USD` on it passes. Each posting that writes `10.004 USD` is `posting.excess-precision`.
 
 With NAT paying 450 instead of 350, `remaining` is −50 and open; `2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad 50 NTD -> Income:Other` closes it with `Assets:Receivable:lunch-1011` 50 NTD and `Income:Other` −50 NTD.
 
@@ -343,7 +340,7 @@ account Assets:Parcels
 | `balance(ledger, query(ledger).accounts("Assets:Receivable").entities("NAT").until("2026-10-31"))` | `Assets` (subtotal) 150 NTD, `Assets:Receivable` (subtotal) 150 NTD, `Assets:Receivable:lunch-1011` 150 NTD; `movie-1009` is settled and left out |
 | The same with `all` | Also `Assets:Receivable:movie-1009` 0 NTD |
 | The same until 2026-10-12 | `Assets` (subtotal) 500 NTD, `Assets:Receivable` (subtotal) 500 NTD, `lunch-1011` 400 NTD, `movie-1009` 100 NTD |
-| `balance(ledger, query(ledger).accounts("Assets:Receivable:movie-1009").until("2026-10-31"))` | No rows: the obligation is settled, even though the query names it; with `all`, `Assets:Receivable:movie-1009` 0 NTD |
+| `balance(ledger, query(ledger).accounts("Assets:Receivable:movie-1009").until("2026-10-31"))` | Only `Assets` (subtotal) 0 NTD and `Assets:Receivable` (subtotal) 0 NTD: the obligation is settled, even though the query names it; with `all`, also `Assets:Receivable:movie-1009` 0 NTD |
 
 **Combined income and expense**
 

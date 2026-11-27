@@ -186,27 +186,36 @@ function generatedFraction(p: Posting): boolean {
 }
 
 /**
- * Balance of `account` (with sub-accounts) in one commodity, up to the balance's point, and whether
- * the postings counted include a generated fraction, which widens the tolerance to one unit.
+ * The tolerance of a balance over these postings, as the k of `withinHalfUnit`: 2, one unit, when
+ * they include a generated fraction; otherwise 1, half a unit.
+ */
+export function balanceTolerance(postings: Iterable<Posting>): 1 | 2 {
+  for (const p of postings) if (generatedFraction(p)) return 2;
+  return 1;
+}
+
+/**
+ * Balance of `account` (with sub-accounts) in one commodity, up to the balance's point, and its
+ * tolerance (see `balanceTolerance`).
  */
 export function balanceAt(
   index: PostingsByAccount,
   account: Id,
   commodity: Id,
   at: Balance["effective"],
-  belongs: Belongs = () => true,
-): { total: Rational; fractions: boolean } {
+  belongs: Belongs,
+): { total: Rational; k: 1 | 2 } {
   let total = ZERO;
-  let fractions = false;
+  const counted: Posting[] = [];
   for (const [posted, postings] of index) {
     if (!inAccount(posted, account)) continue;
     for (const [t, p] of postings)
       if (p.amount.commodity === commodity && matches(p.effective, "until", at) && belongs(t, p)) {
         total = add(total, rational(p.amount.value));
-        if (!fractions && generatedFraction(p)) fractions = true;
+        counted.push(p);
       }
   }
-  return { total, fractions };
+  return { total, k: balanceTolerance(counted) };
 }
 
 /**
@@ -228,7 +237,7 @@ export function unclearedBetween(
   transactions: Iterable<Transaction>,
   b: Balance,
   after: Balance | undefined,
-  belongs: Belongs = () => true,
+  belongs: Belongs,
 ): Posting[] {
   const out: Posting[] = [];
   for (const t of transactions) {

@@ -24,14 +24,13 @@ import {
 } from "../data/source/source.js";
 import { diagnostic } from "../data/source/diagnostics.js";
 import { compareTime } from "../data/time/time.js";
-import { obligationPlaceIn } from "../data/model/account.js";
+import { obligationPlaceIn, rootType } from "../data/model/account.js";
 import { duplicateAnchors, resolveTags } from "./normalize/anchors.js";
 import {
   collectDeclarations,
   inherit,
-  inheritCommodity,
   makeAccount,
-  makeCommodity,
+  settledCommodity,
   type Declarations,
 } from "./normalize/declarations.js";
 import { collectModules } from "./normalize/modules.js";
@@ -49,7 +48,7 @@ import { obligationEntities, type ObligationEntities } from "./normalize/shared.
 import { validate } from "./normalize/validate.js";
 
 export interface HuekeOptions {
-  /** Used only when the ledger has no `option timezone`. */
+  /** The default time zone when the ledger's own is not written, invalid or repeated. */
   readonly timezone?: string;
   /** Turns on strict mode for every kind, whatever the ledger says. */
   readonly strict?: boolean;
@@ -157,20 +156,17 @@ export class Hueke {
       out,
     );
     inner.groups = groups;
-    this.groups = groupLedgers(groups);
 
     // Anchors defined more than once define nothing (docs/core/anchors.md, "Anchors").
     const duplicated = duplicateAnchors(modules.items, declared.accounts, where, out);
     for (const [id, a] of declared.accounts)
       if (a.anchor !== undefined && duplicated.has(a.anchor)) {
-        const rest: { -readonly [K in keyof Account]?: Account[K] } = { ...a };
-        delete rest.anchor;
-        declared.accounts.set(id, rest as Account);
+        const { anchor, ...rest } = a;
+        declared.accounts.set(id, rest);
       }
     const defines = (ref: AnchorRef): boolean => !duplicated.has(anchorKey(ref));
     const usedDecimals = new Map<Id, number>();
     const base = {
-      settings: declared.settings,
       format: declared.settings,
       aliases: declared.aliases,
       time: { timezone: declared.settings.timezone, weekStart: declared.settings.weekStart },
@@ -203,12 +199,10 @@ export class Hueke {
 
     // Step 6: group ledgers, pad balances, sorting, undeclared objects and inferred precision
     const precision = (id: Id): number =>
-      settledPrecision(
-        declared.commodities.get(id) ?? inheritCommodity(makeCommodity(id), declared.commodities),
-        usedDecimals.get(id),
-      );
+      settledCommodity(id, declared.commodities, usedDecimals.get(id)).precision;
     const converted = convertGroups(groups, transactions, precision, out);
     for (const t of converted) order.set(t, order.size);
+    this.groups = groupLedgers(groups);
     transactions = [...transactions, ...converted];
     const generated = expandPads(
       balances,
@@ -237,7 +231,7 @@ export class Hueke {
       });
     this.balances = balances;
 
-    // Undeclared accounts and commodities are created in the order of their first use.
+    // Undeclared accounts, commodities and entities are created in the order of their first use.
     const uses: Use[] = [];
     const postingUses = (t: Transaction, span?: SourceSpan): void => {
       for (const p of t.postings) {
@@ -285,16 +279,13 @@ export class Hueke {
           at?.span,
         ),
       );
-      const settings: { -readonly [K in keyof LedgerSettings]?: LedgerSettings[K] } = {
-        ...this.settings,
-      };
-      delete settings.incomeExpenseRoot;
-      this.settings = settings as LedgerSettings;
+      const { incomeExpenseRoot, ...settings } = this.settings;
+      this.settings = settings;
     }
     inner.diagnostics.push(...modules.parsed, ...out);
   }
 
-  /** Creates undeclared accounts and commodities, each after the declared ones, as first used. */
+  /** Creates undeclared accounts, commodities and entities, after the declared ones, as first used. */
   #resolve(
     declared: Declarations,
     usedDecimals: ReadonlyMap<Id, number>,
@@ -310,13 +301,10 @@ export class Hueke {
     const strictEntity = this.settings.strict.includes("entity");
     const entities = new Map(declared.entities);
     const commodities = new Map<Id, Commodity>();
-    for (const [id, c] of declared.commodities)
-      commodities.set(
-        id,
-        c.precisionWritten ? c : { ...c, precision: settledPrecision(c, usedDecimals.get(id)) },
-      );
+    for (const id of declared.commodities.keys())
+      commodities.set(id, settledCommodity(id, declared.commodities, usedDecimals.get(id)));
     const accounts = new Map(declared.accounts);
-    const known = (id: Id): boolean => declared.roots.has(id.split(":")[0] ?? "");
+    const known = (id: Id): boolean => rootType(declared.roots, id) !== undefined;
     if (strictAccount)
       for (const a of declared.accounts.values())
         if (!known(a.id))
@@ -324,7 +312,7 @@ export class Hueke {
             diagnostic(
               "strict.unknown-root",
               `the root of ${a.id} is not a known root`,
-              declared.sources.get(a),
+              declared.accountSources.get(a.id),
               a.span,
             ),
           );
@@ -361,11 +349,8 @@ export class Hueke {
         }
       }
       if (commodity === undefined || commodity === "" || commodities.has(commodity)) continue;
-      const c = inheritCommodity(makeCommodity(commodity), declared.commodities);
-      commodities.set(
-        commodity,
-        c.precisionWritten ? c : { ...c, precision: usedDecimals.get(commodity) ?? 0 },
-      );
+      const c = settledCommodity(commodity, declared.commodities, usedDecimals.get(commodity));
+      commodities.set(commodity, c);
       out.push(
         strictCommodity
           ? diagnostic("strict.undeclared", `commodity ${commodity} is not declared`, source, span)
@@ -391,17 +376,12 @@ export function check(hueke: Hueke): Diagnostic[] {
     transactions: hueke.transactions,
     balances: hueke.balances,
     commodities: new Map(hueke.commodities.map((c) => [c.id, c])),
-    accounts: new Map(hueke.accounts.map((a) => [a.id, a])),
+    accounts: accountsById(hueke),
     obligations: inner.obligations,
     decimals: inner.decimals,
     groups: inner.groups,
   });
   return [...inner.diagnostics, ...inner.validated];
-}
-
-/** A commodity's precision as #resolve settles it: declared, else inferred from the loaded records. */
-function settledPrecision(c: Commodity | undefined, decimals: number | undefined): number {
-  return c?.precisionWritten ? c.precision : (decimals ?? 0);
 }
 
 /**
@@ -416,6 +396,19 @@ export function sourceOrder(hueke: Hueke): (t: Transaction) => number {
 /** The entities of each obligation, by its account ID. Internal to Core. */
 export function obligationEntitiesOf(hueke: Hueke): ObligationEntities {
   return internals.get(hueke)?.obligations ?? new Map();
+}
+
+/** Each initialized ledger's accounts by ID, kept: a ledger never changes after `init`. */
+const keptAccounts = new WeakMap<Hueke, ReadonlyMap<Id, Account>>();
+
+/** The ledger's accounts by ID. Internal to Core. */
+export function accountsById(hueke: Hueke): ReadonlyMap<Id, Account> {
+  let accounts = keptAccounts.get(hueke);
+  if (!accounts) {
+    accounts = new Map(hueke.accounts.map((a) => [a.id, a]));
+    if (initialized(hueke)) keptAccounts.set(hueke, accounts);
+  }
+  return accounts;
 }
 
 /** Whether init() has run. Internal to Core. */

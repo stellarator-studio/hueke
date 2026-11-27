@@ -28,13 +28,25 @@ export function postingIndex(hueke: Hueke): Map<Id, Posting> {
   return new Map(hueke.transactions.flatMap((t) => t.postings.map((p) => [p.id, p] as const)));
 }
 
+/** Each ledger's transactions by ID, kept: `register` and `reconcile` ask for them per row. */
+const kept = new WeakMap<Hueke, ReadonlyMap<Id, Transaction>>();
+
+function transactionsById(hueke: Hueke): ReadonlyMap<Id, Transaction> {
+  let transactions = kept.get(hueke);
+  if (!transactions) {
+    transactions = new Map(hueke.transactions.map((t) => [t.id, t]));
+    kept.set(hueke, transactions);
+  }
+  return transactions;
+}
+
 export function postingRows(
   hueke: Hueke,
   postings: readonly Posting[],
   axis: Axis,
   shown: (account: Id) => string = (account) => account,
 ): PostingRow[] {
-  const transactions = new Map(hueke.transactions.map((t) => [t.id, t]));
+  const transactions = transactionsById(hueke);
   return postings.flatMap((p) => {
     const t = transactions.get(p.transaction);
     if (!t) return [];

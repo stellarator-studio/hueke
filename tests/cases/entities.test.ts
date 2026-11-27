@@ -1,7 +1,7 @@
 // docs/core/entities.md
 import { describe, expect, it } from "vitest";
 import { balance, check, query } from "../../srcs/index.js";
-import { codes, descriptions, ledger } from "./ledger.js";
+import { codes, descriptions, diagnostics, ledger } from "./ledger.js";
 
 const SALARY = `
 2026-10-05 * "October salary" @acme
@@ -99,6 +99,15 @@ entity NAT
     expect(query(h).entities("Nat Chen").postings()).toEqual([]);
     expect(query(h).entities("NAT").postings()).toHaveLength(2);
     expect(h.transactions[0]?.refs).toEqual([{ role: "person", entity: "NAT" }]);
+  });
+  it("declared twice is declaration.duplicate on the second", () => {
+    const text = "entity KEN\n    display-name Ken Chen\nentity KEN\n";
+    const h = ledger(text);
+    expect(codes(h)).toEqual(["declaration.duplicate"]);
+    expect(diagnostics(h, "declaration.duplicate")[0]?.span?.start).toBe(
+      text.lastIndexOf("entity KEN") + (h.data.get("main.hueke")?.text.indexOf(text) ?? 0),
+    );
+    expect(h.entities.map((e) => e.displayName)).toEqual(["Ken Chen"]);
   });
   it("type is reserved, and the declaration is not loaded", () => {
     const h = ledger(`entity NAT\n    type person\n`);

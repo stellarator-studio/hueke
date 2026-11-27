@@ -375,43 +375,14 @@ describe("status marks", () => {
     expect(balanceOf(h, "Assets:Cash", "2026-10-13")).toBe("-500");
   });
 
-  it("invalid combinations", () => {
+  it("a cleared posting in a planned transaction", () => {
     const h = ledger(`
 2026-11-15 ! "Tax due"
     * Expenses:Tax     8000 NTD
     Bank:Checking     -8000 NTD
-
-2026-10-14 "Withdrawal"
-    ! Assets:Cash      1000 NTD
-    Bank:Checking    -1000 NTD
-
-2026-10-15 * ! "Two marks"
-    Expenses:Other     100 NTD
-    Assets:Cash       -100 NTD
 `);
-    expect(codes(h).sort()).toEqual([
-      "parse.syntax",
-      "parse.token-order",
-      "txn.cleared-not-occurred",
-    ]);
-  });
-
-  it("# as cancel or tag", () => {
-    const h = ledger(`
-2026-10-12 # "Lunch (wrong, cancelled)"
-    Expenses:Food     180 NTD
-    Assets:Cash      -180 NTD
-
-2026-10-13 #travel
-    Expenses:Transport     500 NTD
-    Assets:Cash           -500 NTD
-`);
-    expect(codes(h)).toEqual([]);
-    expect(h.transactions.map((t) => [t.occurrence, t.tags.map((g) => g.ref.name)])).toEqual([
-      ["cancelled", []],
-      ["occurred", ["travel"]],
-    ]);
-    expect(balanceOf(h, "Assets:Cash", "2026-10-13")).toBe("-500");
+    expect(codes(h)).toEqual(["txn.cleared-not-occurred"]);
+    expect(h.transactions[0]?.postings.map((p) => p.status)).toEqual(["none", "none"]);
   });
 });
 

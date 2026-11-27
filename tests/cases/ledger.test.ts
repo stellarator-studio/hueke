@@ -150,6 +150,13 @@ describe("source positions", () => {
       'option timezone UTC\r\n2026-10-12 "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash';
     expect(parse("main.hueke", text).text).toBe(text);
   });
+  it("counts lines and columns from 1, a line start on its own line", () => {
+    const text = '2026-10-12 "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash\n';
+    const data = parse("main.hueke", text);
+    expect(position(data, 0)).toEqual({ line: 1, column: 1 });
+    expect(position(data, text.indexOf("Expenses"))).toEqual({ line: 2, column: 5 });
+    expect(position(data, text.indexOf("    Assets"))).toEqual({ line: 3, column: 1 });
+  });
   it("counts offsets and columns in UTF-16 code units", () => {
     const text = '2026-10-12 "🍜 Ramen" #x\n';
     const data = parse("main.hueke", text);
@@ -173,6 +180,11 @@ describe("strict mode", () => {
 
   it("normal mode", () => {
     expect(codes(ledger(UNDECLARED), true)).toEqual(["name.inferred-commodity"]);
+  });
+  it("an account declared under an unknown root", () => {
+    expect(codes(ledger("option strict account\n\naccount Spending:Food\n"), true)).toEqual([
+      "strict.unknown-root",
+    ]);
   });
   it("every kind", () => {
     const h = ledger(`option strict account, commodity, entity\n${UNDECLARED}`);

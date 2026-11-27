@@ -17,6 +17,7 @@ export const logicalPath = (path: SourcePath): SourcePath => path.normalize("NFC
  * root directory when it starts with `/`.
  */
 export function resolvePath(from: SourcePath, written: string): ResolvedPath {
+  if (written === "") return { error: "path.invalid", message: "the path is empty" };
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(written))
     return { error: "path.invalid", message: `"${written}" has a scheme` };
   const parts = written.split("/");

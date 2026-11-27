@@ -1,14 +1,13 @@
 // Normalization step 1: syntax the parser reads but Core does not implement yet
 // (docs/core/diagnostics.md, "Unsupported syntax"). Each such record is reported as
 // syntax.unsupported and dropped, so a ledger never computes as if the line were not there.
-// An entry goes when its feature is built.
 
 import { UNSUPPORTED_SCOPES } from "../../data/raw/anchor.js";
 import type { ItemData, PostingData, TagData } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 
-const DECLARATIONS = new Set(["schedule", "installment", "rule"]);
+const UNSUPPORTED_DECLARATIONS = new Set(["schedule", "installment", "rule"]);
 const PROPERTIES = new Set([
   "entity type",
   "account active",
@@ -22,8 +21,8 @@ const PROPERTIES = new Set([
 /**
  * The items Core supports, and the transactions it does not, marked dropped; reports every
  * unsupported item. Other unsupported items are left out. With `group` set, for a group ledger,
- * a posting's split is not reported: conversion reads it (docs/core/group-ledgers.md, "Group
- * ledgers").
+ * a posting's split and paid-by are not reported: conversion reads them
+ * (docs/core/group-ledgers.md, "Group ledgers").
  */
 export function supported(
   items: readonly ItemData[],
@@ -39,6 +38,9 @@ export function supported(
   });
 }
 
+/** Whether a record of the ledger, not of a group ledger, holds no unsupported syntax. */
+export const isSupported = (item: ItemData): boolean => unsupported(item, false) === undefined;
+
 function unsupported(item: ItemData, group: boolean): string | undefined {
   if (item.kind === "balance") return undefined;
   if (item.kind === "transaction") {
@@ -51,7 +53,7 @@ function unsupported(item: ItemData, group: boolean): string | undefined {
     }
     return tags(item.tags);
   }
-  if (DECLARATIONS.has(item.kind)) return item.kind;
+  if (UNSUPPORTED_DECLARATIONS.has(item.kind)) return item.kind;
   for (const line of item.lines)
     if (line.kind === "property" && PROPERTIES.has(`${item.kind} ${line.key}`))
       return `${item.kind} ${line.key}`;

@@ -63,7 +63,9 @@ export function validate(input: ValidationInput): Diagnostic[] {
     unbalanced(t, commodities, source, out);
     for (const p of t.postings) {
       const c = commodities.get(p.amount.commodity);
-      if (!c) continue;
+      // Only amounts as written are checked: a filled-in amount has no digits written.
+      const written = input.decimals.get(p);
+      if (!c || written === undefined) continue;
       if (c.item && !isInteger(rational(p.amount.value)))
         out.push(
           diagnostic(
@@ -73,8 +75,7 @@ export function validate(input: ValidationInput): Diagnostic[] {
             p.span,
           ),
         );
-      const written = input.decimals.get(p);
-      if (!c.item && c.precisionWritten && written !== undefined && written > c.precision)
+      if (!c.item && c.precisionWritten && written > c.precision)
         out.push(
           diagnostic(
             "posting.excess-precision",
@@ -174,16 +175,10 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
     if (b.mode !== "hard") continue;
     const commodity = b.amount.commodity;
     const belongs = balanceBelongs(b, input.accounts, input.obligations);
-    const { total: recorded, fractions } = balanceAt(
-      index,
-      b.account,
-      commodity,
-      b.effective,
-      belongs,
-    );
+    const { total: recorded, k } = balanceAt(index, b.account, commodity, b.effective, belongs);
     const asserted = rational(b.amount.value);
     const precision = commodities.get(commodity)?.precision ?? 0;
-    if (withinHalfUnit(sub(recorded, asserted), precision, fractions ? 2 : 1)) continue;
+    if (withinHalfUnit(sub(recorded, asserted), precision, k)) continue;
     const uncleared = unclearedBetween(transactions, b, before, belongs)
       .map((p) => `${p.effective.localDate} ${p.amount.value}`)
       .join(", ");
@@ -202,8 +197,10 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
 /** Postings outside any obligation, obligations without an entity, mixed commodities. */
 function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
   const { transactions, accounts, obligations } = input;
-  const seen = new Map<Id, { commodities: Set<Id>; linked: boolean; unlinked?: Posting }>();
-  const sources = new Map<Posting, SourcePath>();
+  const seen = new Map<
+    Id,
+    { commodities: Set<Id>; linked: boolean; unlinked?: { p: Posting; source: SourcePath } }
+  >();
   // Where a record is written: generated postings are not written anywhere.
   for (const b of input.balances)
     if (obligationPlaceIn(b.account, accounts)?.kind === "nested")
@@ -242,7 +239,6 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
       if (!entry) {
         entry = { commodities: new Set(), linked: false };
         seen.set(place.obligation, entry);
-        sources.set(p, t.source);
         if ((obligations.get(place.obligation) ?? []).length === 0)
           out.push(
             diagnostic(
@@ -254,10 +250,7 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
           );
       }
       if (entry.commodities.size > 0 && !entry.commodities.has(p.amount.commodity))
-        if (!entry.unlinked) {
-          entry.unlinked = p;
-          sources.set(p, t.source);
-        }
+        entry.unlinked ??= { p, source: t.source };
       entry.commodities.add(p.amount.commodity);
       if (p.price ?? p.cost) entry.linked = true;
     }
@@ -267,8 +260,8 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
         diagnostic(
           "obligation.unlinked-commodity",
           `${obligation} has postings in ${[...e.commodities].join(", ")} and none has a price or a cost`,
-          sources.get(e.unlinked),
-          e.unlinked.span,
+          e.unlinked.source,
+          e.unlinked.p.span,
         ),
       );
 }
@@ -289,14 +282,10 @@ function refunds(input: ValidationInput, out: Diagnostic[]): void {
     if (!first.has(m) && [...m.refunded.keys()].some((key) => exceeds(m, key)))
       first.set(m, refund);
   });
-  // In the order of the refunds that exceed.
-  const position = new Map(transactions.map((t, i) => [t, i]));
-  const exceeded = [...measures].flatMap(([target, m]) => {
-    const t = first.get(m);
-    return t ? [{ target, m, first: t }] : [];
-  });
-  exceeded.sort((a, b) => (position.get(a.first) ?? 0) - (position.get(b.first) ?? 0));
-  for (const { target, m, first: t } of exceeded) {
+  // `first` is filled in transaction order: in the order of the refunds that exceed.
+  const targets = new Map([...measures].map(([target, m]) => [m, target]));
+  for (const [m, t] of first) {
+    const target = targets.get(m) ?? "";
     const parts = [...m.refunded]
       .filter(([key]) => exceeds(m, key))
       .map(([key, r]) => {

@@ -624,6 +624,16 @@ describe("reconcile", () => {
       "opening         0.00 USD\n2026-10-20  *  20.00 USD  Gift\nclosing        20.00 USD\n",
     );
   });
+  it("leaves out asserted and difference when no Balance sits at --at", () => {
+    expect(hueke("reconcile Bank:Checking --file main.hueke --at 2026-10-31").stdout).toBe(
+      "Bank:Checking  NTD  2026-10-25 .. 2026-10-31\n" +
+        "opening    9,100 NTD\n" +
+        "closing    9,100 NTD\n" +
+        "\n" +
+        "uncleared\n" +
+        "2026-10-03    Bank:Checking  -500 NTD  Bookstore\n",
+    );
+  });
   it("needs one account and --at", () => {
     expect(hueke("reconcile --file main.hueke --at 2026-10-25").stderr).toBe(
       "hueke: reconcile takes exactly one account\n",
@@ -924,9 +934,10 @@ account Bank:Checking %main-bank
     Expenses:Lodging     8000 NTD
     Bank:Checking       -8000 NTD
 `);
-    expect(hueke("group ^tag:trip --file main.hueke --format csv", trip).stdout).toBe(
-      hueke("group ^trip --file main.hueke --format csv", trip).stdout,
-    );
+    const out = hueke("group ^trip --file main.hueke --format csv", trip).stdout;
+    expect(out).toContain("anchor,2026-10-18,transaction,trip,Trip\n");
+    expect(out).toContain(",Hotel\n");
+    expect(hueke("group ^tag:trip --file main.hueke --format csv", trip).stdout).toBe(out);
   });
   const TRIP = {
     "/ledger/main.hueke":
