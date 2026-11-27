@@ -202,7 +202,7 @@ export class Hueke {
       settledCommodity(id, declared.commodities, usedDecimals.get(id)).precision;
     const converted = convertGroups(groups, transactions, precision, out);
     for (const t of converted) order.set(t, order.size);
-    this.groups = groupLedgers(groups);
+    this.groups = groupLedgers(groups, new Set(converted.map((t) => t.id)));
     transactions = [...transactions, ...converted];
     const generated = expandPads(
       balances,

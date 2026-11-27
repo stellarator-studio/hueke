@@ -10,6 +10,7 @@ import type {
   Amount,
   Commodity,
   GroupLedger,
+  GroupRow,
   GroupShare,
   Id,
   LedgerSettings,
@@ -268,17 +269,91 @@ export function sharedNames(groups: readonly Group[]): SharedNames {
   return { groups: new Set(groups.map((g) => g.shared.as)), transactions: ids };
 }
 
-/** The group ledgers that convert, as the ledger lists them. */
-export function groupLedgers(groups: readonly Group[]): GroupLedger[] {
+/**
+ * The group ledgers that convert, as the ledger lists them, with their group tables.
+ * `converted` holds the IDs of the converted transactions.
+ */
+export function groupLedgers(groups: readonly Group[], converted: ReadonlySet<Id>): GroupLedger[] {
   return groups
     .filter((g) => g.converts)
-    .map((g) => ({
-      path: g.path,
-      name: g.shared.as,
-      ...(g.description !== undefined && { description: g.description }),
-      shares: g.shares,
-      account: g.account,
-    }));
+    .map((g) => {
+      const rows = g.transactions.map((t) => groupRow(g, t, converted));
+      const members = [...new Set(g.shares.map((s) => mapEntity(g, s.entity)))];
+      return {
+        path: g.path,
+        name: g.shared.as,
+        ...(g.description !== undefined && { description: g.description }),
+        shares: g.shares,
+        account: g.account,
+        rows,
+        positions: members.map((entity) => ({
+          entity,
+          amounts: amounts(
+            rows.flatMap((r) => r.positions?.find((m) => m.entity === entity)?.amounts ?? []),
+          ),
+        })),
+        spending: amounts(rows.flatMap((r) => r.spending)),
+      };
+    });
+}
+
+/**
+ * A group transaction's row in the group table (docs/core/group-ledgers.md, "Group table"): its
+ * spending as written, and each member's position from it, by weights.
+ */
+function groupRow(g: Group, t: Transaction, converted: ReadonlySet<Id>): GroupRow {
+  const members = new Set(g.shares.map((s) => s.entity));
+  const quiet: Report = () => undefined; // conversion has reported them
+  const spending: Amount[] = [];
+  // Members that `entityMap` maps to one entity count as one.
+  const positions = new Map<Id, Amount[]>([...members].map((m) => [mapEntity(g, m), []]));
+  let failed = false;
+  const owe = (member: Id, weight: Amount): void => {
+    const w = mapAmount(g, weight);
+    positions
+      .get(mapEntity(g, member))
+      ?.push({ value: decimal(neg(rational(w.value))), commodity: w.commodity });
+  };
+  for (const p of t.postings) {
+    if (isPnl(g.declared.roots, p.account)) {
+      spending.push(mapAmount(g, p.amount));
+      for (const m of members) {
+        const fraction = shareOf({ ...g, self: m }, t, p, members, quiet);
+        if (fraction === undefined) failed = true;
+        else if (!isZero(fraction)) owe(m, weightOf(scaled(p, fraction)));
+      }
+      continue;
+    }
+    const entities = (p.refs.length > 0 ? p.refs : t.refs).map((r) => r.entity);
+    const [entity] = entities;
+    if (entity === undefined || entities.length > 1 || !members.has(entity)) failed = true;
+    else owe(entity, weightOf(p));
+  }
+  const id = convertedId(g, t);
+  return {
+    id: t.id,
+    ...(converted.has(id) && { converted: id }),
+    effective: t.effective,
+    ...(t.description !== undefined && { description: t.description }),
+    ...(t.span && { span: t.span }),
+    spending: amounts(spending),
+    ...(!failed && {
+      positions: [...positions]
+        .map(([entity, list]) => ({ entity, amounts: amounts(list) }))
+        .filter((m) => m.amounts.length > 0),
+    }),
+  };
+}
+
+/** Amounts added up per commodity, by commodity code, leaving out those adding up to zero. */
+function amounts(list: readonly Amount[]): Amount[] {
+  const totals = new Map<Id, Rational>();
+  for (const a of list)
+    totals.set(a.commodity, add(totals.get(a.commodity) ?? ZERO, rational(a.value)));
+  return [...totals]
+    .filter(([, v]) => !isZero(v))
+    .sort(([a], [b]) => compareText(a, b))
+    .map(([commodity, v]) => ({ value: decimal(v), commodity }));
 }
 
 /**

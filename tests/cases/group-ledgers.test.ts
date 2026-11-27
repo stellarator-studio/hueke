@@ -1,7 +1,7 @@
 // docs/core/group-ledgers.md
 import { describe, expect, it } from "vitest";
 import { balance, Hueke, query } from "../../srcs/index.js";
-import type { Transaction } from "../../srcs/index.js";
+import type { GroupLedger, Transaction } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, modules, rows } from "./ledger.js";
 
 const GROUP = `module shared "Tokyo trip"
@@ -152,6 +152,13 @@ describe("the example", () => {
           { entity: "BOB", ratio: "1" },
         ],
         account: "Shared:tokyo-trip",
+        rows: expect.any(Array) as unknown,
+        positions: [
+          { entity: "SUBANG", amounts: [{ value: "-10/3", commodity: "NTD" }] },
+          { entity: "AMY", amounts: [{ value: "-10/3", commodity: "NTD" }] },
+          { entity: "BOB", amounts: [{ value: "20/3", commodity: "NTD" }] },
+        ],
+        spending: [{ value: "13600", commodity: "NTD" }],
       },
     ]);
   });
@@ -1248,6 +1255,313 @@ describe("spans of converted postings", () => {
   });
 });
 
+describe("group table", () => {
+  const NTD = (value: string) => [{ value, commodity: "NTD" }];
+  const table = (h: Hueke): GroupLedger => {
+    const [g] = h.groups;
+    if (!g) throw new Error("no group ledger");
+    return g;
+  };
+  /** Each row without its effective time and span. */
+  const plainRows = (g: GroupLedger) =>
+    g.rows.map((r) => {
+      const { effective: _e, span: _s, ...rest } = r;
+      return rest;
+    });
+
+  it("gives the example's rows", () => {
+    const g = table(trip(MAIN));
+    expect(plainRows(g)).toStrictEqual([
+      {
+        id: "hotel",
+        converted: "shared:tokyo-trip:hotel",
+        description: "Hotel",
+        spending: NTD("10000"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("20000/3") },
+          { entity: "AMY", amounts: NTD("-10000/3") },
+          { entity: "BOB", amounts: NTD("-10000/3") },
+        ],
+      },
+      {
+        id: "dinner",
+        converted: "shared:tokyo-trip:dinner",
+        description: "Dinner, BOB was not there",
+        spending: NTD("3000"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("1500") },
+          { entity: "AMY", amounts: NTD("-1500") },
+        ],
+      },
+      {
+        id: "taxi",
+        converted: "shared:tokyo-trip:taxi",
+        description: "Taxi",
+        spending: NTD("600"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-200") },
+          { entity: "AMY", amounts: NTD("400") },
+          { entity: "BOB", amounts: NTD("-200") },
+        ],
+      },
+      {
+        id: "pay-amy",
+        converted: "shared:tokyo-trip:pay-amy",
+        description: "AMY pays SUBANG",
+        spending: [],
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-4430") },
+          { entity: "AMY", amounts: NTD("4430") },
+        ],
+      },
+      {
+        id: "pay-bob",
+        converted: "shared:tokyo-trip:pay-bob",
+        description: "BOB pays SUBANG",
+        spending: [],
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-3540") },
+          { entity: "BOB", amounts: NTD("3540") },
+        ],
+      },
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-10/3") },
+      { entity: "AMY", amounts: NTD("-10/3") },
+      { entity: "BOB", amounts: NTD("20/3") },
+    ]);
+    expect(g.spending).toStrictEqual(NTD("13600"));
+  });
+  it("gives each row its group transaction's time and place in the group ledger", () => {
+    const g = table(trip(MAIN));
+    expect(g.rows.map((r) => r.effective.localDate)).toEqual([
+      "2026-10-18",
+      "2026-10-19",
+      "2026-10-20",
+      "2026-10-30",
+      "2026-10-30",
+    ]);
+    const [hotel] = g.rows;
+    expect(GROUP.slice(hotel?.span?.start, hotel?.span?.end)).toMatch(/^2026-10-18 \* %hotel/);
+  });
+  it("gives the owner's amounts as the converted postings on the shared account", () => {
+    const h = trip(MAIN);
+    const g = table(h);
+    for (const r of g.rows) {
+      const t = h.transactions.find((x) => x.id === r.converted);
+      const own = t?.postings.filter((p) => p.account === "Shared:tokyo-trip") ?? [];
+      expect(r.positions?.find((m) => m.entity === "SUBANG")?.amounts).toEqual(
+        own.map((p) => p.amount),
+      );
+    }
+  });
+  it("is not changed by actual payments", () => {
+    const paid = `
+2026-10-25 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Liabilities:Card    -10000 NTD
+`;
+    expect(trip(`${MAIN}${paid}`).groups).toStrictEqual(trip(MAIN).groups);
+  });
+  it("keeps a row's positions when it does not convert for an unmapped account", () => {
+    const h = trip(OPEN.replace("    map Pay:Transfer -> Bank:Checking\n", ""));
+    const g = table(h);
+    const payAmy = g.rows.find((r) => r.id === "pay-amy");
+    expect(payAmy).not.toHaveProperty("converted");
+    expect(payAmy?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-4430") },
+      { entity: "AMY", amounts: NTD("4430") },
+    ]);
+    expect(g.positions).toStrictEqual(table(trip(MAIN)).positions);
+  });
+  it("keeps a row where the owner has nothing, without converting it", () => {
+    const g = table(
+      trip(
+        OPEN,
+        GROUP.replace(
+          "Expenses:Transport   600 NTD",
+          "Expenses:Transport   600 NTD\n        split @AMY @BOB",
+        ),
+      ),
+    );
+    const taxi = g.rows.find((r) => r.id === "taxi");
+    expect(taxi).not.toHaveProperty("converted");
+    expect(taxi?.positions).toStrictEqual([
+      { entity: "AMY", amounts: NTD("300") },
+      { entity: "BOB", amounts: NTD("-300") },
+    ]);
+  });
+  it.each([
+    [
+      "member money without a member",
+      "Pay:Cash            -600 NTD @AMY",
+      "Pay:Cash            -600 NTD",
+    ],
+    [
+      "member money of someone not a member",
+      "Pay:Cash            -600 NTD @AMY",
+      "Pay:Cash            -600 NTD @CAROL",
+    ],
+    [
+      "a split naming someone not a member",
+      "Expenses:Transport   600 NTD",
+      "Expenses:Transport   600 NTD\n        split @SUBANG @CAROL",
+    ],
+  ])("gives no positions for %s, but still counts the spending", (_, from, to) => {
+    const g = table(trip(OPEN, GROUP.replace(from, to)));
+    const taxi = g.rows.find((r) => r.id === "taxi");
+    expect(taxi).not.toHaveProperty("positions");
+    expect(taxi).not.toHaveProperty("converted");
+    expect(taxi?.spending).toStrictEqual(NTD("600"));
+    expect(g.spending).toStrictEqual(NTD("13600"));
+    // The group's positions without the taxi's.
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("590/3") },
+      { entity: "AMY", amounts: NTD("-1210/3") },
+      { entity: "BOB", amounts: NTD("620/3") },
+    ]);
+  });
+  it("counts a price in its commodity in positions, and the amount's commodity in spending", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-21 * %museum "Museum"
+    Expenses:Fun   9000 JPY @@ 1992 NTD
+    Pay:Cash      -1992 NTD @AMY
+`,
+      ),
+    );
+    const museum = g.rows.find((r) => r.id === "museum");
+    expect(museum?.spending).toStrictEqual([{ value: "9000", commodity: "JPY" }]);
+    expect(museum?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-664") },
+      { entity: "AMY", amounts: NTD("1328") },
+      { entity: "BOB", amounts: NTD("-664") },
+    ]);
+    expect(g.spending).toStrictEqual([
+      { value: "9000", commodity: "JPY" },
+      { value: "13600", commodity: "NTD" },
+    ]);
+  });
+  it("counts income as negative spending", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-22 * %refund "Refund"
+    Income:Refund   -300 NTD
+    Pay:Cash         300 NTD @AMY
+`,
+      ),
+    );
+    const refund = g.rows.find((r) => r.id === "refund");
+    expect(refund?.spending).toStrictEqual(NTD("-300"));
+    expect(refund?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("100") },
+      { entity: "AMY", amounts: NTD("-200") },
+      { entity: "BOB", amounts: NTD("100") },
+    ]);
+    expect(g.spending).toStrictEqual(NTD("13300"));
+  });
+  it("maps commodities and members", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @SUBANG -> @ME\n    map commodity NTD -> TWD\n",
+      ),
+    );
+    const g = table(h);
+    const TWD = (value: string) => [{ value, commodity: "TWD" }];
+    expect(g.rows[0]?.spending).toStrictEqual(TWD("10000"));
+    expect(g.rows[0]?.positions).toStrictEqual([
+      { entity: "ME", amounts: TWD("20000/3") },
+      { entity: "AMY", amounts: TWD("-10000/3") },
+      { entity: "BOB", amounts: TWD("-10000/3") },
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "ME", amounts: TWD("-10/3") },
+      { entity: "AMY", amounts: TWD("-10/3") },
+      { entity: "BOB", amounts: TWD("20/3") },
+    ]);
+    expect(g.spending).toStrictEqual(TWD("13600"));
+    // The shares keep the group ledger's members.
+    expect(g.shares.map((s) => s.entity)).toEqual(["SUBANG", "AMY", "BOB"]);
+  });
+  it("lists a member with nothing in the group's positions only", () => {
+    const g = table(
+      trip(OPEN, GROUP.replace("    share @BOB 1\n", "    share @BOB 1\n    share @CAROL 0\n")),
+    );
+    expect(g.rows.every((r) => r.positions?.every((m) => m.entity !== "CAROL"))).toBe(true);
+    expect(g.positions.map((m) => m.entity)).toEqual(["SUBANG", "AMY", "BOB", "CAROL"]);
+    expect(g.positions[3]).toStrictEqual({ entity: "CAROL", amounts: [] });
+  });
+  it("leaves out commodities that add up to zero", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-23 * %even "Each paid their own"
+    Expenses:Food   300 NTD
+    Expenses:Food   300 NTD
+    Expenses:Food  -300 NTD
+    Pay:Cash       -100 NTD @SUBANG
+    Pay:Cash       -100 NTD @AMY
+    Pay:Cash       -100 NTD @BOB
+`,
+      ),
+    );
+    const even = g.rows.find((r) => r.id === "even");
+    expect(even?.spending).toStrictEqual(NTD("300"));
+    expect(even?.positions).toStrictEqual([]);
+    const zero = table(
+      trip(
+        OPEN,
+        `${GROUP}\n2026-10-23 * %nothing "Nothing"\n    Expenses:Food   300 NTD\n    Expenses:Food  -300 NTD\n`,
+      ),
+    ).rows.find((r) => r.id === "nothing");
+    expect(zero?.spending).toStrictEqual([]);
+  });
+  it("gives an unbalanced group transaction positions that do not add up to zero", () => {
+    const h = trip(OPEN, GROUP.replace("Pay:Card          -10000 NTD", "Pay:Card -9000 NTD"));
+    expect(codes(h)).toContain("txn.unbalanced");
+    const hotel = table(h).rows.find((r) => r.id === "hotel");
+    expect(hotel?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("17000/3") },
+      { entity: "AMY", amounts: NTD("-10000/3") },
+      { entity: "BOB", amounts: NTD("-10000/3") },
+    ]);
+  });
+  it("leaves out fields that have no value", () => {
+    const h = trip(
+      OPEN,
+      `${GROUP.replace('module shared "Tokyo trip"', "module shared")}
+2026-10-23 * %snack
+    Expenses:Food   30 NTD
+    Pay:Cash       -30 NTD @AMY
+`,
+    );
+    const g = table(h);
+    expect(Object.keys(g).sort()).toEqual(
+      ["account", "name", "path", "positions", "rows", "shares", "spending"].sort(),
+    );
+    const snack = g.rows.find((r) => r.id === "snack");
+    expect(Object.keys(snack ?? {}).sort()).toEqual(
+      ["converted", "effective", "id", "positions", "span", "spending"].sort(),
+    );
+    const noShare = table(
+      trip(
+        OPEN,
+        `${GROUP}\n2026-10-23 * %bob\n    Expenses:Food   30 NTD\n        split @BOB\n    Pay:Cash  -30 NTD @BOB\n`,
+      ),
+    ).rows.find((r) => r.id === "bob");
+    expect(Object.keys(noShare ?? {}).sort()).toEqual(
+      ["effective", "id", "positions", "span", "spending"].sort(),
+    );
+    expect(noShare?.positions).toStrictEqual([]);
+  });
+});
+
 describe("the shared account's time in a conversion", () => {
   const sharedDate = (t: Transaction | undefined): string | undefined =>
     t?.postings.find((p) => p.account === "Shared:tokyo-trip")?.effective.localDate;
@@ -1292,5 +1606,128 @@ describe("the shared account's time in a conversion", () => {
       "Liabilities:Card 2026-10-25",
       "Shared:tokyo-trip 2026-10-18",
     ]);
+  });
+});
+
+describe("members of the group table", () => {
+  const NTD = (value: string) => [{ value, commodity: "NTD" }];
+  const group = (h: Hueke): GroupLedger => {
+    const [g] = h.groups;
+    if (!g) throw new Error("no group ledger");
+    return g;
+  };
+
+  it("counts members mapped to one entity as one, in rows and in positions", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @AMY -> @FRIENDS\n    map @BOB -> @FRIENDS\n",
+      ),
+      `${GROUP}
+2026-10-31 * %amy-bob "AMY pays BOB"
+    Pay:Transfer    100 NTD @BOB
+    Pay:Transfer   -100 NTD @AMY
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const g = group(h);
+    expect(g.rows.map((r) => [r.id, r.positions])).toStrictEqual([
+      [
+        "hotel",
+        [
+          { entity: "SUBANG", amounts: NTD("20000/3") },
+          { entity: "FRIENDS", amounts: NTD("-20000/3") },
+        ],
+      ],
+      [
+        "dinner",
+        [
+          { entity: "SUBANG", amounts: NTD("1500") },
+          { entity: "FRIENDS", amounts: NTD("-1500") },
+        ],
+      ],
+      [
+        "taxi",
+        [
+          { entity: "SUBANG", amounts: NTD("-200") },
+          { entity: "FRIENDS", amounts: NTD("200") },
+        ],
+      ],
+      [
+        "pay-amy",
+        [
+          { entity: "SUBANG", amounts: NTD("-4430") },
+          { entity: "FRIENDS", amounts: NTD("4430") },
+        ],
+      ],
+      [
+        "pay-bob",
+        [
+          { entity: "SUBANG", amounts: NTD("-3540") },
+          { entity: "FRIENDS", amounts: NTD("3540") },
+        ],
+      ],
+      // AMY and BOB come to zero as one.
+      ["amy-bob", []],
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-10/3") },
+      { entity: "FRIENDS", amounts: NTD("10/3") },
+    ]);
+  });
+  it("gives the owner's amounts as the converted postings on the shared account, in each commodity", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @SUBANG -> @ME\n    map @AMY -> @FRIENDS\n",
+      ),
+      `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   60 B
+        split @SUBANG @AMY
+    Pay:Cash        -30 a @AMY
+    Pay:Cash        -60 B @SUBANG
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const g = group(h);
+    expect(g.rows).toHaveLength(6);
+    for (const r of g.rows) {
+      const t = h.transactions.find((x) => x.id === r.converted);
+      const own = t?.postings.filter((p) => p.account === "Shared:tokyo-trip") ?? [];
+      expect(r.positions?.find((m) => m.entity === "ME")?.amounts ?? []).toEqual(
+        own.map((p) => p.amount),
+      );
+    }
+    expect(g.rows.find((r) => r.id === "gifts")?.positions?.[0]).toStrictEqual({
+      entity: "ME",
+      amounts: [
+        { value: "30", commodity: "B" },
+        { value: "-10", commodity: "a" },
+      ],
+    });
+  });
+});
+
+describe("order of the group table", () => {
+  it("gives the rows in written order, not by date", () => {
+    const taxi = `2026-10-20 * %taxi "Taxi"
+    Expenses:Transport   600 NTD
+    Pay:Cash            -600 NTD @AMY
+`;
+    const pay = `2026-10-30 * %pay-bob "BOB pays SUBANG"
+    Pay:Transfer    3540 NTD @SUBANG
+    Pay:Transfer   -3540 NTD @BOB
+`;
+    const group = GROUP.replace(`${taxi}\n`, "")
+      .replace(pay, "")
+      .replace('2026-10-18 * %hotel "Hotel"', `${pay}\n${taxi}\n2026-10-18 * %hotel "Hotel"`);
+    expect(group.indexOf("%pay-bob")).toBeLessThan(group.indexOf("%hotel"));
+    const h = trip(OPEN, group);
+    expect(codes(h)).toEqual([]);
+    const [g] = h.groups;
+    expect(g?.rows.map((r) => r.id)).toEqual(["pay-bob", "taxi", "hotel", "dinner", "pay-amy"]);
+    expect(g?.positions).toStrictEqual(trip(OPEN).groups[0]?.positions);
   });
 });

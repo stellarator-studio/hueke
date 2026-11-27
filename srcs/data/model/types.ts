@@ -95,6 +95,25 @@ export interface GroupLedger {
   readonly description?: string;
   readonly shares: readonly GroupShare[];
   readonly account: Id;
+  readonly rows: readonly GroupRow[];
+  readonly positions: readonly MemberAmounts[];
+  readonly spending: readonly Amount[];
+}
+
+/** One group transaction in its group ledger's table. */
+export interface GroupRow {
+  readonly id: Id; // in the group ledger
+  readonly converted?: Id;
+  readonly effective: TimeValue;
+  readonly description?: string;
+  readonly span?: SourceSpan;
+  readonly spending: readonly Amount[];
+  readonly positions?: readonly MemberAmounts[]; // absent when its members cannot be read
+}
+
+export interface MemberAmounts {
+  readonly entity: Id;
+  readonly amounts: readonly Amount[];
 }
 
 // ---------- Entities ----------

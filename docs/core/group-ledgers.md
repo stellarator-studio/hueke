@@ -1,6 +1,6 @@
 # Group ledgers and shared accounts
 
-A **group ledger** records what a group of people spent together, such as a trip: one file that every member's ledger refers to. In a member's own ledger, a **shared account** refers to the group ledger and names which member is the ledger's owner, its **self**; each group transaction is then **converted** into a transaction of the owner's ledger, holding the owner's share and the money the owner paid. The shared account's balance is the owner's **position** in the group: what the group owes the owner, or, when negative, what the owner owes the group. This document covers group ledgers, shared accounts and their mappings, conversion, naming the account a payment actually came from, the group a group ledger forms in the owner's ledger, closing a shared account, and opening a group ledger as a ledger of its own.
+A **group ledger** records what a group of people spent together, such as a trip: one file that every member's ledger refers to. In a member's own ledger, a **shared account** refers to the group ledger and names which member is the ledger's owner, its **self**; each group transaction is then **converted** into a transaction of the owner's ledger, holding the owner's share and the money the owner paid. The shared account's balance is the owner's **position** in the group: what the group owes the owner, or, when negative, what the owner owes the group. This document covers group ledgers, shared accounts and their mappings, conversion, naming the account a payment actually came from, the group a group ledger forms in the owner's ledger, the group table of each member's position, closing a shared account, and opening a group ledger as a ledger of its own.
 
 ## Features
 
@@ -11,6 +11,7 @@ A **group ledger** records what a group of people spent together, such as a trip
 | Conversion | `implemented` |
 | Actual payments | `implemented` |
 | Group tags | `implemented` |
+| Group table | `implemented` |
 | Closing a shared account | `implemented` |
 | A group ledger on its own | `implemented` |
 
@@ -27,6 +28,23 @@ A group ledger is a referenced module that starts with a `module shared` declara
 | `description` | The description in its `module` declaration, if any. |
 | `shares` | Its members and their default ratios, in written order. |
 | `account` | The ID of the shared account that refers to it. |
+| `rows` | Its group table: one row per group transaction, in written order (see "Group table"). |
+| `positions` | Each member's position over the whole group ledger: the members' amounts in `rows` added up per commodity. One per member after `entityMap`, in the order of `shares`, a member with nothing having no amounts. |
+| `spending` | The spending of `rows` added up per commodity. |
+
+**Group row** (one of a group ledger's `rows`)
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The group transaction's ID in the group ledger: its anchor, or `~<n>` as in "Conversion". |
+| `converted` | The ID of its converted transaction; absent when it converts nothing. |
+| `effective` | The group transaction's effective time. |
+| `description` | Its description, if any. |
+| `span` | Where it is written in the group ledger, whose path is the group ledger's `path`. |
+| `spending` | Its spending postings' amounts as written, not by their prices or costs, added up per commodity, by commodity code; a commodity adding up to zero is left out. Income is negative. |
+| `positions` | Each member's position from it, per commodity, by commodity code: what the member paid minus the member's share of the spending, both as weights. In the order of `shares`; a member with nothing is left out, so it is empty when every member comes to zero. Absent when its members cannot be read. |
+
+A member's amounts are an `entity` and its `amounts`.
 
 **Postings of a group transaction**, told apart by account type (see [accounts.md](accounts.md), "Account roots"):
 
@@ -132,6 +150,18 @@ A group ledger forms one group in the owner's ledger, named `shared:<name>` (see
 - Transactions of the owner's ledger tagged `#shared:<name>` or `^shared:<name>` are members too, such as one's own spending on the trip.
 - A group ledger opened on its own carries none of these tags.
 
+### Group table
+
+Status: `implemented`
+
+The group table shows the members what each group transaction meant for each of them. It is read from the group ledger alone: actual payments, pads and anything else of the owner's ledger do not change it.
+
+- Shares are as in "Conversion", from the posting's own split or the module's ratios, worked out for each member, not only for S. Weights are as in [transactions.md](transactions.md), "Balancing": a share takes the posting's price or cost multiplied by the share, so `9000 JPY @@ 1992 TWD` counts in TWD in `positions` and in JPY in `spending`.
+- Commodities are mapped by `commodityMap` and members by `entityMap`, as in the converted transactions; members mapped to one entity count as one. Amounts are exact and may be fractions.
+- A group transaction that converts nothing still has its row. With `shared.missing-member` or `shared.unknown-member` it has no `positions`, and adds nothing to the group ledger's `positions`; its `spending` still counts. `shared.unmapped-account`, or S having nothing in it, changes nothing in its row.
+- A group transaction that does not balance (`txn.unbalanced`) still has its positions, which then do not add up to zero.
+- Without an actual payment, and with no other member mapped to S's entity, S's amounts in a row are the converted transaction's postings on A.
+
 ### Closing a shared account
 
 Status: `implemented`
@@ -234,6 +264,9 @@ Converted transactions, generated in SUBANG's ledger, each with the primary tag 
 | `query(ledger).accounts("Shared:tokyo-trip")` | The five converted transactions, each tagged `system:shared`, then the pad's on 2026-11-01 |
 | `query(ledger).primaryTag("shared:tokyo-trip")` | The five converted transactions; each has `primaryTarget` `shared:tokyo-trip`, the event's ID |
 | `query(ledger).ids("shared:tokyo-trip")` | The event |
+| `ledger.groups[0].rows` | Five rows, `hotel` to `pay-bob`, each with its `converted` ID. `spending`: 10000, 3000, 600, none, none NTD. `positions`: `hotel` SUBANG 20000/3, AMY −10000/3, BOB −10000/3; `dinner` SUBANG 1500, AMY −1500; `taxi` SUBANG −200, AMY 400, BOB −200; `pay-amy` SUBANG −4430, AMY 4430; `pay-bob` SUBANG −3540, BOB 3540 |
+| `ledger.groups[0].positions` | SUBANG −10/3, AMY −10/3, BOB 20/3 NTD |
+| `ledger.groups[0].spending` | 13600 NTD |
 
 **An actual payment**
 
