@@ -23,7 +23,7 @@ flowchart LR
     raw -- "load, init" --> derived["Derived model (Hueke)"]
     raw -- serialize --> text
     derived -- "setOption: text patches" --> text
-    api["query, balance, register, reconcile, pairedPostings, obligations, refunds, check"] --> derived
+    api["query, balance, register, reconcile, balanceChecks, pairedPostings, obligations, refunds, check"] --> derived
 ```
 
 - **Raw model**: what one file says, as written. **Derived model**: what initialization builds from the Raw models of one ledger. Both are defined in [core/ledger.md](core/ledger.md), "Concepts".
@@ -112,7 +112,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | [core/entities.md](core/entities.md) | `srcs/data/model/`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/records.ts` | `tests/cases/entities.test.ts` |
 | [core/obligations.md](core/obligations.md) | `srcs/data/model/account.ts` (where an account stands), `srcs/engine/normalize/declarations.ts` (inheritance), `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/query/` (settled obligations), `srcs/finance/` | `tests/cases/obligations.test.ts` |
 | [core/transactions.md](core/transactions.md) | `srcs/data/model/`, `srcs/engine/normalize/records.ts`, `srcs/engine/normalize/validate.ts` | `tests/cases/transactions.test.ts` |
-| [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts` | `tests/cases/balance.test.ts` |
+| [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts`, `srcs/engine/hueke.ts` (`balanceChecks`) | `tests/cases/balance.test.ts` |
 | [core/generators.md](core/generators.md) | `srcs/data/model/`, `srcs/engine/normalize/generate.ts` (once written), `srcs/engine/normalize/shared.ts` (tolerance), `srcs/engine/normalize/records.ts` (omitted amounts), `srcs/engine/normalize/validate.ts` | `tests/cases/generators.test.ts` (once written); the tolerance in `tests/cases/group-ledgers.test.ts` |
 | [core/group-ledgers.md](core/group-ledgers.md) | `srcs/data/model/`, `srcs/engine/normalize/modules.ts`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/groups.ts`, `srcs/engine/query/pairs.ts` | `tests/cases/group-ledgers.test.ts` |
 | [core/query.md](core/query.md) | `srcs/engine/query/`, `srcs/data/time/` (predicates) | `tests/cases/query.test.ts` |
@@ -146,7 +146,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | `valueText`, `formatText` | [core/commodities.md](core/commodities.md), "API" |
 | `sumValues`, `multiplyValues`, `negateValue`, `compareValues` | [core/values.md](core/values.md), "API" |
 | `query`, `balance`, `register`, `periodLabel` | [core/query.md](core/query.md), "API" |
-| `reconcile` | [core/balance.md](core/balance.md), "API" |
+| `reconcile`, `balanceChecks` | [core/balance.md](core/balance.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |
 | `trades`, `holdings` (once written) | [core/valuation.md](core/valuation.md), "API" |

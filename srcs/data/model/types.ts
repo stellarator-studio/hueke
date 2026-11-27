@@ -210,6 +210,14 @@ export interface Balance {
   readonly meta: Metadata;
 }
 
+/** What checking one Balance found (docs/core/balance.md, "Balance checks"). */
+export interface BalanceCheck {
+  readonly status: "holds" | "padded" | "mismatch" | "unchecked";
+  readonly recorded: Amount;
+  readonly padding?: Amount; // only when padded
+  readonly difference: Amount;
+}
+
 // ---------- Ledger ----------
 
 export interface LedgerSettings {

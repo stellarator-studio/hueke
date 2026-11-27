@@ -5,6 +5,7 @@ import type {
   Account,
   AccountRoot,
   Balance,
+  BalanceCheck,
   Commodity,
   Entity,
   GroupLedger,
@@ -64,6 +65,8 @@ interface Internals {
   /** The group ledgers, read: their transactions are checked in validation. */
   groups: readonly Group[];
   validated?: Diagnostic[];
+  /** What each Balance's check found: pads in expansion, `hard` Balances in validation. */
+  readonly checks: Map<Balance, BalanceCheck>;
 }
 
 const internals = new WeakMap<Hueke, Internals>();
@@ -125,6 +128,7 @@ export class Hueke {
       order,
       obligations: new Map(),
       groups: [],
+      checks: new Map(),
     };
     internals.set(this, inner);
 
@@ -213,6 +217,7 @@ export class Hueke {
       obligationEntities(transactions, declared.accounts),
       precision,
       out,
+      inner.checks,
     );
     for (const g of generated) order.set(g.transaction, order.size);
     const padded = new Map(generated.map((g) => [g.balance, g.transaction]));
@@ -373,6 +378,7 @@ export function check(hueke: Hueke): Diagnostic[] {
   const inner = internals.get(hueke);
   if (!inner) throw new Error("check() before init()");
   inner.validated ??= validate({
+    checks: inner.checks,
     transactions: hueke.transactions,
     balances: hueke.balances,
     commodities: new Map(hueke.commodities.map((c) => [c.id, c])),
@@ -382,6 +388,21 @@ export function check(hueke: Hueke): Diagnostic[] {
     groups: inner.groups,
   });
   return [...inner.diagnostics, ...inner.validated];
+}
+
+/**
+ * What each Balance's check found, in the order of the ledger's Balances (docs/core/balance.md,
+ * "Balance checks"). The checks of `hard` Balances run with validation, once.
+ */
+export function balanceChecks(hueke: Hueke): BalanceCheck[] {
+  const inner = internals.get(hueke);
+  if (!inner) throw new Error("balanceChecks() before init()");
+  check(hueke);
+  return hueke.balances.map((b) => {
+    const found = inner.checks.get(b);
+    if (!found) throw new Error(`no check for the Balance of ${b.account}`);
+    return found;
+  });
 }
 
 /**

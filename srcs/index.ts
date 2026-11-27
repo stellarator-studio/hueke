@@ -15,7 +15,7 @@ export { compareValues, multiplyValues, negateValue, sumValues } from "./data/va
 export { parse } from "./io/parser/parse.js";
 export { serialize } from "./io/format/serialize.js";
 export { setOption } from "./io/format/option.js";
-export { Hueke, check, type HuekeOptions } from "./engine/hueke.js";
+export { Hueke, balanceChecks, check, type HuekeOptions } from "./engine/hueke.js";
 export {
   query,
   type BreakdownLineRow,

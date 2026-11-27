@@ -4,6 +4,7 @@
 import type {
   Account,
   Balance,
+  BalanceCheck,
   Commodity,
   Id,
   Posting,
@@ -40,6 +41,8 @@ import {
 } from "./shared.js";
 
 interface ValidationInput {
+  /** Filled in with what each `hard` Balance's check found. */
+  readonly checks: Map<Balance, BalanceCheck>;
   readonly transactions: readonly Transaction[];
   readonly balances: readonly Balance[];
   readonly commodities: ReadonlyMap<Id, Commodity>;
@@ -178,7 +181,13 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
     const { total: recorded, k } = balanceAt(index, b.account, commodity, b.effective, belongs);
     const asserted = rational(b.amount.value);
     const precision = commodities.get(commodity)?.precision ?? 0;
-    if (withinHalfUnit(sub(recorded, asserted), precision, k)) continue;
+    const holds = withinHalfUnit(sub(recorded, asserted), precision, k);
+    input.checks.set(b, {
+      status: holds ? "holds" : "mismatch",
+      recorded: { value: decimal(recorded), commodity },
+      difference: { value: decimal(sub(recorded, asserted)), commodity },
+    });
+    if (holds) continue;
     const uncleared = unclearedBetween(transactions, b, before, belongs)
       .map((p) => `${p.effective.localDate} ${p.amount.value}`)
       .join(", ");
