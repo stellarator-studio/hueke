@@ -1,18 +1,20 @@
 // Valuation (docs/core/valuation.md): the prices the ledger gives between commodities, with
 // price tables given by the caller; a commodity's price history, and the price at a point.
 
-import type { Decimal, Id, TimeValue } from "../data/model/types.js";
+import type { Amount, Decimal, Id, TimeValue } from "../data/model/types.js";
 import { compareText } from "../data/model/order.js";
 import type { SourcePath, SourceSpan } from "../data/source/source.js";
 import { compareTime, matches, timeInput } from "../data/time/time.js";
 import {
   abs,
+  add,
   compareValues,
   decimal,
   div,
   isZero,
   mul,
   rational,
+  ZERO,
   type Rational,
 } from "../data/values/decimal.js";
 import { initialized, sourceOrder, type Hueke } from "../engine/hueke.js";
@@ -32,6 +34,8 @@ export interface PriceRow {
   readonly quote: Id;
   readonly unitPrice: Decimal;
   readonly basis: "posting" | "price";
+  /** Whether `unitPrice` is as written: a price record, a unit price or a unit cost. */
+  readonly written: boolean;
   readonly transaction?: Id; // a posting's
   readonly posting?: Id;
   readonly source?: SourcePath; // a price record's
@@ -44,6 +48,8 @@ export interface PriceStep {
   readonly quote: Id;
   readonly unitPrice: Decimal;
   readonly basis: "posting" | "price" | "override" | "fallback";
+  /** Whether `unitPrice` is as written or given, not worked out or turned around. */
+  readonly written: boolean;
   readonly effective?: TimeValue;
   readonly transaction?: Id;
   readonly posting?: Id;
@@ -82,8 +88,10 @@ interface Observation {
   readonly a: Id;
   readonly b: Id;
   readonly price: Rational;
+  /** Whether `price`, of `a` in `b`, is as written. */
+  readonly written: boolean;
   readonly time: TimeValue;
-  readonly row: Omit<PriceRow, "commodity" | "quote" | "unitPrice">;
+  readonly row: Omit<PriceRow, "commodity" | "quote" | "unitPrice" | "written">;
 }
 
 /** Each ledger's observations, kept: a ledger never changes after `init`. */
@@ -106,11 +114,14 @@ function observations(ledger: Hueke): readonly Observation[] {
       const quantity = abs(rational(p.amount.value));
       const total = abs(rational(other.value));
       if (isZero(quantity) || isZero(total)) return;
+      // As written only when the price or cost used was written per unit.
+      const used = p.price ? p.origin?.price : p.origin?.cost;
       ranked.push({
         o: {
           a: p.amount.commodity,
           b: other.commodity,
           price: div(total, quantity),
+          written: used?.kind === "unit",
           time: p.effective,
           row: { effective: p.effective, basis: "posting", transaction: t.id, posting: p.id },
         },
@@ -124,6 +135,7 @@ function observations(ledger: Hueke): readonly Observation[] {
         a: p.commodity,
         b: p.quote,
         price: rational(p.unitPrice),
+        written: true,
         time: p.effective,
         row: {
           effective: p.effective,
@@ -150,11 +162,11 @@ function compareRanks(a: readonly number[], b: readonly number[]): number {
   return 0;
 }
 
-/** An observation read as `commodity` in the other commodity. */
-function oriented(o: Observation, commodity: Id): { quote: Id; price: Rational } {
+/** An observation read as `commodity` in the other commodity; turned around, not as written. */
+function oriented(o: Observation, commodity: Id): { quote: Id; price: Rational; written: boolean } {
   return o.a === commodity
-    ? { quote: o.b, price: o.price }
-    : { quote: o.a, price: div(ONE, o.price) };
+    ? { quote: o.b, price: o.price, written: o.written }
+    : { quote: o.a, price: div(ONE, o.price), written: false };
 }
 
 /** The price history of a commodity (docs/core/valuation.md, "Price history"). */
@@ -167,10 +179,16 @@ export function prices(ledger: Hueke, options: PricesOptions): PriceRow[] {
   const rows: PriceRow[] = [];
   for (const o of observations(ledger)) {
     if (o.a !== options.commodity && o.b !== options.commodity) continue;
-    const { quote, price } = oriented(o, options.commodity);
+    const { quote, price, written } = oriented(o, options.commodity);
     if (options.quote !== undefined && quote !== options.quote) continue;
     if (range && !matches(o.time, "within", range)) continue;
-    rows.push({ commodity: options.commodity, quote, unitPrice: decimal(price), ...o.row });
+    rows.push({
+      commodity: options.commodity,
+      quote,
+      unitPrice: decimal(price),
+      written,
+      ...o.row,
+    });
   }
   return rows;
 }
@@ -184,16 +202,26 @@ function setEdge(edges: Edges, step: PriceStep): void {
   out.set(step.quote, step);
 }
 
-/** Both directions of one price: `a` → `b` as given, `b` → `a` as its reciprocal. */
+/**
+ * Both directions of one price: `a` → `b` as given, as written when `written`; `b` → `a` as its
+ * reciprocal, never as written.
+ */
 function setPair(
   edges: Edges,
   a: Id,
   b: Id,
   price: Rational,
-  step: Omit<PriceStep, "commodity" | "quote" | "unitPrice">,
+  written: boolean,
+  step: Omit<PriceStep, "commodity" | "quote" | "unitPrice" | "written">,
 ): void {
-  setEdge(edges, { commodity: a, quote: b, unitPrice: decimal(price), ...step });
-  setEdge(edges, { commodity: b, quote: a, unitPrice: decimal(div(ONE, price)), ...step });
+  setEdge(edges, { commodity: a, quote: b, unitPrice: decimal(price), written, ...step });
+  setEdge(edges, {
+    commodity: b,
+    quote: a,
+    unitPrice: decimal(div(ONE, price)),
+    written: false,
+    ...step,
+  });
 }
 
 const hasPair = (edges: Edges, a: Id, b: Id): boolean => edges.get(a)?.has(b) === true;
@@ -263,12 +291,12 @@ export function priceAt(ledger: Hueke, options: PriceAtOptions): PriceQuote | un
   // The latest price of each pair at the point; later observations replace earlier ones.
   const edges: Edges = new Map();
   for (const o of observations(ledger))
-    if (matches(o.time, "until", at)) setPair(edges, o.a, o.b, o.price, o.row);
-  for (const e of override) setPair(edges, e.a, e.b, e.price, { basis: "override" });
+    if (matches(o.time, "until", at)) setPair(edges, o.a, o.b, o.price, o.written, o.row);
+  for (const e of override) setPair(edges, e.a, e.b, e.price, true, { basis: "override" });
   let steps = shortestPath(edges, commodity, quote);
   if (!steps && fallback.length > 0) {
     for (const e of fallback)
-      if (!hasPair(edges, e.a, e.b)) setPair(edges, e.a, e.b, e.price, { basis: "fallback" });
+      if (!hasPair(edges, e.a, e.b)) setPair(edges, e.a, e.b, e.price, true, { basis: "fallback" });
     steps = shortestPath(edges, commodity, quote);
   }
   if (!steps) return undefined;
@@ -279,4 +307,55 @@ export function priceAt(ledger: Hueke, options: PriceAtOptions): PriceQuote | un
       ? "override"
       : "ledger";
   return { commodity, quote, at, unitPrice: decimal(unitPrice), basis, steps };
+}
+
+export interface ConvertOptions {
+  readonly amounts: readonly Amount[];
+  readonly quote: Id;
+  readonly at: TimeInput;
+  readonly override?: readonly PriceEntry[];
+  readonly fallback?: readonly PriceEntry[];
+}
+
+/** Amounts added up in one commodity (docs/core/valuation.md, "Converting amounts"). */
+export interface Conversion {
+  readonly amount: Amount;
+  readonly unconverted: readonly Amount[];
+}
+
+/**
+ * The amounts in `quote` at the end of `at`: each at the price `priceAt` gives its commodity,
+ * those without a path left out and listed.
+ */
+export function convert(ledger: Hueke, options: ConvertOptions): Conversion {
+  const { amounts, quote, at, override, fallback } = options;
+  if (!initialized(ledger)) throw new Error("convert() before init()");
+  if (!quote) throw new Error("convert() needs a quote");
+  // The time and the tables are checked even when nothing needs a price.
+  const { timezone, weekStart } = ledger.settings;
+  timeInput(at, { timezone, weekStart });
+  tableOf("override", override);
+  tableOf("fallback", fallback);
+  const price = new Map<Id, Rational | undefined>();
+  const priceOf = (commodity: Id): Rational | undefined => {
+    if (!price.has(commodity)) {
+      const q = priceAt(ledger, {
+        commodity,
+        quote,
+        at,
+        ...(override && { override }),
+        ...(fallback && { fallback }),
+      });
+      price.set(commodity, q && rational(q.unitPrice));
+    }
+    return price.get(commodity);
+  };
+  let total = ZERO;
+  const unconverted: Amount[] = [];
+  for (const a of amounts) {
+    const p = a.commodity === quote ? ONE : priceOf(a.commodity);
+    if (p === undefined) unconverted.push(a);
+    else total = add(total, mul(rational(a.value), p));
+  }
+  return { amount: { value: decimal(total), commodity: quote }, unconverted };
 }

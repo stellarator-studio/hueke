@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addPrice,
   balance,
+  convert,
   Hueke,
   parse,
   position,
@@ -137,6 +138,7 @@ describe("prices", () => {
       unitPrice: "32",
       effective: posting?.effective,
       basis: "posting",
+      written: true,
       transaction: "~1",
       posting: "~1.1",
     });
@@ -148,6 +150,7 @@ describe("prices", () => {
       "source",
       "span",
       "unitPrice",
+      "written",
     ]);
   });
   it("turns each price around to read as the commodity asked about, within a range", () => {
@@ -266,6 +269,7 @@ describe("priceAt", () => {
         unitPrice: "32.5",
         effective: q?.steps[0]?.effective,
         basis: "price",
+        written: true,
         source: "main.hueke",
         span: q?.steps[0]?.span,
       },
@@ -324,6 +328,131 @@ ${EXAMPLE}`);
     expect(() => priceAt(h, { commodity: "USD", quote: "NTD", at: "2026-10-15T10:00" })).toThrow(
       "query.time-of-day",
     );
+  });
+});
+
+describe("written prices", () => {
+  it("are price records, unit prices and unit costs, not totals or prices turned around", () => {
+    const h = ledger(`${EXAMPLE}
+2026-11-01 * "Buy"
+    Assets:Broker    3 AAPL {170.10 USD}
+    Bank:USD      -510.30 USD
+
+2026-11-02 * "Buy"
+    Assets:Broker    2 AAPL {{341 USD}}
+    Bank:USD      -341 USD
+`);
+    expect(prices(h, { commodity: "USD" }).map((r) => r.written)).toEqual([
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(
+      prices(h, { commodity: "AAPL" }).map((r) => `${r.unitPrice} ${String(r.written)}`),
+    ).toEqual(["170.1 true", "170.5 false"]);
+    expect(prices(h, { commodity: "NTD" }).every((r) => !r.written)).toBe(true);
+  });
+  it("are not the prices of postings converted from a group ledger", () => {
+    const h = modules({
+      "main.hueke": `option timezone Asia/Taipei
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+    map Expenses -> Expenses
+    map Pay -> Assets:Cash
+`,
+      "trip.hueke": `module shared "Trip"
+    share @ME 1
+
+2026-10-05 * "Ramen"
+    Expenses:Food   1500 JPY @ 0.21 NTD
+    Pay:Cash        -315 NTD @ME
+`,
+    });
+    expect(
+      prices(h, { commodity: "JPY" }).map((r) => `${r.unitPrice} ${String(r.written)}`),
+    ).toEqual(["0.21 false"]);
+  });
+  it("mark each step of a path, a table's entry as given and not turned around", () => {
+    const q = priceAt(ledger(EXAMPLE), {
+      commodity: "JPY",
+      quote: "NTD",
+      at: "2026-10-31",
+      fallback: [{ commodity: "JPY", quote: "USD", unitPrice: "0.0067" }],
+    });
+    expect(q?.steps.map((s) => s.written)).toEqual([true, true]);
+    const back = priceAt(ledger(EXAMPLE), {
+      commodity: "NTD",
+      quote: "JPY",
+      at: "2026-10-31",
+      fallback: [{ commodity: "JPY", quote: "USD", unitPrice: "0.0067" }],
+    });
+    expect(back?.steps.map((s) => s.written)).toEqual([false, false]);
+  });
+});
+
+describe("convert", () => {
+  it("adds up the example's amounts in NTD, listing what does not convert", () => {
+    const amounts = [
+      { value: "100", commodity: "USD" },
+      { value: "500", commodity: "NTD" },
+      { value: "2", commodity: "GOLD" },
+    ];
+    expect(convert(ledger(EXAMPLE), { amounts, quote: "NTD", at: "2026-10-31" })).toStrictEqual({
+      amount: { value: "3730", commodity: "NTD" },
+      unconverted: [{ value: "2", commodity: "GOLD" }],
+    });
+  });
+  it("converts at the end of the point, exactly, with the price tables", () => {
+    const h = ledger(EXAMPLE);
+    const amounts = [{ value: "-10", commodity: "USD" }];
+    expect(convert(h, { amounts, quote: "NTD", at: "2026-10-16" }).amount.value).toBe("-325");
+    expect(
+      convert(h, { amounts: [{ value: "1", commodity: "NTD" }], quote: "USD", at: "2026-10-31" })
+        .amount.value,
+    ).toBe("10/323");
+    expect(
+      convert(h, {
+        amounts: [{ value: "1000", commodity: "JPY" }],
+        quote: "NTD",
+        at: "2026-10-31",
+        fallback: [{ commodity: "JPY", quote: "USD", unitPrice: "0.0067" }],
+      }).amount.value,
+    ).toBe("216.41");
+    expect(
+      convert(h, {
+        amounts,
+        quote: "NTD",
+        at: "2026-10-31",
+        override: [{ commodity: "USD", quote: "NTD", unitPrice: "30" }],
+      }).amount.value,
+    ).toBe("-300");
+  });
+  it("gives zero with nothing that converts, and throws as priceAt does", () => {
+    const h = ledger(EXAMPLE);
+    expect(convert(h, { amounts: [], quote: "NTD", at: "2026-10-31" }).amount).toEqual({
+      value: "0",
+      commodity: "NTD",
+    });
+    expect(() => convert(h, { amounts: [], quote: "", at: "2026-10-31" })).toThrow("quote");
+    expect(() => convert(new Hueke(), { amounts: [], quote: "NTD", at: "2026-10" })).toThrow(
+      "before init",
+    );
+    expect(() => convert(h, { amounts: [], quote: "NTD", at: "2026-10-31T10:00" })).toThrow(
+      "query.time-of-day",
+    );
+    expect(() =>
+      convert(h, {
+        amounts: [],
+        quote: "NTD",
+        at: "2026-10-31",
+        fallback: [{ commodity: "USD", quote: "NTD", unitPrice: "0" }],
+      }),
+    ).toThrow();
   });
 });
 

@@ -37,7 +37,7 @@ export { balance, register, type BalanceOptions } from "./engine/query/balance.j
 export { reconcile, type ReconcileView } from "./engine/query/reconcile.js";
 export { pairedPostings } from "./engine/query/pairs.js";
 export type * from "./finance/valuation.js";
-export { priceAt, prices } from "./finance/valuation.js";
+export { convert, priceAt, prices } from "./finance/valuation.js";
 export {
   obligationPlace,
   obligations,

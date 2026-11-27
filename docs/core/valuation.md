@@ -1,6 +1,6 @@
 # Valuation
 
-**Valuation** expresses what one commodity is worth in another. Its prices come from the ledger: the prices and costs written on postings, and **price records**, which state a price at a time without moving anything. A **price table** given by the caller can replace them (`override`) or fill in where the ledger has none (`fallback`). For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers price records, how a price is chosen, price tables, the history of a commodity's prices, the price at a point, writing a price record, where a value comes from, cost and gains, and the functions `prices`, `priceAt`, `addPrice`, `trades` and `holdings`.
+**Valuation** expresses what one commodity is worth in another. Its prices come from the ledger: the prices and costs written on postings, and **price records**, which state a price at a time without moving anything. A **price table** given by the caller can replace them (`override`) or fill in where the ledger has none (`fallback`). For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers price records, how a price is chosen, price tables, the history of a commodity's prices, the price at a point, converting amounts, writing a price record, where a value comes from, cost and gains, and the functions `prices`, `priceAt`, `convert`, `addPrice`, `trades` and `holdings`.
 
 ## Features
 
@@ -11,6 +11,7 @@
 | Price tables | `implemented` |
 | Price history | `implemented` |
 | Price at a point | `implemented` |
+| Converting amounts | `implemented` |
 | Writing a price record | `implemented` |
 | Value sources | `specified` |
 | Cost and gains | `specified` |
@@ -67,8 +68,16 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `commodity`, `quote` | The commodity asked about, and the other commodity. |
 | `unitPrice` | One unit of `commodity` in `quote`. |
 | `basis` | `posting` or `price`: a posting's price or cost, or a price record. |
+| `written` | Whether `unitPrice` is as written: a price record, or a posting's unit price (`@`) or unit cost (`{…}`). A total (`@@`, `{{…}}`) divided by the quantity, the price of a posting Core generated or converted, or a price turned around, is not. |
 | `transaction`, `posting` | For a posting: the IDs of its transaction and of the posting. |
 | `source`, `span` | For a price record: where it is written. |
+
+**Conversion** (the result of `convert`)
+
+| Field | Meaning |
+| --- | --- |
+| `amount` | The amounts that convert, added up in the quote commodity. |
+| `unconverted` | The amounts given that do not convert, as given, in their order. |
 
 **Price quote** (the result of `priceAt`)
 
@@ -77,7 +86,7 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `commodity`, `quote`, `at` | What was asked. |
 | `unitPrice` | One unit of `commodity` in `quote` at the end of `at`, multiplied along the path. |
 | `basis` | `ledger` when every step comes from the ledger; `override` when some step comes from `override` and none from `fallback`; `fallback` when some step comes from `fallback`. |
-| `steps` | The path from `commodity` to `quote`, one step per pair: its `commodity`, `quote` and `unitPrice`, and its `basis`: `posting`, `price`, `override` or `fallback`. A step from the ledger also has the fields of its price row: `effective`, and `transaction` and `posting`, or `source` and `span`. |
+| `steps` | The path from `commodity` to `quote`, one step per pair: its `commodity`, `quote` and `unitPrice`, and its `basis`: `posting`, `price`, `override` or `fallback`. A step from the ledger also has the fields of its price row: `effective`, `written`, and `transaction` and `posting`, or `source` and `span`. A step from a price table has `written` true when it is the entry as given, false when turned around. |
 
 ## Behavior
 
@@ -148,6 +157,16 @@ Status: `implemented`
 - Without a path, there is no quote.
 - A commodity in itself is priced 1, with no steps.
 
+### Converting amounts
+
+Status: `implemented`
+
+`convert` adds up amounts in several commodities as one amount in a quote commodity at a point, so that a reader can show a total, such as a balance or a period's spending, in one commodity.
+
+- Each amount in the quote commodity counts as it is. Each other amount is multiplied by the price of its commodity in the quote at the end of the point, as `priceAt` gives it, with the same price tables; the products are exact.
+- An amount whose commodity has no path is left out of `amount` and listed in `unconverted`. With nothing that converts, `amount` is zero.
+- It only converts what it is given: which prices hold when, such as converting a period's spending at the period's end or each posting at its own time, is the caller's choice.
+
 ### Writing a price record
 
 Status: `implemented`
@@ -208,6 +227,7 @@ Status: `specified`
 
 - `prices(ledger, { commodity, quote, range })` returns the price rows of `commodity` (see "Price history"). `commodity` is required; `quote` is optional; `range` is a time or an interval, read as `within` is. It throws before initialization, without `commodity`, and when a time is rejected (see [time.md](time.md), "Times given to the API").
 - `priceAt(ledger, { commodity, quote, at, override, fallback })` returns the price quote, or nothing when no path exists (see "Price at a point"). `commodity`, `quote` and `at` are required; `override` and `fallback` are price tables. It throws as `prices` does, and when a table is a misuse (see "Price tables").
+- `convert(ledger, { amounts, quote, at, override, fallback })` returns the conversion (see "Converting amounts"). `amounts`, `quote` and `at` are required. It throws as `priceAt` does.
 - `addPrice(ledger, { source, at, commodity, quote, unitPrice, meta })` returns the text patch that adds the price record (see "Writing a price record"). `meta` is an optional list of `[key, value]` pairs. It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
 - `trades(ledger, { commodity, quote, accounts, range, convert, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convert` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
 - `holdings(ledger, { commodity, quote, accounts, at, convert, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
@@ -290,6 +310,8 @@ A purchase of `1.250 GOLD @@ 3250000 KRW` in a ledger with no trade between KRW 
 | `priceAt(ledger, { commodity: "JPY", quote: "NTD", at: "2026-10-31", fallback: [{ commodity: "JPY", quote: "USD", unitPrice: "0.0067" }] })` | 0.21641 NTD, `basis` `fallback`: JPY → USD from `fallback`, then USD → NTD from the price record of 2026-10-31 |
 | The same without `fallback` | No quote |
 | `priceAt(ledger, { commodity: "USD", quote: "NTD", at: "2026-10-31", fallback: [{ commodity: "USD", quote: "NTD", unitPrice: "30" }] })` | 32.3, `basis` `ledger`: the ledger has a price, so `fallback` is not used |
+| `convert(ledger, { amounts: [{ value: "100", commodity: "USD" }, { value: "500", commodity: "NTD" }, { value: "2", commodity: "GOLD" }], quote: "NTD", at: "2026-10-31" })` | `amount` 3730 NTD; `unconverted` the 2 GOLD |
+| The `written` of `prices(ledger, { commodity: "USD" })` | True, true, false, true: the price of 2026-10-20 is a total over 500 |
 
 | Price record | Result |
 | --- | --- |

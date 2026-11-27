@@ -88,7 +88,7 @@ Each subdirectory of `srcs/` is one module. Unit tests in `tests/` mirror `srcs/
 | `srcs/engine/hueke.ts` | Ledger engine | `Hueke` (`load`, `init`, its options) and `check` |
 | `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, records, anchors and tags, group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus one file of helpers the steps share, which the query code and the financial modules also use |
 | `srcs/engine/query/` | Ledger engine | Query filters, grouping, the account tree, `balance` and `register` with settled obligations left out, and the progress of obligations they need for that; `reconcile` |
-| `srcs/finance/` | Financial modules | `obligations`, `refunds`; valuation (`valuation.ts`): `prices` and `priceAt`, and `trades` and `holdings` once written |
+| `srcs/finance/` | Financial modules | `obligations`, `refunds`; valuation (`valuation.ts`): `prices`, `priceAt` and `convert`, and `trades` and `holdings` once written |
 | `srcs/io/parser/` | File I/O | ANTLR grammar, hand-written lexer, error recovery, `parse` |
 | `srcs/io/format/` | File I/O | `serialize`; `setOption`; `addPrice` |
 | `srcs/cli/` | CLI | `main.ts` (the `hueke` binary); argument handling and loading, including following `referencedSources`; one file per subcommand; output formats |
@@ -149,7 +149,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | `reconcile`, `balanceChecks` | [core/balance.md](core/balance.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |
-| `prices`, `priceAt`, `addPrice`; `trades`, `holdings` (once written) | [core/valuation.md](core/valuation.md), "API" |
+| `prices`, `priceAt`, `convert`, `addPrice`; `trades`, `holdings` (once written) | [core/valuation.md](core/valuation.md), "API" |
 | `refunds` | [core/anchors.md](core/anchors.md), "API" |
 | `serialize` | [dsl/formatting.md](dsl/formatting.md), "API" |
 | `setOption` | [core/settings.md](core/settings.md), "API" |
