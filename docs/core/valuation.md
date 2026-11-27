@@ -1,6 +1,6 @@
 # Valuation
 
-**Valuation** expresses what one commodity is worth in another. Its prices come from the ledger: the prices and costs written on postings, and **price records**, which state a price at a time without moving anything. A **price table** given by the caller can replace them (`override`) or fill in where the ledger has none (`fallback`). For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers price records, how a price is chosen, price tables, the history of a commodity's prices, the price at a point, where a value comes from, cost and gains, and the functions `prices`, `priceAt`, `trades` and `holdings`.
+**Valuation** expresses what one commodity is worth in another. Its prices come from the ledger: the prices and costs written on postings, and **price records**, which state a price at a time without moving anything. A **price table** given by the caller can replace them (`override`) or fill in where the ledger has none (`fallback`). For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers price records, how a price is chosen, price tables, the history of a commodity's prices, the price at a point, writing a price record, where a value comes from, cost and gains, and the functions `prices`, `priceAt`, `addPrice`, `trades` and `holdings`.
 
 ## Features
 
@@ -11,6 +11,7 @@
 | Price tables | `implemented` |
 | Price history | `implemented` |
 | Price at a point | `implemented` |
+| Writing a price record | `implemented` |
 | Value sources | `specified` |
 | Cost and gains | `specified` |
 | `trades` | `specified` |
@@ -147,6 +148,19 @@ Status: `implemented`
 - Without a path, there is no quote.
 - A commodity in itself is priced 1, with no steps.
 
+### Writing a price record
+
+Status: `implemented`
+
+`addPrice` gives the text patch (see [ledger.md](ledger.md), "Text patches") that adds one price record to a module of the ledger, such as a price entered by hand or one fetched by a platform, so that the platform never writes ledger text itself.
+
+- The module is one of the ledger's `modules`: the root or a module it includes, never a group ledger.
+- The record is appended at the end of the module, in canonical form (see [../dsl/formatting.md](../dsl/formatting.md)), after one blank line when the module has text. A module whose text does not end with a line break gets one first. Lines follow the module's own line break.
+- The unit price is written in the ledger's decimal and group marks; a value that is a fraction is written as an expression, such as `(100/3)`.
+- Metadata, when given, is written under the record, one key per line, in the order given.
+- The time is text, read as a ledger time in the ledger's default time zone: one day or one moment, such as `2026-11-27` or `2026-11-27T13:30`.
+- It refuses what would not read back as the same price record: a time that is not one day or one moment, a commodity priced in itself, a unit price that is not a positive value, a commodity code, metadata key or metadata value that cannot be written, or a metadata key given twice. It does not check whether a record of the same pair is already at that time: loading the result then reports `price.duplicate`, as for any text.
+
 ### Value sources
 
 Status: `specified`
@@ -194,6 +208,7 @@ Status: `specified`
 
 - `prices(ledger, { commodity, quote, range })` returns the price rows of `commodity` (see "Price history"). `commodity` is required; `quote` is optional; `range` is a time or an interval, read as `within` is. It throws before initialization, without `commodity`, and when a time is rejected (see [time.md](time.md), "Times given to the API").
 - `priceAt(ledger, { commodity, quote, at, override, fallback })` returns the price quote, or nothing when no path exists (see "Price at a point"). `commodity`, `quote` and `at` are required; `override` and `fallback` are price tables. It throws as `prices` does, and when a table is a misuse (see "Price tables").
+- `addPrice(ledger, { source, at, commodity, quote, unitPrice, meta })` returns the text patch that adds the price record (see "Writing a price record"). `meta` is an optional list of `[key, value]` pairs. It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
 - `trades(ledger, { commodity, quote, accounts, range, convert, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convert` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
 - `holdings(ledger, { commodity, quote, accounts, at, convert, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
 - The ledger's price records are its `prices` (see [ledger.md](ledger.md), "Concepts").
@@ -283,3 +298,4 @@ A purchase of `1.250 GOLD @@ 3250000 KRW` in a ledger with no trade between KRW 
 | `2026-10-15 price USD 1 USD` | `price.same-commodity`; not loaded |
 | A second `2026-10-15 price NTD 0.03 USD` | `price.duplicate`; at 2026-10-15 and after, the price of USD is 100/3 NTD until the next one |
 
+`addPrice(ledger, { source: "main.hueke", at: "2026-11-27", commodity: "USD", quote: "NTD", unitPrice: "32.15", meta: [["source", "rate.bot.com.tw"]] })` on this ledger gives one insertion at the end of `main.hueke`: a blank line, `2026-11-27 price USD 32.15 NTD`, then `    ;; source: rate.bot.com.tw`, each ending with a line break. With `unitPrice: "100/3"`, the line is `2026-11-27 price USD (100/3) NTD`; with `at: "2026-11"` or `unitPrice: "0"`, it throws.

@@ -1,6 +1,15 @@
 // docs/core/valuation.md
 import { describe, expect, it } from "vitest";
-import { balance, Hueke, position, priceAt, prices, query } from "../../srcs/index.js";
+import {
+  addPrice,
+  balance,
+  Hueke,
+  parse,
+  position,
+  priceAt,
+  prices,
+  query,
+} from "../../srcs/index.js";
 import type { PriceQuote, PriceRow, SourceSpan } from "../../srcs/index.js";
 import { codes, diagnostics, ledger, modules, rows } from "./ledger.js";
 
@@ -405,5 +414,131 @@ describe("price tables", () => {
     expect(() =>
       priceAt(h, { commodity: "USD", quote: "NTD", at: "2026-10-31", fallback: table }),
     ).toThrow();
+  });
+});
+
+describe("addPrice", () => {
+  const USD = {
+    source: "main.hueke",
+    at: "2026-11-27",
+    commodity: "USD",
+    quote: "NTD",
+    unitPrice: "32.15",
+  };
+  /** The module's text with the patch applied. */
+  const applied = (h: Hueke, patch: ReturnType<typeof addPrice>): string => {
+    const text = h.data.get(patch.source)?.text ?? "";
+    return text.slice(0, patch.start) + patch.text + text.slice(patch.end);
+  };
+  it("appends the example's price record after one blank line", () => {
+    const h = ledger(EXAMPLE);
+    const patch = addPrice(h, { ...USD, meta: [["source", "rate.bot.com.tw"]] });
+    const text = h.data.get("main.hueke")?.text ?? "";
+    expect(patch).toStrictEqual({
+      source: "main.hueke",
+      start: text.length,
+      end: text.length,
+      text: "\n2026-11-27 price USD 32.15 NTD\n    ;; source: rate.bot.com.tw\n",
+      expect: "",
+    });
+    const again = new Hueke();
+    again.load("main.hueke", parse("main.hueke", applied(h, patch)));
+    again.init("main.hueke");
+    expect(codes(again)).toEqual([]);
+    expect(priceAt(again, { commodity: "USD", quote: "NTD", at: "2026-11-27" })?.unitPrice).toBe(
+      "32.15",
+    );
+    expect(again.prices.at(-1)?.meta).toEqual({ source: "rate.bot.com.tw" });
+  });
+  it("writes a fraction as an expression, and the ledger's marks", () => {
+    expect(addPrice(ledger(EXAMPLE), { ...USD, unitPrice: "100/3" }).text).toBe(
+      "\n2026-11-27 price USD (100/3) NTD\n",
+    );
+    const marks = ledger("option decimal-mark ,\noption group-mark .\n");
+    expect(addPrice(marks, { ...USD, commodity: "AAPL", unitPrice: "5494.23" }).text).toBe(
+      "\n2026-11-27 price AAPL 5.494,23 NTD\n",
+    );
+  });
+  it("writes a moment", () => {
+    expect(addPrice(ledger(EXAMPLE), { ...USD, at: "2026-11-27T13:30" }).text).toBe(
+      "\n2026-11-27T13:30 price USD 32.15 NTD\n",
+    );
+  });
+  it("adds the missing line break, keeps the file's own, and adds no second blank line", () => {
+    const of = (text: string) => {
+      const h = modules({ "main.hueke": text });
+      return addPrice(h, USD).text;
+    };
+    expect(of("option timezone UTC")).toBe("\n\n2026-11-27 price USD 32.15 NTD\n");
+    expect(of("option timezone UTC\r\n")).toBe("\r\n2026-11-27 price USD 32.15 NTD\r\n");
+    expect(of("option timezone UTC\n\n")).toBe("2026-11-27 price USD 32.15 NTD\n");
+    expect(of("")).toBe("2026-11-27 price USD 32.15 NTD\n");
+  });
+  it("writes to an included module", () => {
+    const h = modules({
+      "main.hueke": 'option timezone Asia/Taipei\ninclude "prices.hueke"\n',
+      "prices.hueke": "2026-10-15 price USD 32 NTD\n",
+    });
+    expect(addPrice(h, { ...USD, source: "prices.hueke" })).toMatchObject({
+      source: "prices.hueke",
+      start: 28,
+      text: "\n2026-11-27 price USD 32.15 NTD\n",
+    });
+  });
+  it.each([
+    ["a month", { at: "2026-11" }],
+    ["a time that cannot be read", { at: "2026-13-01" }],
+    ["a commodity in itself", { quote: "USD" }],
+    ["a zero price", { unitPrice: "0" }],
+    ["a negative price", { unitPrice: "-32" }],
+    ["a price that is not a value", { unitPrice: "32 NTD" }],
+    ["a keyword as the commodity", { commodity: "rate" }],
+    ["an alias", { commodity: "NT$" }],
+    ["a metadata key that cannot be written", { meta: [["9 lives", "x"]] as const }],
+    ["a module not of the ledger", { source: "other.hueke" }],
+    [
+      "a metadata key given twice",
+      {
+        meta: [
+          ["source", "a"],
+          ["source", "b"],
+        ] as const,
+      },
+    ],
+  ])("throws for %s", (_, change) => {
+    expect(() => addPrice(ledger(EXAMPLE), { ...USD, ...change })).toThrow();
+  });
+  it("writes metadata values that need quotes, in a CRLF file", () => {
+    const h = modules({ "main.hueke": "option timezone UTC\r\n" });
+    const patch = addPrice(h, {
+      ...USD,
+      meta: [
+        ["note", "a; b"],
+        ["where", " padded "],
+      ],
+    });
+    expect(patch.text).toBe(
+      '\r\n2026-11-27 price USD 32.15 NTD\r\n    ;; note: "a; b"\r\n    ;; where: " padded "\r\n',
+    );
+    const again = new Hueke();
+    again.load("main.hueke", parse("main.hueke", applied(h, patch)));
+    again.init("main.hueke");
+    expect(again.prices[0]?.meta).toEqual({ note: "a; b", where: " padded " });
+  });
+  it("does not write to a group ledger", () => {
+    const h = modules({
+      "main.hueke": `option timezone Asia/Taipei
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+`,
+      "trip.hueke": 'module shared "Trip"\n    share @ME 1\n',
+    });
+    expect(h.data.has("trip.hueke")).toBe(true);
+    expect(() => addPrice(h, { ...USD, source: "trip.hueke" })).toThrow();
+  });
+  it("throws before initialization", () => {
+    expect(() => addPrice(new Hueke(), USD)).toThrow("initialized");
   });
 });
