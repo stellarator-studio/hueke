@@ -501,12 +501,62 @@ describe("closing an obligation", () => {
     expect(text).toContain("-40");
     expect(generated(h)).toEqual([]);
   });
+  it("a pad without padding generates nothing", () => {
+    const h = withBalance(
+      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -> Expenses:ReconcileDiff",
+    );
+    expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
+    expect(check(h)[0]?.severity).toBe("error");
+    expect(generated(h)).toEqual([]);
+  });
+  it("a pad on the obligation account itself is ambiguous", () => {
+    const h = withBalance("2026-10-20 balance Assets:Receivable 0 NTD pad -50 NTD");
+    expect(codes(h)).toEqual(["balance.ambiguous"]);
+    expect(check(h)[0]?.severity).toBe("error");
+    expect(generated(h)).toEqual([]);
+  });
+  it("a pad with an entity puts it on the generated repayment", () => {
+    const h = withBalance("2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 0 NTD pad -50 NTD");
+    expect(codes(h)).toEqual([]);
+    expect(generated(h)).toEqual([
+      "Assets:Receivable:lunch-1011 -50 NTD",
+      "Expenses:WriteOff 50 NTD",
+    ]);
+    const postings = query(h).tags("system:balance").postings();
+    expect(postings.map((p) => p.refs)).toEqual([[{ role: "person", entity: "NAT" }], []]);
+  });
+  it("a Balance on the obligation account with an entity is not loaded", () => {
+    const h = withBalance("2026-10-20 balance Assets:Receivable @NAT 50 NTD");
+    expect(codes(h)).toEqual(["balance.obligation-entity"]);
+    expect(check(h)[0]?.severity).toBe("error");
+    expect(h.balances).toEqual([]);
+  });
+  it("a hard Balance on the obligation account sees the generated transaction", () => {
+    const h = withBalance(
+      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD\n2026-10-20 balance Assets:Receivable 0 NTD",
+    );
+    expect(codes(h)).toEqual([]);
+  });
+  it("an obligation account without a pad account, and no counter-account written", () => {
+    const h = ledger(`
+account Assets:Parcels
+    obligation receivable
+
+2026-10-11 * "Parcel paid for NAT"
+    Assets:Parcels:parcel-1011     200 NTD @NAT
+    Assets:Cash                   -200 NTD
+
+2026-10-20 balance Assets:Parcels:parcel-1011 0 NTD pad -200 NTD
+`);
+    expect(codes(h)).toEqual(["balance.missing-pad-account"]);
+    expect(generated(h)).toEqual([]);
+  });
   it("a remainder within the tolerance is settled", () => {
+    // Each posting that writes 10.004 USD has more places than the precision.
     const h = load(`
 2026-10-11 * "Lunch in USD"
-    Expenses:Food                   10.00 USD
     Assets:Receivable:lunch-usd     10.004 USD @NAT
-    Bank:Checking                  -20.004 USD
+    Bank:Checking                  -10.004 USD
 
 2026-10-15 * "NAT pays back"
     Bank:Checking                   10.00 USD
@@ -519,6 +569,51 @@ describe("closing an obligation", () => {
     expect(r?.remaining).toEqual({ value: "0.004", commodity: "USD" });
     expect(r?.settled).toBe(true);
     expect(obligations(h)).toEqual([]);
+  });
+  it("a remainder within one unit is settled when a group ledger's shares left fractions on it", () => {
+    // The owner's share of the deposit converts to 2000/3 NTD on the obligation; the refund of
+    // 666 NTD leaves 2/3 NTD, beyond half a unit but within one.
+    const h = modules({
+      "main.hueke": `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+account-root Bank asset
+account-root Shared shared
+account Assets:Receivable
+    obligation receivable
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+    map Expenses:Deposit -> Assets:Receivable:hotel-deposit
+
+2026-10-25 * "The hotel refunds my share of the deposit"
+    Bank:Checking                     666 NTD
+    Assets:Receivable:hotel-deposit  -666 NTD @HOTEL
+
+2026-10-31 balance Assets:Receivable:hotel-deposit 0 NTD
+`,
+      "trip.hueke": `module shared "Trip"
+    share @ME 1
+    share @AMY 1
+    share @BOB 1
+account-root Pay asset
+
+2026-10-18 * %deposit "Hotel deposit"
+    Expenses:Deposit   2000 NTD
+    Pay:Cash          -2000 NTD @AMY
+`,
+    });
+    expect(codes(h)).toEqual([]);
+    expect(progress(h, { all: true })).toEqual([
+      "Assets:Receivable:hotel-deposit NTD [HOTEL] 2000/3/666/2/3 settled 2026-10-25",
+    ]);
+    expect(progress(h)).toEqual([]);
+    expect(rows(balance(h, query(h).accounts("Assets:Receivable").until("2026-10-31")))).toEqual(
+      [],
+    );
+    expect(
+      rows(balance(h, query(h).accounts("Assets:Receivable").until("2026-10-31"), { all: true })),
+    ).toEqual(["Assets:Receivable:hotel-deposit 2/3 NTD"]);
   });
   it("an overpayment is closed with a positive pad", () => {
     const h = load(`
@@ -687,8 +782,15 @@ describe("one person's obligations", () => {
   });
   it("balance hides a settled obligation even when the query names it", () => {
     const named = query(h).accounts("Assets:Receivable:movie-1009").until("2026-10-31");
-    expect(rows(balance(h, named))).toEqual([]);
-    expect(rows(balance(h, named, { all: true }))).toEqual(["Assets:Receivable:movie-1009 0 NTD"]);
+    expect(allRows(balance(h, named))).toEqual([
+      "Assets (subtotal) 0 NTD",
+      "Assets:Receivable (subtotal) 0 NTD",
+    ]);
+    expect(allRows(balance(h, named, { all: true }))).toEqual([
+      "Assets (subtotal) 0 NTD",
+      "Assets:Receivable (subtotal) 0 NTD",
+      "Assets:Receivable:movie-1009 0 NTD",
+    ]);
   });
   it("hides by the time clause that ends first", () => {
     const within = query(h).accounts("Assets:Receivable:movie-1009").within("2026-10");
@@ -1177,6 +1279,15 @@ describe("accounts inside an obligation", () => {
       "Expenses:WriteOff 120 NTD",
     ]);
     expect(balanceOf(h, "Assets:Receivable:NAT:snack-1012", "2026-10-31")).toBe("0");
+  });
+  it("a Balance with an entity on one is balance.obligation-entity only", () => {
+    const h = load(`${SNACK}
+2026-10-20 balance Assets:Receivable:NAT:snack-1012 @NAT 120 NTD
+`);
+    // The posting inside the obligation is still nested; the Balance is not.
+    expect(codes(h).sort()).toEqual(["balance.obligation-entity", "obligation.nested"]);
+    expect(nested(h)).toEqual([snackPosting(h)]);
+    expect(h.balances).toEqual([]);
   });
   it("a hard Balance on one is reported on the Balance", () => {
     const h = load(`${SNACK}

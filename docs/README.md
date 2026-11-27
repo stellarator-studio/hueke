@@ -97,7 +97,7 @@ Every topic document starts, right under its title, with a short summary: what t
 The examples, and the acceptance tests built from them, load these declarations before each case, in the same root module. They use only supported syntax, so a case never fails on its preamble.
 
 - When a case declares a commodity, an account or an account root that these declarations also declare, the case's declaration replaces the shared one; it is not a duplicate. Settings are not replaced: a case that writes `option timezone` writes a second `timezone`.
-- Examples with several modules (in [core/modules.md](core/modules.md)) do not load these declarations.
+- Examples with several modules (in [core/modules.md](core/modules.md)), and those of [cli.md](cli.md), do not load these declarations.
 
 ```hueke
 option timezone Asia/Taipei

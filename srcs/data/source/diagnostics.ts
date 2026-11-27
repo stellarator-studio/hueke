@@ -1,5 +1,5 @@
 // Diagnostic codes and their fixed severities (docs/core/diagnostics.md). A code never changes
-// its severity; codes of later features are added with them.
+// its severity.
 
 import type { Diagnostic, SourcePath, SourceSpan } from "./source.js";
 

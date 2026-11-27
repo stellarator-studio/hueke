@@ -1,6 +1,6 @@
 # Entities and references
 
-An **entity** is someone a ledger deals with: a person, a shop, a company. Records point at entities through **references**, and a reference's **role** says what the entity is in that record. This document covers entities and their declarations, references and roles, display names, and strict mode for entities.
+An **entity** is someone a ledger deals with: a person, a shop, a company. Records point at entities through **references**, and a reference's **role** says what the entity is in that record. This document covers entities and their declarations, references and roles, and display names.
 
 ## Features
 
@@ -38,9 +38,7 @@ An **entity** is someone a ledger deals with: a person, a shop, a company. Recor
 
 Status: `implemented`
 
-- Unless strict mode covers entities, any entity can be referenced without a declaration. Its ID is the name referenced, and it has no `displayName`.
-- In strict mode for entities (see [ledger.md](ledger.md), "Declarations and strict mode"), referencing an undeclared entity is `strict.undeclared`; the ledger is computed as in normal mode.
-- The ledger's `entities` lists the declared entities first, in declaration order, then those used without a declaration (see [ledger.md](ledger.md), "Declarations and strict mode").
+- An entity may be referenced without a declaration, as [ledger.md](ledger.md), "Declarations and strict mode", describes; its ID is the name referenced, and it has no `displayName`.
 - Entities never change balances. They take part in filtering and grouping (see [query.md](query.md)), in Balance assertions (see [balance.md](balance.md), "Entities in Balance assertions") and in obligations (see [obligations.md](obligations.md)).
 
 ### Entity declarations
@@ -61,18 +59,16 @@ Status: `implemented`
 
 | Role | Written on | Meaning |
 | --- | --- | --- |
-| `person` (default) | Transaction, posting | The entity the record deals with |
+| `person` (default) | Transaction, posting, Balance | The entity the record deals with |
 
-- A reference with any other role, such as `@payee:xx_breakfast`, is `name.unknown-role` (error). The reference is skipped: it is not in the derived record's references, but the Raw record keeps it, as written. The record loads.
+- A reference with any other role, such as `@payee:xx_breakfast`, is `name.unknown-role`. The reference is skipped: it is not in the derived record's references, but the Raw record keeps it, as written. The record loads.
 
 ### Display names
 
 Status: `implemented`
 
-- Accounts (see [accounts.md](accounts.md), "Account declarations"), commodities (see [commodities.md](commodities.md), "Display names and formats") and entities may have a display name, written `display-name`, so it is not mistaken for the ID.
-- A display name is only for showing. It never identifies anything: records, queries and the API always use the ID. It may contain spaces.
-- The CLI shows account and entity display names instead of IDs with `--name` (see [../cli.md](../cli.md)). A commodity's display name is shown only through its format (see [commodities.md](commodities.md), "Display names and formats").
-- Renaming an account or merging two entities has no mechanism of its own: change the text.
+- Accounts (see [accounts.md](accounts.md), "Account anchors and display names"), commodities (see [commodities.md](commodities.md), "Display names and formats") and entities may have a display name, written `display-name`, so it is not mistaken for the ID.
+- A display name is only for showing. It never identifies anything: records, queries and the API always use the ID. A commodity's display name is shown only through its format (see [commodities.md](commodities.md), "Display names and formats").
 
 ## Examples
 

@@ -160,7 +160,7 @@ export function periodLabel(ledger: Hueke, date: string, key: Bucket): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
     throw new Error(`parse.invalid-time: "${date}" is not a day`);
   // A date that exists is its own local date. Any other, and the years 0000 and 9999, is read as a
-  // time as before: a date that does not exist throws its error.
+  // time given to the API: a date that does not exist throws its error.
   if (isPlainDate(date)) return bucketOf(key, date, weekStart);
   const time = timeInput(date, { timezone, weekStart });
   return bucketOf(key, time.localDate, weekStart);

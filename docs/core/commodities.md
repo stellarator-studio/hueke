@@ -51,7 +51,7 @@ A code is made of segments joined by `:`, as account names are: `TWSE:0050` is u
 - `displayName`, aliases and metadata are never inherited.
 - A commodity used without a declaration inherits as well: with `TWSE` declared, `10 TWSE:2330` has `TWSE`'s settings. It is still undeclared (see [ledger.md](ledger.md), "Declarations and strict mode").
 - Only declared commodities pass settings on; a commodity above that is not declared is skipped. A precision inferred for one commodity is never passed on.
-- A commodity under an item commodity is an item too, and its precision is 0. A `precision` it writes is not used, and `commodity.item-precision` (warning) is reported on its declaration.
+- A commodity under an item commodity is an item too, and its precision is 0. A `precision` it writes is not used, and `commodity.item-precision` is reported on its declaration.
 - A code under a declared commodity may still be another commodity's alias when it is not declared itself: with `commodity TWSE` and `alias TWSE:etf suffix` on `Y`, `10 TWSE:etf` is 10 Y (see "Commodity aliases"). Declaring `TWSE:etf` makes the alias a conflict.
 - Each commodity is its own: an amount in `TWSE` and one in `TWSE:0050` are different commodities, and a commodity above may be used in amounts like any other. Balances, queries and balancing never add up the commodities under one code.
 
@@ -61,7 +61,7 @@ Status: `implemented`
 
 - An alias may replace the code in any amount: a `prefix` alias before the number, a `suffix` alias after it. How it is written is described in [../dsl/records.md](../dsl/records.md), "Amounts".
 - An alias on the wrong side (`180NT$` for a prefix alias) is `parse.invalid-number`.
-- An alias must not equal the code of a declared commodity, its own included, nor another alias, its own included. Such an alias is `commodity.alias-conflict` (warning), reported on each declaration after the first that writes it, and is not loaded for any of them: when two commodities declare the same alias, the first loses it too. Amounts are then read as if the alias had never been declared: with `alias NTD suffix` on `TWD` and `NTD` declared, `180 NTD` is 180 NTD; with `dollars` declared by two commodities, `180dollars` is in the commodity `dollars`. A code that is only used, not declared, does not conflict.
+- An alias must not equal the code of a declared commodity, its own included, nor another alias, its own included. Such an alias is `commodity.alias-conflict`: reported on every declaration that writes it when it equals a code, otherwise on each declaration after the first that writes it. It is not used for any of them: when two commodities declare the same alias, the first loses it too. Amounts are then read as if the alias had never been declared: with `alias NTD suffix` on `TWD` and `NTD` declared, `180 NTD` is 180 NTD; with `dollars` declared by two commodities, `180dollars` is in the commodity `dollars`. A code that is only used, not declared, does not conflict.
 - Output always uses the code.
 
 ### Precision
@@ -70,7 +70,6 @@ Status: `implemented`
 
 - One precision per commodity; it cannot vary by account.
 - `precision <whole number>` declares it. Amounts with more decimal places are described in [transactions.md](transactions.md), "Postings".
-- A commodity that does not declare it may inherit it (see "Commodity hierarchy").
 
 ### Inferred precision
 
@@ -88,9 +87,8 @@ Status: `implemented`
 Item mode is for things counted one by one: a camera, a book lent to a friend. Ordinary consumables such as milk or fuel use the normal mode.
 
 - `precision` is fixed at 0 and cannot be written (`parse.unexpected-property`).
-- Every posting amount written in an item commodity must be a whole number (`item.fractional`). Balances and generated postings are not checked.
-- No account may hold a negative quantity of an item at any point, in effective-time order (`item.invalid-balance`, reported once per account and item, naming the account and the date).
-- Item mode is inherited (see "Commodity hierarchy").
+- Every posting amount written in an item commodity must be a whole number (`item.fractional`). Amounts filled in for an omitted amount, Balances and generated postings are not checked.
+- No account may hold a negative quantity of an item at any point, counting `occurred` postings in effective-time order (`item.invalid-balance`, reported once per account and item, naming the account and the date).
 
 ### Display names and formats
 
@@ -101,15 +99,15 @@ Status: `implemented`
 
 | Placeholder | Replaced with |
 | --- | --- |
-| `{amount}` | The value without its sign, written as the presentation writes values (in the CLI, with the ledger's marks and padded to the precision) |
+| `{amount}` | The value text, without its sign (see "API") |
 | `{code}` | The code, such as `TWSE:0050` |
 | `{leaf}` | The last segment of the code, such as `0050` |
 | `{name}` | The display name; the code when there is none |
 
-- Any other text between `{` and `}`, a `{` or `}` without its pair, or a template without `{amount}` or with it twice, is `parse.syntax`, and the declaration is not loaded. The template runs to the end of the line, or may be quoted (see [../dsl/lexical.md](../dsl/lexical.md), "Strings and values").
-- A negative amount is shown with its minus sign before the whole text the format gives, not in place of `{amount}`: with `format "${amount}"`, −1234 USD is `-$1,234`, not `$-1,234`. A presentation that writes negative values another way, such as in parentheses, puts the whole text inside them: `($1,234)`.
+- Any other text between `{` and `}`, a `{` or `}` without its pair, or a template without `{amount}` or with it twice, is `parse.syntax`, and the declaration is not loaded.
+- A negative amount is shown with its minus sign before the whole text the format gives, not in place of `{amount}`: with `format "${amount}"`, −1234 USD is `-$1,234`, not `$-1,234`.
 - Without a format, an amount is shown as `{amount} {code}`.
-- A format is inherited (see "Commodity hierarchy"); `{code}`, `{leaf}` and `{name}` are always those of the commodity shown, not of the one that declared the format.
+- In an inherited format, `{code}`, `{leaf}` and `{name}` are always those of the commodity shown, not of the one that declared the format.
 - A format is only for showing, like a display name: the amount keeps its value and commodity, the API and the CSV output are unchanged, and ledger text is always written with the code (see [../dsl/formatting.md](../dsl/formatting.md)). An alias is how an amount may be written; a format is how it is shown. Where the CLI uses formats is described in [../cli.md](../cli.md), "Output".
 
 ## API
@@ -117,7 +115,7 @@ Status: `implemented`
 These write amounts for showing, as the CLI writes them in a table (see [../cli.md](../cli.md), "Output"), so that every presentation shows a value the same way. Nothing they write is read back.
 
 - `valueText(ledger)` returns a function that writes an amount's value without its commodity: with the ledger's `decimal-mark` and `group-mark` (see [settings.md](settings.md)), padded with zeros up to the commodity's precision and never dropping digits. A fraction, such as `"-1000/3"`, has both its parts grouped and is not padded. A commodity the ledger does not list has precision 0. It does not need an initialized ledger: before `init`, the marks are the defaults and every commodity has precision 0.
-- `formatText(commodity, text)` writes value text through the commodity's format (see "Display names and formats"): the text without its minus sign takes the place of `{amount}`, and the minus sign goes before the whole result. Without a format, the result is the text, a space and the code. The text is used as given, so a presentation may round a value, or write it another way, before formatting it.
+- `formatText(commodity, text)` writes value text through the commodity's format, as "Display names and formats" describes. The text is used as given, so a presentation may round a value, or write it another way, before formatting it.
 
 | Call | Result |
 | --- | --- |

@@ -1,6 +1,6 @@
 // The derived model: what init() builds from the Raw model. Inheritance, name resolution and
 // expansion are applied; system-generated records exist only here. Each record points back to the
-// Raw record it came from through `origin`. Fields of later features are added with them.
+// Raw record it came from through `origin`.
 
 import type { AnchorRef, BalanceData, PostingData, TransactionData } from "../raw/model.js";
 import type { SourcePath, SourceSpan } from "../source/source.js";
@@ -95,6 +95,25 @@ export interface GroupLedger {
   readonly description?: string;
   readonly shares: readonly GroupShare[];
   readonly account: Id;
+  readonly rows: readonly GroupRow[];
+  readonly positions: readonly MemberAmounts[];
+  readonly spending: readonly Amount[];
+}
+
+/** One group transaction in its group ledger's table. */
+export interface GroupRow {
+  readonly id: Id; // in the group ledger
+  readonly converted?: Id;
+  readonly effective: TimeValue;
+  readonly description?: string;
+  readonly span?: SourceSpan;
+  readonly spending: readonly Amount[];
+  readonly positions?: readonly MemberAmounts[]; // absent when its members cannot be read
+}
+
+export interface MemberAmounts {
+  readonly entity: Id;
+  readonly amounts: readonly Amount[];
 }
 
 // ---------- Entities ----------
@@ -189,6 +208,14 @@ export interface Balance {
   readonly padPrice?: Amount; // total
   readonly padAccount?: Id;
   readonly meta: Metadata;
+}
+
+/** What checking one Balance found (docs/core/balance.md, "Balance checks"). */
+export interface BalanceCheck {
+  readonly status: "holds" | "padded" | "mismatch" | "unchecked";
+  readonly recorded: Amount;
+  readonly padding?: Amount; // only when padded
+  readonly difference: Amount;
 }
 
 // ---------- Ledger ----------

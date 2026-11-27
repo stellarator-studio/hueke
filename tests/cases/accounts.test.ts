@@ -320,6 +320,33 @@ describe("untyped accounts", () => {
     expect(codes(h, true)).toEqual(["strict.unknown-root"]);
   });
 
+  it("reports an unknown root only for an account a record uses", () => {
+    expect(codes(ledger("account Spending:Food\n"), true)).toEqual([]);
+    const used = ledger(`account Spending:Food\n\n${UNDECLARED_ROOT}`);
+    expect(codes(used, true)).toEqual(["name.unknown-root"]);
+  });
+
+  it("strict accounts, with the module of each account with an unknown root", () => {
+    const h = ledger(`option strict account
+
+account Spending:Food
+
+account Owed:Friends
+    obligation receivable
+
+${UNDECLARED_ROOT}
+2026-10-13 * "Lent"
+    Owed:Friends:lunch-1013  100 NTD @NAT
+    Assets:Cash  -100 NTD
+`);
+    expect(codes(h, true)).toEqual(["strict.unknown-root", "strict.unknown-root"]);
+    const [food, owed] = diagnostics(h, "strict.unknown-root");
+    expect(food).toMatchObject({ source: "main.hueke" });
+    expect(food?.message).toContain("Spending:Food");
+    expect(owed).toMatchObject({ source: "main.hueke" });
+    expect(owed?.message).toContain("Owed:Friends");
+  });
+
   it("strict accounts, undeclared", () => {
     const h = ledger(`option strict account\n\n${UNDECLARED_ROOT}`);
     expect(codes(h, true)).toEqual(["strict.undeclared"]);

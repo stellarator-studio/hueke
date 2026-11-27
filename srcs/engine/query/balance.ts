@@ -30,13 +30,10 @@ export function register(
   q: Query = query(ledger),
   options: BalanceOptions = {},
 ): RegisterRow[] {
-  const rows = accountTree(ledger, periodReport(q, "effective").postings());
+  const rows = accountTree(ledger, periodReport(q).postings());
   if (options.all === true) return rows;
   const settled = settledObligations(ledger, rangeEnd(q));
   // A row is shown under the merged root's name when income-expense is on, so its postings say
   // which accounts it holds.
-  return rows.filter(
-    (r) =>
-      r.subtotal || r.postings.length === 0 || !r.postings.every((p) => settled.has(p.account)),
-  );
+  return rows.filter((r) => r.subtotal || !r.postings.every((p) => settled.has(p.account)));
 }

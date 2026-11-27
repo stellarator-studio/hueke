@@ -1,12 +1,11 @@
-// The reconciliation view of an account without a statement cycle (docs/core/balance.md,
-// "Reconciliation view"): one view per commodity, from the latest Balance in that commodity
-// before `at` to `at`.
+// The reconciliation view of an account (docs/core/balance.md, "Reconciliation view"): one view
+// per commodity, from the latest Balance in that commodity before `at` to `at`.
 
-import type { Hueke } from "../hueke.js";
+import { initialized, type Hueke } from "../hueke.js";
 import { compareText } from "../../data/model/order.js";
 import type { Amount, Id, Posting, TimeValue } from "../../data/model/types.js";
 import { compareTime, matches, timeInput } from "../../data/time/time.js";
-import { add, decimal, neg, rational, ZERO } from "../../data/values/decimal.js";
+import { decimal, rational, sub, sum } from "../../data/values/decimal.js";
 import { query, type TimeInput } from "./query.js";
 
 export interface ReconcileView {
@@ -22,6 +21,7 @@ export interface ReconcileView {
 }
 
 export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): ReconcileView[] {
+  if (!initialized(ledger)) throw new Error("reconcile() before init()");
   const { timezone, weekStart } = ledger.settings;
   const at = timeInput(req.at, { timezone, weekStart });
   // Only Balances on exactly this account count, not those on its sub-accounts nor those with an
@@ -38,18 +38,20 @@ export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): R
   return [...commodities].sort(compareText).map((commodity) => {
     const own = postings.filter((p) => p.amount.commodity === commodity);
     const assertions = mine.filter((b) => b.amount.commodity === commodity);
+    // The latest Balance strictly before `at`, by local dates.
     const after = assertions
-      .filter((b) => b.effective.end < at.end && !matches(at, "until", b.effective))
+      .filter((b) => !matches(at, "until", b.effective))
       .sort((a, b) => compareTime(a.effective, b.effective))
       .at(-1)?.effective;
     const total = (ps: readonly Posting[]): Amount => ({
-      value: decimal(ps.reduce((sum, p) => add(sum, rational(p.amount.value)), ZERO)),
+      value: sum(ps.map((p) => p.amount.value)),
       commodity,
     });
     const before = (p: Posting): boolean =>
       after !== undefined && matches(p.effective, "until", after);
     const closing = total(own);
-    const asserted = assertions.find((b) => b.effective.end === at.end)?.amount;
+    // The first Balance, in source position, that sits at `until`.
+    const asserted = assertions.find((b) => b.effective.localEnd === at.localEnd)?.amount;
     return {
       account: req.account,
       commodity,
@@ -61,7 +63,7 @@ export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): R
       ...(asserted && {
         asserted,
         difference: {
-          value: decimal(add(rational(closing.value), neg(rational(asserted.value)))),
+          value: decimal(sub(rational(closing.value), rational(asserted.value))),
           commodity,
         },
       }),

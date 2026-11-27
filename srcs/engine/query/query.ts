@@ -1,6 +1,6 @@
 // Queries (docs/core/query.md): filter → group → aggregate. Each clause returns a new query.
 
-import { obligationEntitiesOf, sourceOrder, type Hueke } from "../hueke.js";
+import { accountsById, obligationEntitiesOf, sourceOrder, type Hueke } from "../hueke.js";
 import { entitiesOf } from "../normalize/shared.js";
 import { inAccount } from "../../data/model/account.js";
 import { timeOnAxis, transactionTime } from "../../data/model/axis.js";
@@ -21,6 +21,8 @@ import type { AnchorRef } from "../../data/raw/model.js";
 import { compareTime, matches, timeInput, type Predicate } from "../../data/time/time.js";
 import { GroupedQuery, type GroupKey, type Grouped, type Hit } from "./group.js";
 import { mergedPnlAccount } from "./tree.js";
+
+const AXES: readonly Axis[] = ["accounting", "effective", "txn-effective"];
 
 /** A time value, or its DSL text read with the ledger's time zone and week start. */
 export type TimeInput = TimeValue | string;
@@ -68,8 +70,9 @@ export class Query implements Iterable<Transaction> {
     states.set(this, { hueke, state });
   }
 
-  /** Without a call, the query uses `effective`. */
+  /** Without a call, the query uses `effective`. Any other value is a misuse and throws. */
   axis(a: Axis): Query {
+    if (!AXES.includes(a)) throw new Error(`"${a}" is not an axis`);
     return this.#with({ axis: a });
   }
   within(t: TimeInput): Query {
@@ -214,10 +217,6 @@ function inner(q: Query): { readonly hueke: Hueke; readonly state: State } {
   return s;
 }
 
-/**
- * The same query as a period report with a default axis: a record whose time overlaps the period
- * shows in full, so `within` reads as `overlaps` (docs/core/query.md, "`balance`").
- */
 /** The end of the query's range: the time clause that ends first; none without one. */
 export function rangeEnd(q: Query): TimeValue | undefined {
   let end: TimeValue | undefined;
@@ -225,11 +224,14 @@ export function rangeEnd(q: Query): TimeValue | undefined {
   return end;
 }
 
-export function periodReport(q: Query, defaultAxis: Axis): Query {
+/**
+ * The same query as a period report: a record whose time overlaps the period shows in full, so
+ * `within` reads as `overlaps` (docs/core/query.md, "`balance`").
+ */
+export function periodReport(q: Query): Query {
   const { hueke, state } = inner(q);
   return new Query(hueke, {
     ...state,
-    axis: state.axis ?? defaultAxis,
     times: state.times.map((c) => (c.predicate === "within" ? { ...c, predicate: "overlaps" } : c)),
   });
 }
@@ -250,7 +252,7 @@ function evaluate(q: Query): {
   const show = mergedPnlAccount(hueke);
   const read: Reader = {
     show,
-    accounts: new Map(hueke.accounts.map((a) => [a.id, a])),
+    accounts: accountsById(hueke),
     obligations: obligationEntitiesOf(hueke),
   };
   const hits: Hit[] = [];
@@ -321,7 +323,10 @@ function postingMatches(
     if (!s.entities.some((e) => refs.includes(e))) return false;
   }
   if (s.tags) {
-    const own = p.tags.map((tag) => ({ scope: tag.scope, key: anchorKey(tag.ref) }));
+    // The record an anchor names is not a member of its group (docs/core/anchors.md, "Groups").
+    const own = p.tags
+      .filter((tag) => tag.target !== t.id && (p.id === undefined || tag.target !== p.id))
+      .map((tag) => ({ scope: tag.scope, key: anchorKey(tag.ref) }));
     if (!s.tags.some((q) => own.some((o) => o.scope === q.scope && o.key === q.key))) return false;
   }
   if (axis === "effective" && !s.times.every((c) => matches(p.effective, c.predicate, c.time)))

@@ -24,7 +24,7 @@ export class TimeError extends Error {
   }
 }
 
-const WEEKDAYS: readonly Weekday[] = [
+export const WEEKDAYS: readonly Weekday[] = [
   "monday",
   "tuesday",
   "wednesday",
@@ -78,9 +78,7 @@ export function parseTime(literal: string, context: TimeContext): TimeValue {
 function readTime(literal: string, context: TimeContext): TimeValue {
   const error = timeTextError(literal, false);
   if (error !== undefined) throw new TimeError("parse.invalid-time", error);
-  const parts = literal.split("..");
-  const [first, second] = parts;
-  if (first === undefined || parts.length > 2) throw new TimeError("parse.invalid-time", literal);
+  const [first = "", second] = literal.split("..");
   const a = parsePoint(first, context);
   const b = second === undefined ? a : parsePoint(second, context);
   if (b.end < a.start)
@@ -116,13 +114,17 @@ export function timeInput(t: TimeValue | string, context: TimeContext): TimeValu
   return value;
 }
 
-/** Whether `name` is an IANA time zone the runtime knows. */
+/**
+ * Whether `name` is an IANA time zone the runtime knows, written in its own case. Temporal also
+ * takes offsets such as `+08:00` and names in any case; neither is a zone here.
+ */
 export function isTimeZone(name: string): boolean {
   let known = zones.get(name);
   if (known === undefined) {
     try {
-      Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(name);
-      known = true;
+      known =
+        !/^[+-]/.test(name) &&
+        Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(name).timeZoneId === name;
     } catch {
       known = false;
     }
@@ -250,21 +252,21 @@ function parsePoint(text: string, context: TimeContext): Point {
   const later = local.toZonedDateTime(timezone, { disambiguation: "later" });
   if (!earlier.toPlainDateTime().equals(local))
     throw new TimeError("time.nonexistent-local-time", `${text} does not exist in ${timezone}`);
-  // A written UTC offset picks the moment; it must be one the zone has at that local time.
-  const matching =
+  // Without an offset, a local time that occurs twice is ambiguous; a written UTC offset picks the
+  // moment, and must be one the zone has at that local time.
+  const chosen =
     offset === undefined
-      ? [earlier, later]
-      : [earlier, later].filter((z) => z.offsetNanoseconds === offsetNanoseconds(offset));
-  const [chosen] = matching;
-  if (chosen === undefined)
-    throw new TimeError(
-      "time.offset-mismatch",
-      `${text}: ${timezone} is not at ${offset ?? ""} at that time`,
-    );
-  if (chosen.epochNanoseconds !== later.epochNanoseconds && matching.length > 1)
+      ? earlier
+      : [earlier, later].find((z) => z.offsetNanoseconds === offsetNanoseconds(offset));
+  if (offset === undefined && earlier.epochNanoseconds !== later.epochNanoseconds)
     throw new TimeError(
       "time.ambiguous-local-time",
       `${text} happens twice in ${timezone}; write its UTC offset (${earlier.offset} or ${later.offset})`,
+    );
+  if (chosen === undefined)
+    throw new TimeError(
+      "time.offset-mismatch",
+      `${text}: ${timezone} is not at ${String(offset)} at that time`,
     );
   const instant = iso(chosen.toInstant());
   return {
@@ -305,9 +307,7 @@ export const isOneDay = (t: TimeValue): boolean =>
 
 /** A day number: days since 1970-01-01, which is 0. */
 function dayNumber(year: number, month: number, day: number): number {
-  const d = new Date(0);
-  d.setUTCFullYear(year, month - 1, day);
-  return Math.round(d.getTime() / 86_400_000);
+  return localMs(year, month, day, 0, 0) / 86_400_000;
 }
 
 /** The day number of a local date (`YYYY-MM-DD`, valid). */
@@ -353,10 +353,6 @@ export function weekLabel(date: string, weekStart: Weekday): string {
 
 /** Each local date from `first` to `last`, inclusive. */
 export function* eachDate(first: string, last: string): Generator<string> {
-  if (first === last) {
-    yield first;
-    return;
-  }
   const end = dayNumberOf(last);
   for (let d = dayNumberOf(first); d <= end; d++) yield dateOfDayNumber(d);
 }

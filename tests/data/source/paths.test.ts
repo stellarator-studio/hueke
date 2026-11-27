@@ -34,4 +34,13 @@ describe("resolvePath", () => {
   it("compares paths after NFC normalization", () => {
     expect(resolvePath("main.hueke", "café.hueke")).toEqual({ path: "café.hueke" });
   });
+  it("normalizes the module's path to NFC too", () => {
+    expect(resolvePath("cafe\u0301/main.hueke", "x.hueke")).toEqual({ path: "caf\u00e9/x.hueke" });
+  });
+  it("says an empty path is empty", () => {
+    expect(resolvePath("main.hueke", "")).toEqual({
+      error: "path.invalid",
+      message: "the path is empty",
+    });
+  });
 });

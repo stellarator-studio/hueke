@@ -3,7 +3,7 @@
 
 import type { Amount, Id } from "../data/model/types.js";
 import { abs, decimal, sub, ZERO, type Rational } from "../data/values/decimal.js";
-import { initialized, type Hueke } from "../engine/hueke.js";
+import { accountsById, initialized, type Hueke } from "../engine/hueke.js";
 import {
   lineOfKey,
   measureRefunds,
@@ -32,7 +32,7 @@ export interface RefundProgress {
 
 export function refunds(ledger: Hueke, options: RefundsOptions = {}): RefundProgress[] {
   if (!initialized(ledger)) throw new Error("refunds() before init()");
-  const accounts = new Map(ledger.accounts.map((a) => [a.id, a]));
+  const accounts = accountsById(ledger);
   const precisions = new Map(ledger.commodities.map((c) => [c.id, c.precision]));
   // Records in transaction order, a posting after its transaction and in its own order.
   const position = new Map<Id, readonly [number, number]>();

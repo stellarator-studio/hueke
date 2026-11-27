@@ -1,6 +1,6 @@
 // docs/core/time.md
 import { describe, expect, it } from "vitest";
-import { balance, query, reconcile, timeOnAxis, timeText } from "../../srcs/index.js";
+import { balance, obligations, query, reconcile, timeOnAxis, timeText } from "../../srcs/index.js";
 import {
   balanceOf,
   codes,
@@ -44,10 +44,21 @@ describe("time values", () => {
     ["2026-W54"],
     ["2026-10-12[Mars/Base]"],
     ["2026-10-14..2026-10-12"],
+    ["2026-10-12[+08]"],
+    ["2026-10-12T09:00[-0500]"],
+    ["2026-10-12[+08:00]"],
+    ["2026-10-12[asia/tokyo]"],
   ])("rejects %s in a ledger", (written) => {
     const h = at(written);
     expect(codes(h)).toEqual(["parse.invalid-time"]);
     expect(h.transactions).toEqual([]);
+  });
+  it.each([["+08:00"], ["asia/tokyo"]])("rejects option timezone %s", (zone) => {
+    const h = ledger(LUNCH("2026-10-12"), {
+      prelude: SHARED.replace("option timezone Asia/Taipei", `option timezone ${zone}`),
+    });
+    expect(codes(h)).toEqual(["option.invalid-value"]);
+    expect(h.settings.timezone).toBe("UTC");
   });
   it("drops the whole transaction for an error in a posting's time", () => {
     const h = ledger(`
@@ -326,21 +337,27 @@ describe("time axes", () => {
 });
 
 describe("writing a time for display", () => {
-  // The ledger reads its times in Asia/Taipei; the accounting time is the one written last.
+  const read = (written: string, zone: string): ReturnType<typeof ledger> =>
+    ledger(LUNCH(written), { prelude: SHARED.replace("Asia/Taipei", zone) });
+
+  // The accounting time is the one written last.
   it.each([
-    ["2025-01-26T20:11", "Asia/Tokyo", "2025-01-26T20:11[Asia/Taipei]"],
-    ["2025-03-25", "Asia/Tokyo", "2025-03-25[Asia/Taipei]"],
+    ["2025-01-26T20:11", "Asia/Tokyo", "Asia/Taipei", "2025-01-26T20:11[Asia/Tokyo]"],
+    ["2025-03-25", "Asia/Tokyo", "Asia/Taipei", "2025-03-25[Asia/Tokyo]"],
     [
       "2025-03-01=2025-03-01..2025-03-31",
       "Asia/Tokyo",
-      "2025-03-01[Asia/Taipei]..2025-03-31[Asia/Taipei]",
+      "Asia/Taipei",
+      "2025-03-01[Asia/Tokyo]..2025-03-31[Asia/Tokyo]",
     ],
-    ["2025-01-26T19:11", "Asia/Taipei", "2025-01-26T19:11"],
-    ["2025-01-26T19:11[Asia/Taipei]", "Asia/Tokyo", "2025-01-26T19:11[Asia/Taipei]"],
-    ["2025-01-26T20:11[Asia/Tokyo]", "Asia/Taipei", "2025-01-26T20:11[Asia/Tokyo]"],
-  ])("%s, given %s, is %s", (written, zone, shown) => {
-    const tx = at(written).transactions[0];
-    expect(tx && timeText(tx.accounting, zone)).toBe(shown);
+    ["2025-01-26T19:11", "Asia/Taipei", "Asia/Taipei", "2025-01-26T19:11"],
+    ["2025-01-26T19:11[Asia/Taipei]", "Asia/Taipei", "Asia/Tokyo", "2025-01-26T19:11[Asia/Taipei]"],
+    ["2025-01-26T20:11[Asia/Tokyo]", "Asia/Taipei", "Asia/Taipei", "2025-01-26T20:11[Asia/Tokyo]"],
+  ])("%s, read in %s, given %s, is %s", (written, zone, given, shown) => {
+    const h = read(written, zone);
+    expect(codes(h)).toEqual([]);
+    const tx = h.transactions[0];
+    expect(tx && timeText(tx.accounting, given)).toBe(shown);
   });
 });
 
@@ -381,6 +398,26 @@ describe("daylight saving time", () => {
 `);
     expect(codes(h)).toEqual(["time.nonexistent-local-time", "time.ambiguous-local-time"]);
     expect(balanceOf(h, "Bank:USDAccount", "2026-12-31", "USD")).toBe("-40");
+  });
+  it("converts with the offset of each date in a ledger whose time zone is America/New_York", () => {
+    const h = ledger(
+      `option timezone America/New_York
+
+2026-03-07T12:00 * "Lunch"
+    Expenses:Food       20 USD
+    Bank:USDAccount    -20 USD
+
+2026-03-09T12:00 * "Lunch"
+    Expenses:Food       20 USD
+    Bank:USDAccount    -20 USD
+`,
+      { prelude: "" },
+    );
+    expect(codes(h)).toEqual([]);
+    expect(h.transactions.map((t) => t.effective.start)).toEqual([
+      "2026-03-07T17:00Z",
+      "2026-03-09T16:00Z",
+    ]);
   });
   it("never affects dates", () => {
     const h = at("2026-03-08[America/New_York]");
@@ -522,6 +559,7 @@ describe("times given to the API", () => {
     expect(() => query(h).covers(text)).toThrow("query.time-of-day");
     expect(() => query(h).until(text)).toThrow("query.time-of-day");
     expect(() => reconcile(h, { account: "Assets:Cash", at: text })).toThrow("query.time-of-day");
+    expect(() => obligations(h, { at: text })).toThrow("query.time-of-day");
   });
   it("reads text before checking its time of day", () => {
     const text = "2026-03-08T02:30[America/New_York]";

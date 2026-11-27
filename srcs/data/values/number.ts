@@ -47,7 +47,7 @@ export function aliasTableOf<E extends AliasEntry>(
 
 export class NumberError extends Error {}
 
-interface ParsedNumber {
+export interface ParsedNumber {
   readonly value: Decimal;
   readonly decimals: number; // digits after the decimal mark, as written
   /** The expression as written, such as "-(1000/3)"; absent for a plain number. */
@@ -115,14 +115,12 @@ export function parseAmount(text: string, format: NumberFormat, aliases: AliasTa
 
   if (!/^[\d(]/.test(body)) {
     // A prefix alias: the longest one that matches.
-    let best: string | undefined;
-    for (const alias of aliases.prefix.keys())
-      if (body.startsWith(alias) && (best === undefined || alias.length > best.length))
-        best = alias;
+    let best: [string, Id] | undefined;
+    for (const entry of aliases.prefix)
+      if (body.startsWith(entry[0]) && (best === undefined || entry[0].length > best[0].length))
+        best = entry;
     if (best === undefined) throw new NumberError(`"${text}" is not an amount`);
-    const commodity = aliases.prefix.get(best);
-    if (commodity === undefined) throw new NumberError(`"${best}" is a suffix alias`);
-    return sign(parseBody(body.slice(best.length).trim(), format), commodity);
+    return sign(parseBody(body.slice(best[0].length).trim(), format), best[1]);
   }
 
   const numberText = body.startsWith("(")
@@ -134,7 +132,7 @@ export function parseAmount(text: string, format: NumberFormat, aliases: AliasTa
   let commodity: Id;
   if (suffix !== undefined) commodity = suffix;
   else if (aliases.prefix.has(unit)) throw new NumberError(`"${unit}" is a prefix alias`);
-  else if (/^\p{L}[\p{L}\p{N}_.-]*(?::[\p{L}\p{N}_.-]+)*$/u.test(unit)) commodity = unit;
+  else if (/^\p{L}[\p{L}0-9_.-]*(?::[\p{L}0-9_.-]+)*$/u.test(unit)) commodity = unit;
   else throw new NumberError(`"${unit}" is not a commodity`);
   return sign(parseBody(numberText, format), commodity);
 }

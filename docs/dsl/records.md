@@ -22,9 +22,9 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 
 ## Concepts
 
-Each record is written as a fixed sequence of parts. Parts in brackets below are optional; `…` means the part may repeat. A part out of its order, or a once-only part written twice, is `parse.token-order`.
+Each record is written as a fixed sequence of parts. Parts in brackets below are optional; `…` means the part may repeat. Among the parts that follow a transaction header's time (marks, anchor, description, references, primary tag, tags) and those that follow a posting's amount and price (time, anchor, references, tags), one out of its order, or a once-only one written twice, is `parse.token-order`. Any other part that does not fit where it stands is `parse.syntax`.
 
-What each part means is described in the core documents (see [../README.md](../README.md), "Documents"). How numbers and aliases are read depends on settings and declarations, so the parser keeps amounts and times as text, and they are read during normalization.
+What each part means is described in the core documents (see [../README.md](../README.md), "Documents"). How numbers and aliases are read depends on settings and declarations, so the parser keeps amounts as text, read during normalization. It keeps times as text too, but checks their form (`parse.invalid-time`).
 
 ## Behavior
 
@@ -35,14 +35,14 @@ Status: `implemented`
 | Written | Form |
 | --- | --- |
 | `2026`, `2026-10`, `2026-W45`, `2026-10-11` | A date: a year, a month, a week or a day |
-| `2026-10-11T14:30` | A date with a time of day, to the minute; seconds are not written |
+| `2026-10-11T14:30` | A date with a time of day, to the minute |
 | `2026-11-01T01:30-04:00` | A time of day followed by its UTC offset |
 | `<point>[Asia/Tokyo]` | A point followed by a time zone in brackets |
 | `<point>..<point>` | An interval; each point may have its own zone |
 | `<time>=<time>` | Only in a transaction header or a Balance assertion: effective time, then accounting time |
 
 - A time value contains no whitespace.
-- A UTC offset comes after the time of day and before the zone, and only with a time of day.
+- A UTC offset comes after the time of day and before the zone.
 - What each form means, its precision and interval, and which values are rejected, are described in [../core/time.md](../core/time.md), "Time values" and "Daylight saving time".
 
 ### Amounts
@@ -113,7 +113,7 @@ Status: `implemented`
         - Napkins
 ```
 
-- The name is required and is not empty; a breakdown line without one, such as `-` alone or `- ""`, is `parse.syntax`. It may contain single spaces; what follows is separated from it by two or more spaces or a tab. A name that contains `;` or two spaces in a row, or starts with `"`, is quoted: `- "Rice; large"  = 50`. After a quoted name, one space or tab is enough; anything else right after the closing quote is `parse.syntax`.
+- The name is required and is not empty; a breakdown line without one, such as `-` alone or `- ""`, is `parse.syntax`. It may contain single spaces; what follows is separated from it by two or more spaces or a tab. A name that contains `;`, a tab or two spaces in a row, or starts with `"` or a space, or ends with a space, is quoted: `- "Rice; large"  = 50`. After a quoted name, one space or tab is enough; anything else right after the closing quote is `parse.syntax`.
 - Whitespace separates `-` from an unquoted name; a quoted name may follow `-` directly: `-"Rice; large"  = 50`. Anything else right after `-`, such as `-%x`, is `parse.syntax`.
 - The quantity is a number, and may be negative. A unit may follow it, joined or after whitespace: `3cups`, `3 cups`. The unit is one word of letters and only a label, never a commodity.
 - The unit price follows `*` or `×`; the total follows `=`. Each is a number with an optional commodity code or alias, written as an amount (see "Amounts") but without an expression. Spaces around `*`, `×` and `=` are optional.
@@ -259,7 +259,7 @@ paid-by @<entity> [-> <obligation>]
 
 - The parts keep the order shown. A split names members or one table, never both: a member after a table anchor is `parse.syntax`. A split with no member and no table is `parse.syntax`.
 - `self` is written at most once, and each entity once; a repeat is `parse.syntax`.
-- A ratio is a number zero or greater, without a commodity, and may have decimals; a negative ratio is `parse.syntax`. A member's amount follows the ledger's number rules and may be an expression.
+- A ratio is a number zero or greater, without a commodity, and may have decimals; a negative ratio is `parse.syntax`, and one written as an expression is `parse.invalid-number`. A member's amount follows the ledger's number rules and may be an expression.
 - A posting takes at most one `split` or `paid-by` line; a second is `parse.duplicate-property`.
 - What a split means is described in [../core/generators.md](../core/generators.md), "Splits" and "Paid by someone else".
 
@@ -335,7 +335,7 @@ rule %cashback "Card cashback"
 - `fixed <amount>` is an amount with its commodity, optionally followed by `per <window>`.
 - A window after `per` is `posting`, `day`, `week`, `month`, `quarter`, `year`, or a time interval such as `2026-10-01..2026-12-31`. Any other word is the anchor of a cycle, which is reserved.
 - `rounding` takes an optional window and an optional mode, in that order; with neither, it is `parse.syntax`.
-- **Template lines** are written as postings (see "Postings"), without a leading `*`, a cost or a `[time]`; a template line with any of them is `parse.syntax`. In place of an amount, a template line may hold a **slot**: `amount`, `interest` or `fee`, optionally preceded by `-` for its negation. A slot is never a commodity, since a commodity cannot be a keyword or a lone word without a number.
+- **Template lines** are written as postings (see "Postings"), without a leading `*`, a cost, a `[time]` or a `%anchor`; a template line with any of them is `parse.syntax`. In place of an amount, a template line may hold a **slot**: `amount`, `interest` or `fee`, optionally preceded by `-` for its negation. A slot is never a commodity, since a commodity cannot be a keyword or a lone word without a number.
 - A template line takes metadata and breakdown lines; `split` or `paid-by` under it is `parse.unexpected-property`.
 - What a rule means is described in [../core/generators.md](../core/generators.md), "Per-posting rules" and "Posting templates".
 
@@ -390,6 +390,6 @@ account Shared:tokyo-trip
 
 - A `module` declaration of another kind, or with anything but a description after the kind, is `parse.syntax`, and so is a `share` line that is not `@<entity>` and a ratio, names `self`, names a member already listed, or has a negative ratio.
 - A `source` line without `as <name>` or `as ^<name>` after the path, or with anything else after it, a `self` line that is not one entity, and a `map` line that is not one of the three forms above are `parse.syntax`.
-- `source`, `self` and `map` belong only on an account whose root has type `shared`. The parser cannot know the type, so on any other account they are `shared.wrong-account` (error), found during normalization, and they are ignored; the rest of the declaration loads.
+- `source`, `self` and `map` belong only on an account whose root has type `shared`. The parser cannot know the type, so on any other account they are `shared.wrong-account`, found during normalization, and they are ignored; the rest of the declaration loads.
 - A transaction of the owner's ledger names a group transaction with `#shared:<name>:<anchor>`, and the group ledger as a whole with `%shared:<name>`, `#shared:<name>` or `^shared:<name>` (see "Transaction headers").
 - What these mean is described in [../core/group-ledgers.md](../core/group-ledgers.md).

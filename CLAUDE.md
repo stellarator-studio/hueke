@@ -34,7 +34,7 @@ Other directories are not decided yet; ask before adding new top-level ones.
 
 ## Subagents
 
-- Read-only work, such as comparing docs with code or collecting use cases against the specification, may use `Explore` subagents without asking. Run them in parallel, one per row of the table in `docs/architecture.md`, "Documents, code and tests".
+- Read-only work, such as comparing docs with code or collecting use cases against the specification, may use `Explore` subagents without asking. Use few of them: at most four, each covering several related rows of the table in `docs/architecture.md`, "Documents, code and tests", or none when the work fits in the main session. Do not start one per row.
 - Changes to `srcs/` are not parallelized.
 - Changes to tests are made by a single subagent, not split across several.
 - After an implementation, before committing, a subagent reviews the diff without asking. It checks the diff against the documents that drive the changed code (the same table) and against the code conventions above: optional fields left out rather than `undefined`, no development IDs, and `srcs/index.ts` exporting only what the docs describe. It reports findings; the main session decides on and makes the fixes.

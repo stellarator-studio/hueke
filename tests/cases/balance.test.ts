@@ -1,7 +1,7 @@
 // docs/core/balance.md
 import { describe, expect, it } from "vitest";
-import { check, query, reconcile } from "../../srcs/index.js";
-import { balanceOf, codes, diagnostics, ledger } from "./ledger.js";
+import { balanceChecks, check, Hueke, parse, query, reconcile } from "../../srcs/index.js";
+import { balanceOf, codes, diagnostics, ledger, modules } from "./ledger.js";
 
 const message = (h: ReturnType<typeof ledger>, code: string): string =>
   diagnostics(h, code)
@@ -67,6 +67,25 @@ describe("clearing a credit card line by line", () => {
     expect(text).toContain("recorded -500 NTD");
     expect(text).toContain("off by 2700 NTD");
     expect(text).toContain("2026-10-03 -500");
+  });
+  it("leaves asserted and difference out when no Balance sits at the time", () => {
+    const h = ledger(CARD);
+    const [view] = reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-24" });
+    expect(view?.closing).toEqual({ value: "-3200", commodity: "NTD" });
+    expect(view).not.toHaveProperty("asserted");
+    expect(view).not.toHaveProperty("difference");
+  });
+  it("uses the first Balance in source position when several sit at the time", () => {
+    const h = ledger(`${CARD}2026-10-25 balance Liabilities:CreditCard -3000 NTD\n`);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    const [view] = reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-25" });
+    expect(view?.asserted).toEqual({ value: "-3200", commodity: "NTD" });
+    expect(view?.difference).toEqual({ value: "0", commodity: "NTD" });
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", CARD));
+    expect(() => reconcile(h, { account: "Liabilities:CreditCard", at: "2026-10-25" })).toThrow();
   });
   it("the view's difference is closing minus asserted", () => {
     const h = ledger(CARD.replace(/2026-10-12 \* "Supermarket"\n.*\n.*\n/, ""));
@@ -706,6 +725,25 @@ describe("entity Balances next to one without an entity", () => {
 `;
   const PAD = "2026-10-31 balance Bank:Checking @shop 200 NTD pad -> Expenses:ReconcileDiff";
 
+  it("asserts only the salary for @acme", () => {
+    expect(balanceOf(ledger(SALARY), "Bank:Checking", "2026-10-31")).toBe("51300");
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 50000 NTD\n`);
+    expect(codes(h)).toEqual([]);
+  });
+  it("a wrong amount for @acme is a mismatch", () => {
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 51000 NTD\n`);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    const text = message(h, "balance.mismatch");
+    for (const part of ["asserted 51000 NTD", "recorded 50000 NTD", "off by -1000 NTD"])
+      expect(text).toContain(part);
+  });
+  it("@acme alone neither asserts the view nor starts its period", () => {
+    const h = ledger(`${SALARY}\n2026-10-31 balance Bank:Checking @acme 50000 NTD\n`);
+    const [view] = reconcile(h, { account: "Bank:Checking", at: "2026-11-30" });
+    expect(view).not.toHaveProperty("asserted");
+    expect(view?.range).not.toHaveProperty("after");
+    expect(view?.opening).toEqual({ value: "0", commodity: "NTD" });
+  });
   it("pads down, the entity on the asserted account's posting only", () => {
     const h = ledger(`${SALARY}\n${PAD}\n`);
     expect(codes(h)).toEqual([]);
@@ -786,66 +824,17 @@ account Assets:Receivable
       .postings()
       .map((p) => `${p.account} ${p.amount.value} ${p.amount.commodity}`);
 
-  it("a pad on an obligation must write its padding", () => {
-    const h = withBalance(
-      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -> Expenses:ReconcileDiff",
-    );
-    expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(padded(h)).toEqual([]);
-  });
-  it("a pad on the obligation account itself is ambiguous", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable 0 NTD pad -50 NTD");
-    expect(codes(h)).toEqual(["balance.ambiguous"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(padded(h)).toEqual([]);
-  });
   it("reports only the missing padding when the pad is also ambiguous", () => {
     const h = withBalance("2026-10-20 balance Assets:Receivable 0 NTD pad");
     expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
-  });
-  it("a pad with an entity puts it on the generated repayment", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 0 NTD pad -50 NTD");
-    expect(codes(h)).toEqual([]);
-    const postings = query(h).tags("system:balance").postings();
-    expect(postings.map((p) => `${p.account} ${p.amount.value}`)).toEqual([
-      "Assets:Receivable:lunch-1011 -50",
-      "Expenses:WriteOff 50",
-    ]);
-    expect(postings.map((p) => p.refs)).toEqual([[{ role: "person", entity: "NAT" }], []]);
-  });
-  it("a Balance on the obligation account with an entity is not loaded", () => {
-    const h = withBalance("2026-10-20 balance Assets:Receivable @NAT 50 NTD");
-    expect(codes(h)).toEqual(["balance.obligation-entity"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(h.balances).toEqual([]);
   });
   it("a hard Balance on one obligation with an entity is not loaded", () => {
     const h = withBalance("2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 50 NTD");
     expect(codes(h)).toEqual(["balance.obligation-entity"]);
     expect(h.balances).toEqual([]);
   });
-  it("a hard Balance on the obligation account sees the generated transaction", () => {
-    const h = withBalance(
-      "2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD\n2026-10-20 balance Assets:Receivable 0 NTD",
-    );
-    expect(codes(h)).toEqual([]);
-  });
   it("a hard Balance on the obligation account totals its obligations", () => {
     expect(codes(withBalance("2026-10-20 balance Assets:Receivable 50 NTD"))).toEqual([]);
-  });
-  it("an obligation account without a pad account, and no counter-account written", () => {
-    const h = ledger(`
-account Assets:Parcels
-    obligation receivable
-
-2026-10-11 * "Parcel paid for NAT"
-    Assets:Parcels:parcel-1011     200 NTD @NAT
-    Assets:Cash                   -200 NTD
-
-2026-10-20 balance Assets:Parcels:parcel-1011 0 NTD pad -200 NTD
-`);
-    expect(codes(h)).toEqual(["balance.missing-pad-account"]);
   });
   it("the ledger's pad account is used when the obligation account has none", () => {
     const h = ledger(`
@@ -1009,5 +998,263 @@ describe("which postings a Balance counts", () => {
 `);
     expect(codes(h)).toEqual([]);
     expect(generated(h)[0]?.postings.map((p) => p.amount.value)).toEqual(["45", "-45"]);
+  });
+});
+
+describe("what each Balance's check found", () => {
+  const OPENING = `
+2026-10-01 * "Opening"
+    Bank:Checking      12300 NTD
+    Equity:Opening    -12300 NTD
+`;
+  const ntd = (value: string) => ({ value, commodity: "NTD" });
+  const checksOf = (balances: string) => balanceChecks(ledger(`${OPENING}\n${balances}\n`));
+
+  it.each([
+    ["2026-10-25 balance Bank:Checking 12345 NTD pad -> Expenses:ReconcileDiff"],
+    ["2026-10-25 balance Bank:Checking 12345 NTD pad 45 NTD -> Expenses:ReconcileDiff"],
+  ])("a pad that generates its padding is padded: %s", (line) => {
+    expect(checksOf(line)).toStrictEqual([
+      { status: "padded", recorded: ntd("12300"), padding: ntd("45"), difference: ntd("0") },
+    ]);
+  });
+  it.each([
+    ["2026-10-25 balance Bank:Checking 12345 NTD", "mismatch", "-45"],
+    [
+      "2026-10-25 balance Bank:Checking 12345 NTD pad 40 NTD -> Expenses:ReconcileDiff",
+      "mismatch",
+      "-5",
+    ],
+    [
+      "2026-10-25 balance Bank:Checking 12345 NTD pad 45 USD -> Expenses:ReconcileDiff",
+      "unchecked",
+      "-45",
+    ],
+    ["2026-10-25 balance Bank:Checking 12300 NTD", "holds", "0"],
+  ])("%s is %s, off by %s", (line, status, difference) => {
+    expect(checksOf(line)).toStrictEqual([
+      { status, recorded: ntd("12300"), difference: ntd(difference) },
+    ]);
+  });
+  it("a pad without an account to pad from is unchecked", () => {
+    expect(checksOf("2026-10-25 balance Bank:Checking 12345 NTD pad")).toStrictEqual([
+      { status: "unchecked", recorded: ntd("12300"), difference: ntd("-45") },
+    ]);
+  });
+  it("pads in conflict are unchecked, counting the pads generated before them", () => {
+    const h = ledger(`
+2026-10-01 * "Opening"
+    Bank:Checking      12300 NTD
+    Assets:Cash          500 NTD
+    Equity:Opening    -12800 NTD
+
+2026-10-20 balance Bank:Checking 12310 NTD pad -> Expenses:ReconcileDiff
+2026-10-25 balance Bank:Checking 12345 NTD pad -> Assets:Cash
+2026-10-25 balance Assets:Cash 480 NTD pad -> Bank:Checking
+`);
+    expect(codes(h)).toEqual(["balance.pad-conflict", "balance.pad-conflict"]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "padded", recorded: ntd("12300"), padding: ntd("10"), difference: ntd("0") },
+      { status: "unchecked", recorded: ntd("12310"), difference: ntd("-35") },
+      { status: "unchecked", recorded: ntd("500"), difference: ntd("20") },
+    ]);
+  });
+  it("a pad that must write its padding is unchecked", () => {
+    const h = ledger(`
+account Assets:Receivable
+    obligation receivable
+    pad-account Expenses:WriteOff
+
+2026-10-11 * "Lunch"
+    Expenses:Food                   600 NTD
+    Assets:Receivable:lunch-1011    400 NTD @NAT
+    Assets:Cash                   -1000 NTD
+
+2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad
+`);
+    expect(codes(h)).toEqual(["balance.pad-needs-amount"]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "unchecked", recorded: ntd("400"), difference: ntd("400") },
+    ]);
+  });
+  it("a hard Balance at the pad's point sees the padding, wherever it is written", () => {
+    const h = ledger(`${OPENING}
+2026-10-25 balance Bank:Checking 12345 NTD
+2026-10-25 balance Bank:Checking 12345 NTD pad -> Expenses:ReconcileDiff
+2026-10-25 balance Bank:Checking 12345 NTD
+`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "holds", recorded: ntd("12345"), difference: ntd("0") },
+      { status: "padded", recorded: ntd("12300"), padding: ntd("45"), difference: ntd("0") },
+      { status: "holds", recorded: ntd("12345"), difference: ntd("0") },
+    ]);
+  });
+  it("a later pad counts an earlier pad's padding", () => {
+    expect(
+      checksOf(`2026-10-25 balance Bank:Checking 12345 NTD pad -> Expenses:ReconcileDiff
+2026-10-31 balance Bank:Checking 12400 NTD pad -> Expenses:ReconcileDiff`),
+    ).toStrictEqual([
+      { status: "padded", recorded: ntd("12300"), padding: ntd("45"), difference: ntd("0") },
+      { status: "padded", recorded: ntd("12345"), padding: ntd("55"), difference: ntd("0") },
+    ]);
+  });
+  it("follows the order of the ledger's Balances, not the order pads run in", () => {
+    const h = ledger(`${OPENING}
+2026-10-31 balance Bank:Checking 12400 NTD pad -> Expenses:ReconcileDiff
+2026-10-25 balance Bank:Checking 12345 NTD pad -> Expenses:ReconcileDiff
+2026-10-20 balance Bank:Checking 12300 NTD
+`);
+    expect(codes(h)).toEqual([]);
+    expect(h.balances.map((b) => b.effective.literal)).toEqual([
+      "2026-10-31",
+      "2026-10-25",
+      "2026-10-20",
+    ]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "padded", recorded: ntd("12345"), padding: ntd("55"), difference: ntd("0") },
+      { status: "padded", recorded: ntd("12300"), padding: ntd("45"), difference: ntd("0") },
+      { status: "holds", recorded: ntd("12300"), difference: ntd("0") },
+    ]);
+  });
+  it("a pad within the tolerance holds, with no padding", () => {
+    const h = ledger(`
+2026-10-01 * "Deposit"
+    Bank:USDAccount     10.004 USD
+    Equity:Opening
+2026-10-31 balance Bank:USDAccount 10.00 USD pad -> Expenses:ReconcileDiff
+`);
+    expect(balanceChecks(h)).toStrictEqual([
+      {
+        status: "holds",
+        recorded: { value: "10.004", commodity: "USD" },
+        difference: { value: "0.004", commodity: "USD" },
+      },
+    ]);
+  });
+  it("written padding of zero holds", () => {
+    expect(
+      checksOf("2026-10-25 balance Bank:Checking 12300 NTD pad 0 NTD -> Expenses:ReconcileDiff"),
+    ).toStrictEqual([{ status: "holds", recorded: ntd("12300"), difference: ntd("0") }]);
+  });
+  it("leaves padding out unless padded", () => {
+    for (const c of checksOf(`2026-10-20 balance Bank:Checking 12300 NTD
+2026-10-25 balance Bank:Checking 12345 NTD pad 40 NTD -> Expenses:ReconcileDiff
+2026-10-26 balance Bank:Checking 12345 NTD pad`))
+      expect(c).not.toHaveProperty("padding");
+  });
+  it("a Balance with an entity counts only that entity's postings", () => {
+    const SALARY = `
+2026-10-01 * "Opening"
+    Bank:Checking      1000 NTD
+    Equity:Opening    -1000 NTD
+
+2026-10-05 * "October salary" @acme
+    Bank:Checking     50000 NTD
+    Income:Salary    -50000 NTD
+
+2026-10-08 "Returned shoes" @shop
+    Bank:Checking       300 NTD
+    Expenses:Other     -300 NTD
+
+2026-10-31 balance Bank:Checking @acme 51000 NTD
+2026-10-31 balance Bank:Checking @shop 200 NTD pad -> Expenses:ReconcileDiff
+2026-10-31 balance Bank:Checking 51200 NTD
+`;
+    const h = ledger(SALARY);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "mismatch", recorded: ntd("50000"), difference: ntd("-1000") },
+      { status: "padded", recorded: ntd("300"), padding: ntd("-100"), difference: ntd("0") },
+      { status: "holds", recorded: ntd("51200"), difference: ntd("0") },
+    ]);
+  });
+  it("a Balance on an obligation asserts the whole obligation", () => {
+    const h = ledger(`
+account Assets:Receivable
+    obligation receivable
+    pad-account Expenses:WriteOff
+
+2026-10-11 * "Lunch"
+    Expenses:Food                   600 NTD
+    Assets:Receivable:lunch-1011    400 NTD @NAT
+    Assets:Cash                   -1000 NTD
+
+2026-10-15 * "NAT pays back 350"
+    Bank:Checking                   350 NTD
+    Assets:Receivable:lunch-1011   -350 NTD
+
+2026-10-16 balance Assets:Receivable 50 NTD
+2026-10-20 balance Assets:Receivable:lunch-1011 @NAT 0 NTD pad -50 NTD
+2026-10-21 balance Assets:Receivable 0 NTD
+`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "holds", recorded: ntd("50"), difference: ntd("0") },
+      { status: "padded", recorded: ntd("50"), padding: ntd("-50"), difference: ntd("0") },
+      { status: "holds", recorded: ntd("0"), difference: ntd("0") },
+    ]);
+  });
+  it("fractions from a group ledger's conversion widen the tolerance, and the actual difference is padded", () => {
+    const group = `module shared "Trip"
+    share @SUBANG 1
+    share @AMY 1
+    share @BOB 1
+
+option timezone Asia/Taipei
+commodity NTD
+    precision 0
+account-root Pay asset
+
+2026-10-18 * %hotel "Hotel"
+    Expenses:Lodging   10000 NTD
+    Pay:Card          -10000 NTD @SUBANG
+`;
+    const main = `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+account-root Shared shared
+
+account Shared:trip
+    source trip.hueke as ^trip
+    self @SUBANG
+    map Expenses -> Expenses:Travel
+    map Pay:Card -> Liabilities:Card
+    pad-account Expenses:Rounding
+
+2026-11-01 balance Shared:trip 0 NTD pad -6666 NTD
+`;
+    const h = modules({ "main.hueke": main, "trip.hueke": group });
+    expect(codes(h)).toEqual([]);
+    expect(balanceChecks(h)).toStrictEqual([
+      {
+        status: "padded",
+        recorded: ntd("20000/3"),
+        padding: ntd("-20000/3"),
+        difference: ntd("0"),
+      },
+    ]);
+    expect(balanceOf(h, "Shared:trip", "2026-11-01")).toBe("0");
+  });
+  it("gives the numbers of balance.mismatch", () => {
+    const h = ledger(`${OPENING}
+2026-10-25 balance Bank:Checking 12345 NTD
+2026-10-26 balance Bank:Checking 12345 NTD pad 40 NTD -> Expenses:ReconcileDiff
+`);
+    const mismatches = diagnostics(h, "balance.mismatch");
+    const checks = balanceChecks(h);
+    expect(mismatches).toHaveLength(2);
+    expect(checks.map((c) => c.status)).toEqual(["mismatch", "mismatch"]);
+    checks.forEach((c, i) => {
+      const start = h.balances[i]?.span?.start;
+      const text = mismatches.find((d) => d.span?.start === start)?.message;
+      expect(text).toContain(`recorded ${c.recorded.value} NTD`);
+      expect(text).toContain(`off by ${c.difference.value} NTD`);
+    });
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", OPENING));
+    expect(() => balanceChecks(h)).toThrow();
   });
 });

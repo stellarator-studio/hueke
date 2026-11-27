@@ -10,11 +10,9 @@ import type {
   Breakdown,
   Figure,
   Id,
-  LedgerSettings,
   Posting,
   Reference,
   Status,
-  Tag,
   TimeValue,
   Transaction,
 } from "../../data/model/types.js";
@@ -26,7 +24,6 @@ import type {
   BreakdownLine,
   PostingData,
   PriceData,
-  TagData,
   TransactionData,
 } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
@@ -37,16 +34,7 @@ import {
   TimeError,
   type TimeContext,
 } from "../../data/time/time.js";
-import {
-  abs,
-  add,
-  decimal,
-  mul,
-  neg,
-  rational,
-  ZERO,
-  type Rational,
-} from "../../data/values/decimal.js";
+import { abs, decimal, mul, neg, rational, sum } from "../../data/values/decimal.js";
 import {
   NumberError,
   parseAmount,
@@ -62,7 +50,6 @@ import { metaFrom, weightOf, type SourcedItem } from "./shared.js";
 export interface RecordContext {
   /** The module of the record being read. */
   readonly source: SourcePath;
-  readonly settings: LedgerSettings;
   readonly format: NumberFormat;
   readonly aliases: AliasTable;
   readonly time: TimeContext;
@@ -102,8 +89,6 @@ function guard<T>(ctx: RecordContext, data: { span?: TransactionData["span"] }, 
     throw e;
   }
 }
-
-const tagOf = (t: TagData): Tag => ({ scope: t.scope ?? "tag", ref: t.ref });
 
 /** Roles Core defines (docs/core/entities.md, "References and roles"). */
 const ROLES = new Set(["person"]);
@@ -209,7 +194,6 @@ function transaction(
     data.accounting === undefined ? effective : parseTime(data.accounting, ctx.time);
   const occurrence = data.mark === "!" ? "planned" : data.mark === "#" ? "cancelled" : "occurred";
   const status: Status = data.mark === "*" ? "cleared" : "none";
-  const tags = data.tags.map(tagOf);
 
   const drafts: Draft[] = data.postings.map((p, i) => {
     let decimals: number | undefined;
@@ -258,9 +242,7 @@ function transaction(
     }
     // Without a written amount, a line has no posting commodity to agree with.
     const onPosting =
-      p.amount === undefined || amount === undefined
-        ? []
-        : [amount.commodity, draft.price?.commodity, draft.cost?.commodity];
+      amount === undefined ? [] : [amount.commodity, draft.price?.commodity, draft.cost?.commodity];
     draft.breakdown = breakdownOf(ctx, p, onPosting);
     return draft;
   });
@@ -283,9 +265,7 @@ function transaction(
           : "the other postings' weights must all be in one commodity",
         data,
       );
-    let total: Rational = ZERO;
-    for (const w of weights) total = add(total, rational(w.value));
-    missing.amount = { value: decimal(neg(total)), commodity };
+    missing.amount = { value: decimal(neg(rational(sum(weights.map((w) => w.value))))), commodity };
   }
 
   if (occurrence !== "occurred" && drafts.some((d) => d.status === "cleared")) {
@@ -307,12 +287,13 @@ function transaction(
       origin: d.data,
       transaction: id,
       account: d.data.account,
-      amount: d.amount ?? { value: "0", commodity: "" },
+      // Every amount is written or filled in: a transaction that cannot fill one in has failed.
+      amount: d.amount as Amount,
       ...(d.price && { price: d.price }),
       ...(d.cost && { cost: d.cost }),
       status: d.status,
       effective: d.effective,
-      tags: [...d.data.tags.map(tagOf), ...tags],
+      tags: [], // resolved with every anchor known (anchors.ts, resolveTags)
       refs: referencesOf(ctx, d.data.refs, d.data.span),
       meta: metaFrom(d.data.lines, d.data.trailer),
       breakdown: d.breakdown,
@@ -332,7 +313,7 @@ function transaction(
     occurrence,
     status,
     ...(data.primaryTag && { primaryTag: anchorKey(data.primaryTag.ref) }),
-    tags,
+    tags: [], // resolved with every anchor known (anchors.ts, resolveTags)
     refs: referencesOf(ctx, data.refs, data.span),
     meta: metaFrom(data.lines, data.trailer),
     postings,

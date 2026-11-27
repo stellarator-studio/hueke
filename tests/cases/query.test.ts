@@ -260,7 +260,7 @@ describe("filters with text", () => {
     Expenses:Travel     900 NTD
     Assets:Cash        -900 NTD
 `);
-  it("take a tag as a tag", () => {
+  it("take a tag as a tag, in scope tag when its scope is left out", () => {
     expect(codes(h)).toEqual([]);
     expect(descriptions(query(h).tags({ ref: { name: "travel" } }))).toEqual(["Train"]);
     expect(descriptions(query(h).tags({ scope: "tag", ref: { name: "trip" } }))).toEqual(["Hotel"]);
@@ -282,6 +282,12 @@ describe("filters with text", () => {
     expect(query(h).groupBy().sum()).toEqual([
       { key: {}, value: [{ value: "0", commodity: "NTD" }] },
     ]);
+  });
+  it("group into no group when nothing matches", () => {
+    const none = query(h).accounts("Assets:Nowhere");
+    expect(none.groupBy().sum()).toEqual([]);
+    expect(none.groupBy().count()).toEqual([]);
+    expect(none.groupBy("account").sum()).toEqual([]);
   });
 });
 
@@ -666,6 +672,32 @@ describe("ordering", () => {
         .postings()
         .map((p) => p.amount.value),
     ).toEqual(["-1", "-2"]);
+  });
+  it("lists a pad's padding after a posting with the same time", () => {
+    const h = ledger(`
+2026-10-01 * "Opening"
+    Bank:Checking      1000 NTD
+    Equity:Opening    -1000 NTD
+
+2026-10-25 * "Late transfer"
+    Expenses:Other      100 NTD
+    Bank:Checking      -100 NTD
+
+2026-10-25 balance Bank:Checking 950 NTD pad -> Expenses:ReconcileDiff
+`);
+    expect(codes(h)).toEqual([]);
+    const postings = query(h).accounts("Bank:Checking").postings();
+    expect(postings.map((p) => p.amount.value)).toEqual(["1000", "-100", "50"]);
+    expect(postings[2]?.tags.map((t) => `${t.scope}:${t.ref.name}`)).toContain("system:balance");
+  });
+});
+
+describe("axes", () => {
+  const h = ledger(`2026-10-12 "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash\n`);
+  it("throws on any other axis, a metadata axis included while it is not supported", () => {
+    expect(() => query(h).axis("meta:x" as never)).toThrow();
+    expect(() => query(h).axis("booking" as never)).toThrow();
+    expect(() => query(h).axis("accounting")).not.toThrow();
   });
 });
 

@@ -24,8 +24,14 @@ export function setOption(ledger: OptionLedger, name: string, value?: string): T
   if (!module) throw new Error("setOption() needs an initialized ledger whose root is loaded");
   if (!isSettingName(name)) throw new Error(`unknown option "${name}"`);
   if (value !== undefined) {
-    // The value is read back as the rest of its line, trimmed.
-    if (value === "" || value.includes(";") || /^\s|\s$|[^\S ]/.test(value))
+    // The value is read back as the rest of its line, trimmed; one starting with `"` would be
+    // read as a string.
+    if (
+      value === "" ||
+      value.startsWith('"') ||
+      value.includes(";") ||
+      /^\s|\s$|[^\S ]/.test(value)
+    )
       throw new Error(`option ${name}: "${value}" cannot be written on one line as given`);
     if (!readSetting(name, value))
       throw new Error(`"${value}" is not a valid value of option ${name}`);

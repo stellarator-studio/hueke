@@ -15,8 +15,6 @@ import { registerCommand } from "./commands/register.js";
 import { UsageError, type CliIO } from "./io.js";
 import type { Format } from "./output.js";
 
-export type { CliIO } from "./io.js";
-
 const OPTIONS = {
   root: { type: "string" },
   file: { type: "string" },
@@ -38,6 +36,7 @@ const OPTIONS = {
   breakdown: { type: "string" },
   all: { type: "boolean" },
   name: { type: "boolean" },
+  pairs: { type: "boolean" },
   depth: { type: "string" },
   balance: { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -69,7 +68,8 @@ Commands:
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
 
-Run "hueke <command> --help" for its options. See docs/cli.md.
+Run "hueke <command> --help" for its options.
+See https://github.com/stellarator-studio/hueke/blob/main/docs/cli.md.
 `;
 
 /** Runs one command; returns the exit status. */
