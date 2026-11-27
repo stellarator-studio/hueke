@@ -89,10 +89,10 @@ Each group transaction T is converted, for the shared account A with self S, int
 | Spending, amount x, S's share r | The mapped account, x × r; its price and cost are multiplied by r too. Nothing when r is zero |
 | Member money of S | The mapped account, the same amount, with the posting's own effective time if it has one |
 | Member money of another member | Nothing |
-| To balance | A, the negated sum of the weights above, per commodity; nothing for a commodity whose sum is zero |
+| To balance | A, the negated sum of the weights above, per commodity; nothing for a commodity whose sum is zero. Its effective time is T's, or, when T's is a period, the latest of the postings above |
 
-- The converted transaction keeps T's times, description, primary tag, metadata and tags, with references mapped by `entityMap`, and carries `system:shared`. Its occurrence is T's; its status is `none`. Its `source` is the group ledger's path, and its span is T's. T's tags, and those of its postings, become plain tags: they name nothing in the owner's ledger.
-- A converted posting keeps its group posting's metadata, breakdown and references, mapped by `entityMap`; its status is `none`. The postings follow T's order, then A's, by commodity code.
+- The converted transaction keeps T's times, unless an actual payment replaces its money (see "Actual payments"), and T's description, primary tag, metadata and tags, with references mapped by `entityMap`, and carries `system:shared`. Its occurrence is T's; its status is `none`. Its `source` is the group ledger's path, and its span is T's. T's tags, and those of its postings, become plain tags: they name nothing in the owner's ledger.
+- A converted posting keeps its group posting's span, metadata, breakdown and references, mapped by `entityMap`; its status is `none`, and it has no `origin`. A's postings come from no posting of T, and have no span. The postings follow T's order, then A's, by commodity code.
 - Its ID is `shared:<name>:<anchor>` when T defines an anchor, such as `shared:tokyo-trip:hotel`; otherwise `shared:<name>:~<n>`, numbering T among the group ledger's transactions without an anchor, as in [ledger.md](ledger.md), "IDs". Its postings are numbered under it.
 - When S has no share and paid nothing, nothing is converted.
 - Conversion runs first in expansion (see [ledger.md](ledger.md), "Normalization"), so splits, rules, pads and Balances of the owner's ledger see the converted transactions. Converted postings are checked against `allow`, `deny` and `active` like any posting [specified].
@@ -108,8 +108,15 @@ The owner may have paid from another account than the mapping says, or may alrea
 - It is checked even when nothing of the group transaction converts, except its amounts when the group transaction has `shared.missing-member` or `shared.unknown-member`: S's member money is not known then.
 - Any transaction with the tag counts, whatever its occurrence.
 - Its postings on A, and on accounts under A, must equal the negated sum of the weights of S's member money in T, per commodity, after `commodityMap`: what A would have balanced in the conversion. Weights are as in [transactions.md](transactions.md), "Balancing", so `-7227 JPY @@ 1618 TWD` asks for 1618 TWD. Each commodity may differ by the tolerance of balancing in that commodity of the owner's ledger, with k the number of those weights that came from a price or cost (at least 1). Otherwise `shared.payment-mismatch`. It counts as written and still replaces.
+- **Times.** The converted transaction moves to the time the money was actually paid, so that the pair changes A at the same moment. With P the actual payment that replaces its money:
+  - On A, in each commodity, its posting takes the latest effective time of P's postings on A, and on accounts under A, in that commodity. Without such a posting of P, it takes the converted transaction's effective time.
+  - Its effective time is P's effective time. When that is a period (P's postings then each write their own time; see [time.md](time.md), "Time axes"), it is the latest effective time of P's postings on A and under A; P having none there, it stays T's.
+  - Its other postings take its effective time.
+  - Its accounting time stays T's: T's accounting time, else T's effective time. So the owner's share counts when the group spent it, and on the `accounting` axis nothing moves.
+  - Each time is kept in the zone it was read in: the accounting time in the group ledger's, the effective times in the owner's ledger's (see [time.md](time.md), "Time values").
+  - A converted transaction whose money no transaction replaces keeps T's times.
 - One group transaction is replaced by one transaction at most; each one after the first, in transaction order, is `shared.multiple-replacement`. Each counts as written, and the conversion is still replaced.
-- **Pairs.** When a converted transaction exists, it and the actual payment that replaced its money name each other: the converted transaction's `payment` is the payment's ID, and the payment's `pays` is the converted transaction's ID. They stay two transactions, with their own times, sources and postings; a reader may show them as one. A payment after the first, or one whose group transaction converts nothing, has no `pays`.
+- **Pairs.** When a converted transaction exists, it and the actual payment that replaced its money name each other: the converted transaction's `payment` is the payment's ID, and the payment's `pays` is the converted transaction's ID. They stay two transactions, with their own sources and postings; a reader may show them as one. A payment after the first, or one whose group transaction converts nothing, has no `pays`.
 - A `shared` tag stands on a transaction header. A `#shared:<name>:<anchor>` naming anything other than a group transaction with that anchor, a group transaction without an anchor, or one of a group ledger that does not convert, is `tag.wrong-target` (see [anchors.md](anchors.md), "Scopes").
 - An actual payment is not in the group ledger's group (see "Group tags") unless it is tagged so: `#shared:<name>:<anchor>` and `#shared:<name>` are different tags.
 
@@ -238,10 +245,12 @@ Added to `main.hueke`:
     Liabilities:Card    -10000 NTD [2026-10-20]
 ```
 
-`shared:tokyo-trip:hotel` now converts to `Expenses:Travel:Lodging` 10000/3 and `Shared:tokyo-trip` −10000/3 only; its `payment` is the added transaction's ID, `~1`, whose `pays` is `shared:tokyo-trip:hotel`. `Liabilities:Card` is 0 NTD until 2026-10-19 and −10000 NTD from 2026-10-20; the position on 2026-10-20 is still 23900/3 NTD.
+`shared:tokyo-trip:hotel` now converts to `Expenses:Travel:Lodging` 10000/3 and `Shared:tokyo-trip` −10000/3 only, at 2026-10-18 as the payment; its `payment` is the added transaction's ID, `~1`, whose `pays` is `shared:tokyo-trip:hotel`. `Liabilities:Card` is 0 NTD until 2026-10-19 and −10000 NTD from 2026-10-20; the position on 2026-10-20 is still 23900/3 NTD.
 
 | Change | Result |
 | --- | --- |
+| The actual payment dated 2026-10-25, its card posting still `[2026-10-20]` | `shared:tokyo-trip:hotel` has the effective time 2026-10-25 and the accounting time 2026-10-18. The position is 1300 NTD until 2026-10-24, without the hotel, and 23900/3 NTD on 2026-10-25; `Expenses:Travel:Lodging` still counts 10000/3 NTD in 2026-10 on the `accounting` axis |
+| The actual payment dated 2026-10, with `Shared:tokyo-trip 10000 NTD [2026-10-22]` | `shared:tokyo-trip:hotel` has the effective time 2026-10-22, the latest of the payment's postings on `Shared:tokyo-trip` |
 | Without `map Pay:Transfer -> Bank:Checking` | `shared.unmapped-account` on `shared:tokyo-trip:pay-amy` and `shared:tokyo-trip:pay-bob`; neither is converted |
 | The actual payment's amounts are 9000 NTD | `shared.payment-mismatch`: SUBANG's money in `shared:tokyo-trip:hotel` is 10000 NTD |
 | SUBANG's money in the hotel written `-1500000 KRW @@ 10000 NTD` | No diagnostic: the payment of 10000 NTD equals the money's weight |

@@ -44,6 +44,8 @@ import {
   type ParsedNumber,
 } from "../../data/values/number.js";
 import { compareText } from "../../data/model/order.js";
+import { compareTime, isOneDayOrMoment } from "../../data/time/time.js";
+import type { TimeValue } from "../../data/time/types.js";
 import { inAccount, isPnl } from "../../data/model/account.js";
 import { definesAnchor, duplicateAnchors, resolveTags, type SharedNames } from "./anchors.js";
 import {
@@ -452,20 +454,29 @@ function convert(
     breakdown: [],
     ...fields,
   });
+  // An actual payment moves the converted transaction to when the money was paid.
+  const times = replaced && paymentTimes(g, t, replaced);
+  const effective = times ? times.effective : t.effective;
   const postings: Posting[] = mappedLines.map(({ line: l, account }, i) =>
     posting(i + 1, {
+      ...(l.from.span && { span: l.from.span }),
       account,
       amount: mapAmount(g, l.amount),
       ...(l.price && { price: mapAmount(g, l.price) }),
       ...(l.cost && { cost: mapAmount(g, l.cost) }),
-      effective: l.from.effective,
+      effective: times ? effective : l.from.effective,
       tags: [...l.from.tags.filter((tag) => !t.tags.includes(tag)).map(plain), ...tags],
       refs: mapRefs(g, l.from.refs),
       meta: l.from.meta,
       breakdown: l.from.breakdown,
     }),
   );
-  // The shared account balances the rest, per commodity.
+  // The shared account balances the rest, per commodity; a posting's time is one day or moment, so
+  // when T's is a period, the latest of the postings it balances.
+  let balanceTime = effective;
+  if (!isOneDayOrMoment(balanceTime))
+    for (const [i, p] of postings.entries())
+      if (i === 0 || compareTime(p.effective, balanceTime) > 0) balanceTime = p.effective;
   const rest = new Map<Id, Rational>();
   for (const p of postings) {
     const w = weightOf(p);
@@ -477,7 +488,7 @@ function convert(
         posting(postings.length + 1, {
           account: g.account,
           amount: { value: decimal(value), commodity },
-          effective: t.effective,
+          effective: times?.shared.get(commodity) ?? balanceTime,
           tags,
           refs: [],
           meta: {},
@@ -488,7 +499,7 @@ function convert(
     id,
     source: g.path,
     ...(t.span && { span: t.span }),
-    effective: t.effective,
+    effective,
     accounting: t.accounting,
     ...(t.description !== undefined && { description: t.description }),
     occurrence: t.occurrence,
@@ -502,6 +513,32 @@ function convert(
     ...(replaced && { payment: replaced.id }),
     postings,
   };
+}
+
+/**
+ * The times of a converted transaction whose money an actual payment replaces
+ * (docs/core/group-ledgers.md, "Actual payments"): per commodity, the latest effective time of the
+ * payment's postings on the shared account and under it; and its effective time, the payment's,
+ * or when that is a period the latest of those, else the group transaction's.
+ */
+function paymentTimes(
+  g: Group,
+  t: Transaction,
+  payment: Transaction,
+): { effective: TimeValue; shared: ReadonlyMap<Id, TimeValue> } {
+  const shared = new Map<Id, TimeValue>();
+  let latest: TimeValue | undefined;
+  for (const p of payment.postings) {
+    if (!inAccount(p.account, g.account)) continue;
+    const at = shared.get(p.amount.commodity);
+    if (at === undefined || compareTime(p.effective, at) > 0)
+      shared.set(p.amount.commodity, p.effective);
+    if (latest === undefined || compareTime(p.effective, latest) > 0) latest = p.effective;
+  }
+  const effective = isOneDayOrMoment(payment.effective)
+    ? payment.effective
+    : (latest ?? t.effective);
+  return { effective, shared };
 }
 
 /** A tag of the group ledger in the owner's ledger: it names nothing there. */

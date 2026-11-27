@@ -958,7 +958,7 @@ account Bank:Checking %main-bank
       stdout:
         "role,date,kind,id,description\n" +
         "anchor,2026-10-19,transaction,shared:trip,Trip\n" +
-        "member,2026-10-20,transaction,shared:trip:dinner,Dinner\n",
+        "member,2026-10-21,transaction,shared:trip:dinner,Dinner\n",
       stderr: "",
     });
   });
@@ -969,7 +969,7 @@ account Bank:Checking %main-bank
       status: 0,
       stdout:
         "role,date,kind,id,description\n" +
-        "anchor,2026-10-20,transaction,shared:trip:dinner,Dinner\n" +
+        "anchor,2026-10-21,transaction,shared:trip:dinner,Dinner\n" +
         "member,2026-10-21,transaction,~5,Card bill\n",
       stderr: "",
     });

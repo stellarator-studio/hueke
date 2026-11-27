@@ -49,7 +49,7 @@ Posting amounts are signed: debit positive, credit negative.
 | Field | Meaning |
 | --- | --- |
 | `id` | Its ID (see [ledger.md](ledger.md), "IDs"). |
-| `span`, `origin` | Where it was written and its Raw record; absent on generated postings. |
+| `span`, `origin` | Where it was written and its Raw record; absent on generated postings. A converted posting has the `span` of the posting it comes from, and no `origin` (see [group-ledgers.md](group-ledgers.md), "Conversion"). |
 | `transaction` | The ID of the transaction it belongs to. |
 | `account` | The account's ID. |
 | `amount` | The amount: its total change to the account. Under a split, the owner's share (see [generators.md](generators.md), "Splits"); the amount as written stays in `origin`. |
