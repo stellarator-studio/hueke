@@ -18,6 +18,7 @@ import type {
   PostingData,
   PaidByLine,
   PriceData,
+  PriceRecordData,
   SplitLine,
   TagData,
   TransactionData,
@@ -27,6 +28,7 @@ import {
   aliasTableOf,
   NumberError,
   parseAmount,
+  parseCommodity,
   parseFigureValue,
   parseNumber,
   splitFigure,
@@ -67,7 +69,9 @@ export function serialize(ledger: SerializeLedger, record: ItemData): string {
       ? w.transaction(record)
       : record.kind === "balance"
         ? w.balance(record)
-        : w.declaration(record);
+        : record.kind === "price"
+          ? w.priceRecord(record)
+          : w.declaration(record);
   return lines.map((l) => `${l}\n`).join("");
 }
 
@@ -125,6 +129,13 @@ class Writer {
       if (b.pad.account !== undefined) parts.push("->", b.pad.account);
     }
     return [trail(parts.join(" "), b.trailer), ...b.lines.map((l) => this.child(l, RECORD))];
+  }
+
+  /** `2026-11-27 price USD 32.1 NTD`: the commodity as its code. */
+  priceRecord(p: PriceRecordData): string[] {
+    const commodity = parseCommodity(p.commodity, this.aliases);
+    const head = [timeOf(p.time), "price", commodity, this.amount(p.amount)].join(" ");
+    return [trail(head, p.trailer), ...p.lines.map((l) => this.child(l, RECORD))];
   }
 
   declaration(d: DeclarationData): string[] {

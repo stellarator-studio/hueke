@@ -88,7 +88,12 @@ export function collectDeclarations(
   };
   const declarations: Sourced[] = [];
   for (const { item, source } of items) {
-    if (item.kind === "transaction" || item.kind === "balance" || !DECLARATIONS.has(item.kind))
+    if (
+      item.kind === "transaction" ||
+      item.kind === "balance" ||
+      item.kind === "price" ||
+      !DECLARATIONS.has(item.kind)
+    )
       continue;
     if (source === root) declarations.push({ d: item, source });
     else

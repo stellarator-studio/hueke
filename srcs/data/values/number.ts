@@ -102,6 +102,17 @@ function parseUnsigned(body: string, format: NumberFormat): ParsedNumber {
   };
 }
 
+/** A commodity code (docs/dsl/lexical.md, "Identifiers"). */
+const CODE = /^\p{L}[\p{L}0-9_.-]*(?::[\p{L}0-9_.-]+)*$/u;
+
+/** A commodity written alone, as in a price record: its code, or an alias of either side. */
+export function parseCommodity(text: string, aliases: AliasTable): Id {
+  const alias = aliases.suffix.get(text) ?? aliases.prefix.get(text);
+  if (alias !== undefined) return alias;
+  if (CODE.test(text)) return text;
+  throw new NumberError(`"${text}" is not a commodity`);
+}
+
 /**
  * An amount: "180 NTD", "180NTD", "NT$180", "NT$ 180", "-180dollars", "180 dollars", "(1000/3) NTD".
  */
@@ -132,7 +143,7 @@ export function parseAmount(text: string, format: NumberFormat, aliases: AliasTa
   let commodity: Id;
   if (suffix !== undefined) commodity = suffix;
   else if (aliases.prefix.has(unit)) throw new NumberError(`"${unit}" is a prefix alias`);
-  else if (/^\p{L}[\p{L}0-9_.-]*(?::[\p{L}0-9_.-]+)*$/u.test(unit)) commodity = unit;
+  else if (CODE.test(unit)) commodity = unit;
   else throw new NumberError(`"${unit}" is not a commodity`);
   return sign(parseBody(numberText, format), commodity);
 }

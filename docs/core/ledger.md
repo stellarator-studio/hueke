@@ -43,6 +43,7 @@ A **module** is the parsed text of one file, identified by a **logical path** (s
 | `entities` | Every entity, declared ones first, then those used without a declaration (see [entities.md](entities.md)). |
 | `transactions` | Every transaction, in order (see [transactions.md](transactions.md), "Order of transactions"), including generated ones. |
 | `balances` | Every Balance assertion (see [balance.md](balance.md)). |
+| `prices` | Every price record, in ledger order: module order, then source position (see [valuation.md](valuation.md), "Price records"). |
 | `rules` | Every rule, in source order (see [generators.md](generators.md)). [specified] |
 | `groups` | Every group ledger that shared accounts refer to and that converts (see [group-ledgers.md](group-ledgers.md)), in the order of their shared accounts. |
 

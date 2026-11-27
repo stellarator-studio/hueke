@@ -263,6 +263,7 @@ function allowedItems(items: readonly ItemData[], path: SourcePath, out: Diagnos
 function forbidden(item: ItemData): string | undefined {
   if (item.kind === "transaction") return undefined;
   if (item.kind === "balance") return "a Balance";
+  if (item.kind === "price") return "a price record";
   if (!DECLARATIONS.has(item.kind)) return `a ${item.kind} line`;
   if (item.kind === "account-root" && item.args[1] === "shared") return "a shared account";
   if (item.kind === "account")

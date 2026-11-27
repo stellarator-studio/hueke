@@ -99,7 +99,7 @@ export function referencedSources(
   const paths: SourcePath[] = [];
   const errors: Diagnostic[] = [];
   for (const item of module.items) {
-    if (item.kind === "transaction" || item.kind === "balance") continue;
+    if (item.kind === "transaction" || item.kind === "balance" || item.kind === "price") continue;
     const line = sourceLine(item);
     const found =
       item.kind === "include" ? includedPath(path, item) : line && sourcePath(path, line);

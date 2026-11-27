@@ -1,12 +1,16 @@
 # Valuation
 
-**Valuation** expresses what one commodity is worth in another, using only the prices and costs written on postings. For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers how a price is chosen, where a value comes from, cost and gains, and the functions `trades` and `holdings`.
+**Valuation** expresses what one commodity is worth in another. Its prices come from the ledger: the prices and costs written on postings, and **price records**, which state a price at a time without moving anything. A **price table** given by the caller can replace them (`override`) or fill in where the ledger has none (`fallback`). For one pair of commodities, the held commodity and the **quote** commodity it is reported in, Core lists the **trades** between them with their cost and realized gain, and the **holdings** at a point with their quantity, average cost and, when asked, their value and unrealized gain. Valuation is a view: it generates no postings. This document covers price records, how a price is chosen, price tables, the history of a commodity's prices, the price at a point, where a value comes from, cost and gains, and the functions `prices`, `priceAt`, `trades` and `holdings`.
 
 ## Features
 
 | Feature | Status |
 | --- | --- |
-| Prices from the ledger | `specified` |
+| Price records | `implemented` |
+| Prices from the ledger | `implemented` |
+| Price tables | `implemented` |
+| Price history | `implemented` |
+| Price at a point | `implemented` |
 | Value sources | `specified` |
 | Cost and gains | `specified` |
 | `trades` | `specified` |
@@ -38,24 +42,110 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `cost`, `averageCost` | The cost of what is held, and per unit; absent when it cannot be known. |
 | `unitPrice`, `value` | The price per unit and the value of the quantity; absent without valuation or without a price. |
 | `unrealized` | `value − cost`; absent when either is. |
-| `valueSource` | Where the value came from: `table`, `ledger` or `cost`; absent without valuation or without a value. |
+| `valueSource` | Where the value came from: `ledger`, `override`, `fallback` or `cost` (see "Value sources"); absent without valuation or without a value. |
 
-**Price table**: a map from commodity to a unit price in the quote commodity, given to `holdings` as the prices at its point. It is a query argument and is never written to the ledger.
+**Price record** (one of the ledger's `prices`)
+
+| Field | Meaning |
+| --- | --- |
+| `commodity` | The priced commodity. |
+| `quote` | The commodity the price is in. |
+| `unitPrice` | The price of one unit of `commodity`, in `quote`. Always positive. |
+| `effective` | Its time: one day or one moment. |
+| `source`, `span` | The module it is written in, and where. |
+| `meta` | Its metadata. |
+| `origin` | Its Raw record. |
+
+**Price table**: a list of entries, each a `commodity`, a `quote` and a `unitPrice`: one unit of `commodity` is worth `unitPrice` of `quote`. It is given to a call, as `override` or `fallback` (see "Price tables"), and is never written to the ledger. An entry has no time: it holds at every point.
+
+**Price row** (one row of `prices`): one price the ledger gives between two commodities.
+
+| Field | Meaning |
+| --- | --- |
+| `effective` | When it holds: the posting's effective time, or the price record's. |
+| `commodity`, `quote` | The commodity asked about, and the other commodity. |
+| `unitPrice` | One unit of `commodity` in `quote`. |
+| `basis` | `posting` or `price`: a posting's price or cost, or a price record. |
+| `transaction`, `posting` | For a posting: the IDs of its transaction and of the posting. |
+| `source`, `span` | For a price record: where it is written. |
+
+**Price quote** (the result of `priceAt`)
+
+| Field | Meaning |
+| --- | --- |
+| `commodity`, `quote`, `at` | What was asked. |
+| `unitPrice` | One unit of `commodity` in `quote` at the end of `at`, multiplied along the path. |
+| `basis` | `ledger` when every step comes from the ledger; `override` when some step comes from `override` and none from `fallback`; `fallback` when some step comes from `fallback`. |
+| `steps` | The path from `commodity` to `quote`, one step per pair: its `commodity`, `quote` and `unitPrice`, and its `basis`: `posting`, `price`, `override` or `fallback`. A step from the ledger also has the fields of its price row: `effective`, and `transaction` and `posting`, or `source` and `span`. |
 
 ## Behavior
 
+### Price records
+
+Status: `implemented`
+
+A price record, such as `2026-11-27 price USD 32.1 NTD`, states that one unit of USD is worth 32.1 NTD at that time (see [../dsl/records.md](../dsl/records.md), "Price records"). It moves nothing: it is not a transaction, takes no part in balances or balancing, and is only read by valuation.
+
+- Its time is one day or one moment. A week, month, year or interval is `price.invalid-time`, and the record is not loaded.
+- Its unit price must be positive: zero or a negative price is `price.not-positive`, and the record is not loaded. A price record has no sign to drop, unlike a posting's price.
+- A price in the priced commodity itself, such as `price USD 1 USD`, is `price.same-commodity`, and the record is not loaded.
+- Its commodities are uses like any other: an undeclared one is created as in [ledger.md](ledger.md), "Declarations and strict mode". Like prices and costs, it does not count toward inferred precision (see [commodities.md](commodities.md), "Inferred precision").
+- Two price records of one pair, in either direction, at the same time are `price.duplicate`, reported on the later one in ledger order (module order, then source position); the later one is used.
+- Price records in included modules count as those of the root module. A group ledger holds none (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
+- Price records have no IDs, occurrence or status.
+
 ### Prices from the ledger
 
-Status: `specified`
+Status: `implemented`
 
-The price of commodity X in commodity Q at a point is taken from the latest posting, at or before the point, that involves both X and Q through its amount and its price or cost.
+The ledger's price of commodity X in commodity Q at a point is the latest of these, at or before the point:
 
-- A posting with both a price and a cost gives its price (see [values.md](values.md), "Prices and costs"). Either side may be X: `1000 NTD @@ 4600 JPY` also gives the price of JPY in NTD, as the reciprocal.
-- "Latest" follows the order of postings in [query.md](query.md), "Ordering", on the effective axis: the last one at or before the point wins.
-- Without a direct price, the price goes through other commodities, such as AAPL to USD to NTD, along the path with the fewest steps. Among paths of the same length, the one whose commodity codes sort first, step by step, is used.
-- The price along a path is exact: each step's total over quantity is multiplied as a fraction (see [values.md](values.md), "Arithmetic").
-- Only `occurred` postings give prices.
-- When no path exists, X is not valued, and `valuation.missing-price` is returned with the result.
+- A posting that involves both X and Q through its amount and its price or cost. A posting with both a price and a cost gives its price (see [values.md](values.md), "Prices and costs"). Either side may be X: `1000 NTD @@ 4600 JPY` also gives the price of JPY in NTD, as the reciprocal. Only `occurred` postings give prices. A posting of quantity zero, or whose price or cost is zero, gives none.
+- A price record of X in Q, or of Q in X, as the reciprocal.
+
+Which one is latest:
+
+- Postings follow the order of postings in [query.md](query.md), "Ordering", on the effective axis. A price record's time sorts in the same way, at its end: `2026-10-01 price …` comes after a posting at `2026-10-01T09:00`.
+- At the same time, a price record comes after the postings: it is written for valuation, and wins. Price records at the same time follow ledger order.
+- A posting's unit price is its price (or cost) total over its quantity, without signs.
+
+Paths:
+
+- Without a direct price, the price goes through other commodities, such as AAPL to USD to NTD, along the path with the fewest steps. Among paths of the same length, the one whose commodity codes sort first, step by step, is used. Each step is the latest price of its pair at the point.
+- The price along a path is exact: each step's unit price is multiplied as a fraction (see [values.md](values.md), "Arithmetic").
+- When no path exists, even with the price tables (see "Price tables"), X is not valued, and `valuation.missing-price` is returned with the result.
+
+### Price tables
+
+Status: `implemented`
+
+A call that values may take two price tables. They change only that call's result.
+
+- **`override`** replaces the ledger's prices: an entry is the price of its pair, in either direction, at every point, whatever the ledger says. Its entries are steps of paths like the ledger's prices. It is for trying out a price, such as today's value at another rate.
+- **`fallback`** is used only when the ledger and `override` give no path from X to Q. The path is then searched again with `fallback`'s entries added as steps, with the same rules; a pair that the ledger or `override` already prices keeps that price. It is for prices kept outside the ledger, such as a platform's table of rates, used when the ledger has nothing to go by.
+- A table with two entries for one pair, in either direction, an entry whose commodity and quote are the same, or one whose unit price is not a positive value (see [values.md](values.md), "Arithmetic") is a misuse: the call throws.
+
+### Price history
+
+Status: `implemented`
+
+`prices` lists every price the ledger gives between one commodity and the others, as "Prices from the ledger" reads them, so that a reader can show a commodity's history of exchange.
+
+- Each posting that gives a price, and each price record, that involves the commodity gives one row, turned to read as the commodity in the other: `1000 NTD @@ 4600 JPY`, asked about JPY, gives one JPY at 5/23 NTD.
+- With a quote, only rows with that other commodity are listed. Without one, rows in every other commodity are.
+- Rows are in the order of "Prices from the ledger": the later of two rows at the same time is the one a valuation at that time would use.
+- A range limits which rows are listed, read as `within` is.
+- Price tables are not listed: they have no time.
+
+### Price at a point
+
+Status: `implemented`
+
+`priceAt` gives the price of one commodity in another at the end of a point, as valuation would use it, with the path it took, so that a reader can show the current value and where it comes from.
+
+- The path and the unit price are those of "Prices from the ledger", with the price tables of "Price tables".
+- Without a path, there is no quote.
+- A commodity in itself is priced 1, with no steps.
 
 ### Value sources
 
@@ -63,14 +153,13 @@ Status: `specified`
 
 `holdings` values nothing unless asked: by default it gives quantity and cost only, and never `valuation.missing-price`. When asked, the value comes from one source:
 
-| Source | `value` | Unit price and value |
+| `value` | Unit price and value | `valueSource` |
 | --- | --- | --- |
-| Price table | A price table | The table's price for X when it has one; otherwise the ledger's, as in "Prices from the ledger" |
-| Ledger | `ledger` | The ledger's prices only |
-| Cost | `cost` | Value = cost and unit price = average cost, so `unrealized` is zero; nothing when the cost is not known |
+| `ledger` | The price at `at`, as in "Prices from the ledger", with the price tables given | `ledger`, `override` or `fallback`: the `basis` of that price (see "Price at a point") |
+| `cost` | Value = cost and unit price = average cost, so `unrealized` is zero; nothing when the cost is not known | `cost` |
 
-- A table price is only for the commodity it lists; it is never a step in a path for another commodity.
 - `trades` takes no value source: its prices are those of each posting.
+- `convert` (see "Cost and gains") converts at the ledger's prices of each posting's own time, with `fallback` when it is given; `override` is for trying out a price now, and is not used.
 
 ### Cost and gains
 
@@ -103,8 +192,11 @@ Status: `specified`
 
 ## API
 
-- `trades(ledger, { commodity, quote, accounts, range, convert })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convert` defaults to false. It throws before initialization, without `commodity` or `quote`, and when a time is rejected (see [time.md](time.md), "Times given to the API").
-- `holdings(ledger, { commodity, quote, accounts, at, convert, value })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is a price table, `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does, and when a price in the table is not a value (see [values.md](values.md), "Arithmetic").
+- `prices(ledger, { commodity, quote, range })` returns the price rows of `commodity` (see "Price history"). `commodity` is required; `quote` is optional; `range` is a time or an interval, read as `within` is. It throws before initialization, without `commodity`, and when a time is rejected (see [time.md](time.md), "Times given to the API").
+- `priceAt(ledger, { commodity, quote, at, override, fallback })` returns the price quote, or nothing when no path exists (see "Price at a point"). `commodity`, `quote` and `at` are required; `override` and `fallback` are price tables. It throws as `prices` does, and when a table is a misuse (see "Price tables").
+- `trades(ledger, { commodity, quote, accounts, range, convert, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convert` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
+- `holdings(ledger, { commodity, quote, accounts, at, convert, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
+- The ledger's price records are its `prices` (see [ledger.md](ledger.md), "Concepts").
 - The `valuation.*` warnings are never returned by `check` (see [diagnostics.md](diagnostics.md), "Codes returned with results").
 
 ## Examples
@@ -133,7 +225,7 @@ Status: `specified`
 | `trades(ledger, { commodity: "AAPL", quote: "USD", accounts: ["Assets:Broker"] })` | Three rows: +10, unit price 150, total 1500, cost 1500, average 150; +10, unit price 170, total 1700, cost 1700, average 160; −5, unit price 180, total 900, cost 800, realized 100, average 160 |
 | `holdings(ledger, { commodity: "AAPL", quote: "USD", accounts: ["Assets:Broker"], at: "2026-10-12" })` | Quantity 15, cost 2400, average cost 160; no value |
 | The same with `value: "ledger"` | Unit price 180, value 2700, unrealized 300, `valueSource` `ledger` |
-| The same with `value: { AAPL: "175" }` | Unit price 175, value 2625, unrealized 225, `valueSource` `table` |
+| The same with `override: [{ commodity: "AAPL", quote: "USD", unitPrice: "175" }]` | Unit price 175, value 2625, unrealized 225, `valueSource` `override` |
 | The same with `value: "cost"` | Value 2400, unrealized 0 |
 | `holdings(ledger, { commodity: "AAPL", quote: "NTD", accounts: ["Assets:Broker"], at: "2026-10-12", value: "ledger" })` | Cost and average cost absent, with `valuation.incomplete-cost`: the costs are in USD. The value goes AAPL → USD → NTD: 15 × 180 × 32 = 86400 NTD |
 | The same with `convert: true` | Each cost converted at the USD price of its own time. No price of USD in NTD exists before 2026-10-12, so `valuation.incomplete-cost` remains |
@@ -153,6 +245,41 @@ Status: `specified`
 
 `holdings(ledger, { commodity: "JPY", quote: "NTD", accounts: ["Assets:Cash"], at: "2026-10-31", value: "ledger" })` gives quantity 5000, unit price 0.2, value 1000 NTD, with `valuation.incomplete-cost`: the income has no price in NTD.
 
-Two exchanges on 2026-10-01 without a time of day, `%fx-a` at 32.0 NTD and `%fx-b` at 32.5 NTD per USD, are at the same moment: the price is 32.5, from `fx-b`, whose ID sorts last. Writing times on the headers decides the order instead.
+Two exchanges on 2026-10-01 without a time of day, `%fx-a` at 32.0 NTD and `%fx-b` at 32.5 NTD per USD, are at the same moment: the price is 32.5, from `fx-b`, written after `fx-a`. Writing times on the headers decides the order instead.
 
 A purchase of `1.250 GOLD @@ 3250000 KRW` in a ledger with no trade between KRW and NTD, valued in NTD, gives no value for GOLD and `valuation.missing-price`.
+
+**Price records and price tables**
+
+```hueke
+2026-10-01 * "Exchange"
+    Bank:USD        1000 USD @ 32 NTD
+    Bank:Checking  -32000 NTD
+
+2026-10-15 price USD 32.5 NTD
+    ;; source: rate.bot.com.tw
+
+2026-10-20 * "Exchange more"
+    Bank:USD         500 USD @@ 16100 NTD
+    Bank:Checking  -16100 NTD
+
+2026-10-31 price USD 32.3 NTD
+```
+
+| Call | Result |
+| --- | --- |
+| `prices(ledger, { commodity: "USD" })` | Four rows in NTD: 2026-10-01, 32, `posting`, `~1`; 2026-10-15, 32.5, `price`; 2026-10-20, 32.2, `posting`, `~2`; 2026-10-31, 32.3, `price` |
+| `prices(ledger, { commodity: "NTD", quote: "USD", range: "2026-10-01..2026-10-15" })` | Two rows in USD: 0.03125 and 2/65 |
+| `priceAt(ledger, { commodity: "USD", quote: "NTD", at: "2026-10-16" })` | 32.5, `basis` `ledger`, one step from the price record of 2026-10-15 |
+| `priceAt(ledger, { commodity: "USD", quote: "NTD", at: "2026-10-31", override: [{ commodity: "NTD", quote: "USD", unitPrice: "0.03" }] })` | 100/3, `basis` `override`: the entry is turned around |
+| `priceAt(ledger, { commodity: "JPY", quote: "NTD", at: "2026-10-31", fallback: [{ commodity: "JPY", quote: "USD", unitPrice: "0.0067" }] })` | 0.21641 NTD, `basis` `fallback`: JPY → USD from `fallback`, then USD → NTD from the price record of 2026-10-31 |
+| The same without `fallback` | No quote |
+| `priceAt(ledger, { commodity: "USD", quote: "NTD", at: "2026-10-31", fallback: [{ commodity: "USD", quote: "NTD", unitPrice: "30" }] })` | 32.3, `basis` `ledger`: the ledger has a price, so `fallback` is not used |
+
+| Price record | Result |
+| --- | --- |
+| `2026-10 price USD 32 NTD` | `price.invalid-time`; not loaded |
+| `2026-10-15 price USD 0 NTD` | `price.not-positive`; not loaded |
+| `2026-10-15 price USD 1 USD` | `price.same-commodity`; not loaded |
+| A second `2026-10-15 price NTD 0.03 USD` | `price.duplicate`; at 2026-10-15 and after, the price of USD is 100/3 NTD until the next one |
+

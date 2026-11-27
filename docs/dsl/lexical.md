@@ -37,13 +37,13 @@ Each line has its leading whitespace removed and is split at the first `;` outsi
 | 6 | Property | First token is a property keyword, followed by whitespace or the end of the line | `precision 2`, `item` |
 | 7 | Posting | Anything else | `Expenses:Food  180 NTD` |
 
-- A date line whose time is followed by `balance` is a Balance assertion; any other date line is a transaction header.
+- A date line whose time is followed by `balance` is a Balance assertion; one followed by `price`, a price record; any other date line is a transaction header.
 - Keywords:
 
 | Kind | Keywords |
 | --- | --- |
 | Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`; reserved: `schedule`, `installment` |
-| In date lines | `balance`, `pad` |
+| In date lines | `balance`, `pad`, `price` |
 | Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`; reserved: `type`, `statement`, `from`, `every`, `count`, `until`, `follows`, `skip`, `due`, `override`, `principal`, `method`, `periodic-rate`, `first-period`, `absorb`, `fee` |
 
 - Keywords, reserved ones included, cannot be account roots, commodity codes or segments of them, or aliases (see "Identifiers"), so that a one-segment account never reads as a declaration or property, and keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
@@ -59,6 +59,7 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 | Transaction header | Metadata, `share`, `into`, postings |
 | Posting | Metadata, breakdown lines, `split`, `paid-by`. Until the next posting |
 | `balance` | Metadata |
+| `price` | Metadata |
 | `commodity` | `display-name`, `item`, `precision`, `format`, `alias`, metadata |
 | `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `source`, `self`, `map`, metadata; reserved: `statement` |
 | `entity` | `display-name`, metadata; reserved: `type` |
@@ -130,7 +131,7 @@ Metadata on its own line may continue on the lines right after it:
 
 | Where | Belongs to |
 | --- | --- |
-| At the end of a header, posting, `balance` or declaration line | That line's record |
+| At the end of a header, posting, `balance`, `price` or declaration line | That line's record |
 | At the end of a property line | The record the property belongs to |
 | At the end of a breakdown line | The posting the breakdown belongs to (see "Ownership") |
 | On its own line, before a transaction's first posting | The transaction (or the block's record) |

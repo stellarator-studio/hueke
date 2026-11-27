@@ -712,6 +712,45 @@ describe("Balance lines", () => {
   });
 });
 
+describe("price records", () => {
+  it("read a code, or an alias, and a unit price", () => {
+    const h = ledger(
+      "commodity TWD\n    alias NT$ prefix\n\n2026-10-15 price NT$ 0.031 USD  ;; source: bank\n",
+    );
+    expect(codes(h)).toEqual([]);
+    expect(h.prices).toMatchObject([
+      { commodity: "TWD", quote: "USD", unitPrice: "0.031", meta: { source: "bank" } },
+    ]);
+  });
+  it("take metadata on their own lines", () => {
+    const h = ledger("2026-10-15 price USD 32 NTD\n    ;; source: bank\n    ; a comment\n");
+    expect(codes(h)).toEqual([]);
+    expect(h.prices[0]?.meta).toEqual({ source: "bank" });
+  });
+  it.each([
+    ["an accounting time", "2026-10-15=2026-10-16 price USD 32 NTD"],
+    ["a tag", "2026-10-15 price USD 32 NTD #x"],
+    ["an anchor", "2026-10-15 price USD 32 NTD %x"],
+    ["an entity", "2026-10-15 price USD 32 NTD @NAT"],
+    ["no unit price", "2026-10-15 price USD"],
+    ["no commodity", "2026-10-15 price 32 NTD"],
+    ["a keyword as the commodity", "2026-10-15 price rate 32 NTD"],
+  ])("are not loaded with %s", (_, line) => {
+    const h = ledger(`${line}\n`);
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(h.prices).toEqual([]);
+  });
+  it("take no posting line", () => {
+    const h = ledger("2026-10-15 price USD 32 NTD\n    Assets:Cash  1 NTD\n");
+    expect(codes(h)).toEqual(["parse.unexpected-property"]);
+    expect(h.prices).toEqual([]);
+  });
+  it("make price a keyword", () => {
+    expect(codes(ledger("commodity price\n"))).toEqual(["parse.syntax"]);
+    expect(codes(ledger("account-root price asset\n"))).toEqual(["parse.syntax"]);
+  });
+});
+
 describe("header marks", () => {
   it("set the status or the occurrence", () => {
     const h = ledger(`

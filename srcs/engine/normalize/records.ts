@@ -8,6 +8,7 @@ import type {
   Amount,
   Balance,
   Breakdown,
+  PriceRecord,
   Figure,
   Id,
   Posting,
@@ -24,6 +25,7 @@ import type {
   BreakdownLine,
   PostingData,
   PriceData,
+  PriceRecordData,
   TransactionData,
 } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
@@ -39,6 +41,7 @@ import {
   NumberError,
   parseAmount,
   parseFigureValue,
+  parseCommodity,
   parseNumber,
   splitFigure,
   type AliasTable,
@@ -434,12 +437,48 @@ function buildBalance(data: BalanceData, ctx: RecordContext): Balance | undefine
   }
 }
 
+/** A price record (docs/core/valuation.md, "Price records"). */
+function buildPrice(data: PriceRecordData, ctx: RecordContext): PriceRecord | undefined {
+  try {
+    return guard(ctx, data, () => {
+      const effective = parseTime(data.time, ctx.time);
+      if (!isOneDayOrMoment(effective))
+        fail(
+          ctx,
+          "price.invalid-time",
+          `a price record is at one day or one moment, not ${data.time}`,
+          data,
+        );
+      const commodity = parseCommodity(data.commodity, ctx.aliases);
+      const price = amountOf(ctx, data.amount);
+      if (price.commodity === commodity)
+        fail(ctx, "price.same-commodity", `${commodity} is priced in itself`, data);
+      if (rational(price.value).n <= 0n)
+        fail(ctx, "price.not-positive", `the price of ${commodity} must be positive`, data);
+      return {
+        source: ctx.source,
+        ...(data.span && { span: data.span }),
+        origin: data,
+        commodity,
+        quote: price.commodity,
+        unitPrice: price.value,
+        effective,
+        meta: metaFrom(data.lines, data.trailer),
+      };
+    });
+  } catch (e) {
+    if (e instanceof Dropped) return undefined;
+    throw e;
+  }
+}
+
 /** The records of a ledger or a group ledger, in module order. */
 export interface Records {
   readonly transactions: Transaction[];
   readonly balances: Balance[];
-  /** Both, in the order they were written. */
-  readonly records: (Transaction | Balance)[];
+  readonly prices: PriceRecord[];
+  /** All of them, in the order they were written. */
+  readonly records: (Transaction | Balance | PriceRecord)[];
 }
 
 /**
@@ -453,7 +492,7 @@ export function buildRecords(
   ctx: (source: SourcePath) => RecordContext,
 ): Records {
   let auto = 0;
-  const out: Records = { transactions: [], balances: [], records: [] };
+  const out: Records = { transactions: [], balances: [], prices: [], records: [] };
   for (const { item, source, dropped } of items) {
     if (item.kind === "transaction") {
       const c = ctx(source);
@@ -469,6 +508,11 @@ export function buildRecords(
       if (!b) continue;
       out.balances.push(b);
       out.records.push(b);
+    } else if (item.kind === "price") {
+      const p = buildPrice(item, ctx(source));
+      if (!p) continue;
+      out.prices.push(p);
+      out.records.push(p);
     }
   }
   return out;

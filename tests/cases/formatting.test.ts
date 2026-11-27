@@ -5,6 +5,7 @@ import {
   serialize,
   type Hueke,
   type ItemData,
+  type PriceRecord,
   type TransactionData,
 } from "../../srcs/index.js";
 import { ledger, modules, SHARED } from "./ledger.js";
@@ -781,5 +782,33 @@ describe("commodity forms", () => {
     Assets:Broker     1,000 TWSE:0050 @ 190 NTD
     Bank:Checking  -190,000 NTD
 `);
+  });
+});
+
+describe("price records", () => {
+  it("are written with single spaces, the commodity as its code", () => {
+    expect(
+      canonical(
+        "2026-10-15   price   NT$  0.0312 USD   ; from the bank\n    ;; source: rate.bot.com.tw\n",
+      ),
+    ).toEqual([
+      "2026-10-15 price NTD 0.0312 USD  ; from the bank\n    ;; source: rate.bot.com.tw\n",
+    ]);
+  });
+  it("write the ledger's marks and keep an expression", () => {
+    const prelude = `${PRELUDE}option decimal-mark ,\noption group-mark .\n`;
+    expect(
+      canonical("2026-10-15 price AAPL 1234,5 NTD\n2026-10-16 price AAPL (1000/3) NTD\n", prelude),
+    ).toEqual(["2026-10-15 price AAPL 1.234,5 NTD\n", "2026-10-16 price AAPL (1000/3) NTD\n"]);
+  });
+  it("reach a fixed point with the same meaning", () => {
+    const text = "2026-10-15T13:30 price AAPL 175.20 USD\n";
+    const h = ledger(text);
+    const [record] = records(h, text);
+    const once = record ? serialize(h, record) : "";
+    expect(once).toBe(text);
+    const again = ledger(once);
+    const placeless = ({ span, origin, ...rest }: PriceRecord) => rest;
+    expect(again.prices.map(placeless)).toEqual(h.prices.map(placeless));
   });
 });

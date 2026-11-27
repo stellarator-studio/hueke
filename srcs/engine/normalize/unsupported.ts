@@ -42,7 +42,7 @@ export function supported(
 export const isSupported = (item: ItemData): boolean => unsupported(item, false) === undefined;
 
 function unsupported(item: ItemData, group: boolean): string | undefined {
-  if (item.kind === "balance") return undefined;
+  if (item.kind === "balance" || item.kind === "price") return undefined;
   if (item.kind === "transaction") {
     for (const line of item.lines)
       if (line.kind === "property" && PROPERTIES.has(`transaction ${line.key}`)) return line.key;

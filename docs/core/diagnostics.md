@@ -122,6 +122,10 @@ Status: per code, in the last column.
 | `balance.pad-needs-amount` | error | A pad on an obligation account, an obligation, an account inside one, or a shared account does not write its padding (see [balance.md](balance.md), "Obligations in Balance assertions", "Shared accounts in Balance assertions") | No record generated | `implemented` |
 | `balance.obligation-entity` | error | A Balance on an obligation account or inside one has an entity, other than a pad on one obligation (see [balance.md](balance.md), "Obligations in Balance assertions") | Record not loaded | `implemented` |
 | `balance.ambiguous` | error | A pad on an obligation account itself, not on one obligation | No record generated | `implemented` |
+| `price.invalid-time` | error | A price record's time is not one day or one moment (see [valuation.md](valuation.md), "Price records") | Record not loaded | `implemented` |
+| `price.not-positive` | error | A price record's unit price is zero or negative | Record not loaded | `implemented` |
+| `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
+| `price.duplicate` | warning | Two price records of one pair, in either direction, at the same time; reported on the later one | The later one is used | `implemented` |
 | `module.missing` | error | The root, or a module named by `include`, was not loaded | Root: the ledger is empty. `include`: ignored | `implemented` |
 | `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
 | `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, referred to twice, or is the root and referred to (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |

@@ -123,7 +123,7 @@ Status: `specified`
 | `--at <time>` | `holdings`; required | The point |
 | `--convert` | Both | Convert costs in other commodities to the quote |
 | `--value ledger`, `--value cost` | `holdings` | Value from the ledger's prices, or at cost |
-| `--price <commodity>=<unit price>` | `holdings`; may repeat | A price table entry, such as `--price AAPL=175`; commodities not listed are valued from the ledger. Not together with `--value` |
+| `--price <commodity>=<unit price>` | `holdings`; may repeat | An `override` entry in the quote commodity, such as `--price AAPL=175`, and valuation from the ledger's prices; commodities not listed are valued from the ledger. Not together with `--value` |
 
 - The first argument of `holdings` is the held commodity when its first segment is not the first segment of any account of the ledger; otherwise every argument is an account, and every commodity held is listed.
 - What they compute is described in [core/valuation.md](core/valuation.md). The `valuation.*` warnings of the result are printed to standard error after it, in the format of ledger diagnostics, without a place.

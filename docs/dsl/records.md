@@ -1,6 +1,6 @@
 # Records and declarations
 
-Each record and declaration is written as a fixed sequence of parts. This document gives that sequence for time values, amounts, transaction headers, postings, breakdowns, Balance assertions, declarations, `include`, splits and split tables, rules, and group ledgers with their shared accounts.
+Each record and declaration is written as a fixed sequence of parts. This document gives that sequence for time values, amounts, transaction headers, postings, breakdowns, Balance assertions, price records, declarations, `include`, splits and split tables, rules, and group ledgers with their shared accounts.
 
 ## Features
 
@@ -12,6 +12,7 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | Postings | `implemented` |
 | Breakdowns | `implemented` |
 | Balance assertions | `implemented` |
+| Price records | `implemented` |
 | Declarations | `implemented` |
 | `include` | `implemented` |
 | Account restrictions | `specified` |
@@ -143,6 +144,25 @@ Status: `implemented`
     ;; document: statements/card-2026-10.pdf
 2026-10-31 balance Bank:Checking @acme 52000 NTD
 2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD -> Expenses:Discount
+```
+
+### Price records
+
+Status: `implemented`
+
+```text
+<time> price <commodity> <amount>
+```
+
+- The time is one day or one moment; an accounting time after `=` is `parse.syntax`. What a price record means is in [../core/valuation.md](../core/valuation.md), "Price records".
+- `<commodity>` is the priced commodity, written as a code or an alias; `<amount>` is the unit price, in the quote commodity, written as any amount (see "Amounts").
+- A price record takes metadata but no tags, anchors or references; any of them is `parse.syntax`.
+
+```hueke
+2026-11-27 price USD 32.1 NTD
+2026-11-27T13:30 price AAPL 175.20 USD
+    ;; source: rate.bot.com.tw
+2025-03-29 price JPY 0.2135 TWD
 ```
 
 ### Declarations

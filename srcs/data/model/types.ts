@@ -2,7 +2,13 @@
 // expansion are applied; system-generated records exist only here. Each record points back to the
 // Raw record it came from through `origin`.
 
-import type { AnchorRef, BalanceData, PostingData, TransactionData } from "../raw/model.js";
+import type {
+  AnchorRef,
+  BalanceData,
+  PostingData,
+  PriceRecordData,
+  TransactionData,
+} from "../raw/model.js";
 import type { SourcePath, SourceSpan } from "../source/source.js";
 import type { TimeValue, Weekday } from "../time/types.js";
 import type { Amount, Decimal, Id } from "../values/types.js";
@@ -207,6 +213,18 @@ export interface Balance {
   readonly pad?: Amount; // written padding on the asserted account
   readonly padPrice?: Amount; // total
   readonly padAccount?: Id;
+  readonly meta: Metadata;
+}
+
+/** A price record: one unit of `commodity` is worth `unitPrice` of `quote` (docs/core/valuation.md). */
+export interface PriceRecord {
+  readonly source: SourcePath;
+  readonly span?: SourceSpan;
+  readonly origin?: PriceRecordData;
+  readonly commodity: Id;
+  readonly quote: Id;
+  readonly unitPrice: Decimal; // positive
+  readonly effective: TimeValue; // one day or one moment
   readonly meta: Metadata;
 }
 

@@ -15,6 +15,7 @@ import {
 } from "antlr4ng";
 import {
   BalanceTailContext,
+  PriceTailContext,
   BreakdownLineContext,
   DateLineContext,
   DeclLineContext,
@@ -67,6 +68,7 @@ import type {
   PostingChild,
   PostingData,
   PriceData,
+  PriceRecordData,
   PropertyLine,
   SplitLine,
   SplitMemberData,
@@ -133,6 +135,7 @@ const RULE_SEGMENT = ["rate", "fixed", "rounding"];
 const TAKES_META = new Set<string>([
   "transaction",
   "balance",
+  "price",
   "commodity",
   "account",
   "entity",
@@ -320,7 +323,7 @@ class Builder {
     }
     if (errors) {
       // A header whose order is wrong reads as an extra token to the grammar; report the order.
-      if (ctx instanceof DateLineContext && !ctx.balanceTail()) {
+      if (ctx instanceof DateLineContext && !ctx.balanceTail() && !ctx.priceTail()) {
         try {
           const toks = this.lineTokensOf(ctx);
           this.header(toks.slice(this.afterTime(toks)));
@@ -418,10 +421,15 @@ class Builder {
     let postings: PostingData[] | undefined;
     if (ctx instanceof DateLineContext) {
       const balance = ctx.balanceTail();
+      const price = ctx.priceTail();
       if (balance) {
         // A balance takes only notes; the parser never puts a property under it.
         const notes: NoteLine[] = [];
         item = this.balance(ctx, balance, span, trailer, notes);
+        lines = notes;
+      } else if (price) {
+        const notes: NoteLine[] = [];
+        item = this.priceRecord(ctx, price, span, trailer, notes);
         lines = notes;
       } else {
         postings = [];
@@ -507,6 +515,32 @@ class Builder {
           ...(padAccount && { account: this.text(padAccount.symbol) }),
         },
       }),
+      lines,
+    };
+  }
+
+  private priceRecord(
+    ctx: DateLineContext,
+    p: PriceTailContext,
+    span: SourceSpan,
+    trailer: Note | undefined,
+    lines: NoteLine[],
+  ): PriceRecordData {
+    const { time, accounting } = this.dateTime(ctx);
+    if (accounting !== undefined)
+      throw new BlockError("parse.syntax", "a price record has one time, without `=`");
+    const [, commodityToken] = this.lineTokensOf(p);
+    if (!commodityToken) throw new BlockError("parse.syntax", "price needs a commodity");
+    const commodity = this.text(commodityToken);
+    // A code or an alias, written alone.
+    identifier(commodityError(commodity) && aliasError(commodity));
+    return {
+      kind: "price",
+      span,
+      ...(trailer && { trailer }),
+      time,
+      commodity,
+      amount: this.amountText(this.ctxText(p.amount())),
       lines,
     };
   }
