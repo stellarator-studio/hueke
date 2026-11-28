@@ -11,6 +11,7 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 | Scopes | `implemented` |
 | Scope `rule` | `specified` |
 | Scope `shared` | `implemented` |
+| Scope `statement` | `specified` |
 | Scoped anchors | `implemented` |
 | Primary tags | `implemented` |
 | Groups | `implemented` |
@@ -31,7 +32,7 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 | Field | Meaning |
 | --- | --- |
 | `scope` | What the tag means, one of the scopes in "Scopes"; `tag` unless written. |
-| `ref` | The anchor it names: its `name`; `scope`, `shared` for an anchor in the `shared` namespace and left out otherwise; in that namespace, `module` when the anchor is a group transaction's: the group ledger's name in this ledger, its shared account's `as` (see [group-ledgers.md](group-ledgers.md)); `period` is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax"). |
+| `ref` | The anchor it names: its `name`; `scope`, `shared` for an anchor in the `shared` namespace and left out otherwise; in that namespace, `module` when the anchor is a group transaction's: the group ledger's name in this ledger, its shared account's `as` (see [group-ledgers.md](group-ledgers.md)); `period`, the period of a period anchor, as written: for a billing cycle's anchor and in a `statement` tag [specified]; reserved otherwise (see [diagnostics.md](diagnostics.md), "Unsupported syntax"). |
 | `target` | The ID of the record that defines the anchor; absent when no record does. |
 
 - A tag with a `target` is **anchored**; one without is **plain**. A plain tag is a tag like any other: it is in the record's tags, groups its members, and is filtered, grouped and listed exactly as an anchored one. The only difference is that no record is linked, so a listing of its group has no anchor record first.
@@ -66,7 +67,7 @@ Status: `implemented`
 - Anchors are compared by their keys, case included: `shared:tokyo-trip` and `tokyo-trip` are different anchors.
 - A transaction dropped while loading, such as one with `txn.amount-not-inferable` or with syntax reported as `syntax.unsupported`, still defines its anchors and those of its postings, so they count toward `anchor.duplicate` and serve as IDs (see [ledger.md](ledger.md), "IDs"). No record is linked, though: tags naming such an anchor are plain, and a tag whose scope needs a record, such as `#refund:<anchor>`, is `tag.wrong-target`. A block that could not be parsed defines nothing.
 - An anchor whose name breaks the rules for anchors, such as `%lunch.1005` or `#refund:lunch.1005`, is `anchor.invalid-name`, reported by the parser, and the block is not loaded (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers").
-- An anchor followed by a period, such as `%rent/2026-11`, is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- An anchor followed by a period, such as `%card/2026-10`, names a period of a cycle. When the anchor is that of an account with a billing cycle, the transaction is the period's closing transaction, and it defines the period anchor `card/2026-10` (see [cycles.md](cycles.md), "Closing transactions") [specified]. On any other anchor, such as `%rent/2026-11`, a period is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Resolving tags
 
@@ -75,7 +76,7 @@ Status: `implemented`
 - After every anchor is collected, each tag and each primary tag is resolved: when a record defines its anchor, `target` is that record's ID; otherwise the tag is plain.
 - A plain tag is not an error. Writing an anchor later anchors every tag that names it, with no diagnostic.
 - A tag whose `target` is the record it is written on is `tag.self-reference`, and the tag is skipped. A posting tagged with its own transaction's anchor, or the other way round, is not a self-reference.
-- A tag with a period, such as `#statement:card/2026-10`, is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- A `statement` tag takes a period: `#statement:card/2026-10` names a statement, and its `target` is the transaction that defines the period, when one does [specified]. Any other tag with a period, such as `#x/2026-10`, is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Scopes
 
@@ -89,16 +90,18 @@ Scopes are defined by Core; a ledger cannot add any.
 | `refund` | Transaction | An `occurred` transaction, or a posting of one | See "Refunds" |
 | `system` | Transaction, posting | Nothing | Only on generated transactions and postings, such as `system:balance` (see [transactions.md](transactions.md), "System-generated transactions") |
 | `rule` [specified] | Posting | A rule | The posting is an input of the rule (see [generators.md](generators.md), "Per-posting rules") |
+| `statement` [specified] | Transaction, posting | A period of a billing cycle, such as `card/2026-10` | See [cycles.md](cycles.md), "Paying a given statement" |
 | `shared` | Transaction | `<name>`: a group ledger, whose anchor's record, if any, is the transaction that defines `%shared:<name>`; `<name>:<anchor>`: a transaction of a group ledger | `<name>`: none; the transaction is in the group ledger's group (see [group-ledgers.md](group-ledgers.md), "Group tags"). `<name>:<anchor>`: the transaction is the actual payment for it (see [group-ledgers.md](group-ledgers.md), "Actual payments") |
 
 - A scope that Core does not define, such as `#category:camera`, is `tag.unknown-scope`.
 - A tag written where its scope may not stand, such as `#refund:x` on a posting, is `tag.wrong-level`. Only where a tag is written counts: a transaction's tags are also a posting's tags, and are not checked again there.
 - A tag whose anchor does not name the record its scope needs is `tag.wrong-target`. For `refund`, this includes an anchor no record defines, and one that names an account, a `planned` or `cancelled` transaction or a posting of one, or a posting of the transaction the tag is written on. For `shared`, a group ledger this ledger does not have, or, with `<name>:<anchor>`, an anchor its group ledger does not define on a transaction. Only a `shared` tag names a module: in any other tag, `:` after the scope is part of the anchor, and an anchor cannot contain it (`anchor.invalid-name`).
 - A `rule` tag whose anchor names no rule is `tag.wrong-target` [specified].
+- A `statement` tag whose anchor is not a billing cycle's, or has no period, is `tag.wrong-target`; one naming a period the cycle does not have is `cycle.unknown-period`, and the tag is skipped as well [specified].
 - A `system` tag written in a ledger is `tag.reserved-scope`.
-- In all four cases the tag is skipped: it is not in the derived record's tags, and the record loads. The Raw record keeps it, as written (see [ledger.md](ledger.md), "Concepts"). The diagnostic is reported on the record the tag is written on: the transaction for a tag on its header, the posting for a tag on a posting line.
+- In all these cases, and for `cycle.unknown-period` on a `statement` tag [specified], the tag is skipped: it is not in the derived record's tags, and the record loads. The Raw record keeps it, as written (see [ledger.md](ledger.md), "Concepts"). The diagnostic is reported on the record the tag is written on: the transaction for a tag on its header, the posting for a tag on a posting line.
 - A `rule` tag on a rule's template line is `tag.wrong-level`, since generated postings never chain (see [generators.md](generators.md), "Posting templates") [specified].
-- The scopes `installment`, `statement` and `fulfills` are reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- The scopes `installment` and `fulfills` are reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Primary tags
 

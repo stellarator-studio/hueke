@@ -16,6 +16,7 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | Declarations | `implemented` |
 | `include` | `implemented` |
 | Account restrictions | `specified` |
+| Billing cycles | `specified` |
 | Splits | `specified` |
 | Split tables | `specified` |
 | Rules | `specified` |
@@ -174,7 +175,7 @@ Status: `implemented`
 | Setting | `option <name> <value>`; the value runs to the end of the line | None |
 | Account root | `account-root <name> <type>` | None |
 | Commodity | `commodity <code>` | `display-name <text>`, `item` (no value), `precision <whole number>`, `format <template>`, `alias <text> prefix` or `alias <text> suffix` (may repeat), metadata |
-| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
+| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; `statement` (see "Billing cycles") [specified]; for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
 | Entity | `entity <id>` | `display-name <text>`, metadata; `type` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax") |
 | Include | `include <path>`; the path is one token | None |
 | Rule [specified] | `rule %<id> ["description"]` | See "Rules" |
@@ -246,6 +247,36 @@ account Liabilities:OldCard
 - `allow` and `deny` take commodity codes or aliases, separated by `,`, with optional spaces around it; an empty list or an empty item is `parse.syntax`.
 - `active` takes one time value (see "Time values"): an interval, open at one end or not, such as `2026-01-01..` or `..2025-12`, or a single time, such as `2026`. An interval open at both ends, `..`, is `parse.syntax`.
 - What they mean is described in [../core/accounts.md](../core/accounts.md), "Allowed commodities" and "Active periods".
+
+### Billing cycles
+
+Status: `specified`
+
+```hueke
+account Liabilities:CreditCard %card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        due +16 days
+        override 2027-01 close 2027-02-02
+
+2026-10-25 %card/2026-10 "October statement"
+    ;; document: statements/card-2026-10.pdf
+
+2026-11-05 * "Card payment" #statement:card/2026-10
+    Liabilities:CreditCard    3200 NTD
+    Bank:Checking            -3200 NTD
+```
+
+- `statement` stands under an account and takes no value; `statement` with a value is `parse.syntax`. The lines after it that are its properties belong to it: `from`, `every`, `count`, `until`, `due` and `override` (see [lexical.md](lexical.md), "Ownership").
+- `from` and `until` take a date. `every` takes a whole number from 1 and a unit: `day`, `week`, `month`, `quarter` or `year`, singular or plural (`every 2 weeks`). `count` takes a whole number from 1. Numbers here are written without marks.
+- `due` is `due +<n> days`, n a whole number from 0 (`day` is accepted too), or `due next-month <day>`, the day from 1 to 31.
+- `override <selector> <parameter> <value>`: the selector is a period label, such as `2026-10` or `2026-10/2`, or `n` and a period number, or two labels or two numbers joined by `..`; a range mixing them is `parse.syntax`; as periods are written after an anchor (see [README.md](README.md), "Reserved syntax"); the parameter is `close`, followed by a date, or `due`, followed by a `due` value.
+- `from`, `every` and `override` may repeat: each `from` starts a segment, and the `every` after it belongs to it. An `every` before the first `from`, or a second `every` in one segment, is `parse.syntax`. `count`, `until` and `due` are written once (`parse.duplicate-property`).
+- `follows` and `skip` under `statement` are `parse.unexpected-property`.
+- Any other value that does not fit, such as `every 0 months`, `every 1 fortnight` or `due 16 days`, is `parse.syntax`; a date that names no day is `parse.invalid-time`. The declaration is not loaded.
+- A closing transaction is written with the period after the header's `%anchor`, and a payment names its statement with `#statement:<anchor>/<period>`, on the header or a posting. What they mean is described in [../core/cycles.md](../core/cycles.md).
 
 ### Splits
 

@@ -44,7 +44,7 @@ Each line has its leading whitespace removed and is split at the first `;` outsi
 | --- | --- |
 | Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`; reserved: `schedule`, `installment` |
 | In date lines | `balance`, `pad`, `price` |
-| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`; reserved: `type`, `statement`, `from`, `every`, `count`, `until`, `follows`, `skip`, `due`, `override`, `principal`, `method`, `periodic-rate`, `first-period`, `absorb`, `fee` |
+| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override` [specified]; reserved: `type`, `follows`, `skip`, `principal`, `method`, `periodic-rate`, `first-period`, `absorb`, `fee` |
 
 - Keywords, reserved ones included, cannot be account roots, commodity codes or segments of them, or aliases (see "Identifiers"), so that a one-segment account never reads as a declaration or property, and keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
 
@@ -61,7 +61,8 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 | `balance` | Metadata |
 | `price` | Metadata |
 | `commodity` | `display-name`, `item`, `precision`, `format`, `alias`, metadata |
-| `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `source`, `self`, `map`, metadata; reserved: `statement` |
+| `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `statement` [specified], `source`, `self`, `map`, metadata |
+| `statement` [specified] | `from`, `every`, `count`, `until`, `due`, `override`. Until a property it does not accept |
 | `entity` | `display-name`, metadata; reserved: `type` |
 | `rule` | `active`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, metadata, template lines; reserved: `follows`, `every` |
 | Template line | Metadata, breakdown lines. Until the next template line |
@@ -73,7 +74,7 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 - Reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - A line with no record to belong to is `parse.orphan-line`. A line before the first block, or metadata in a block that accepts none, is skipped. A breakdown line before its block's first posting drops the block.
 - A property the record does not accept is `parse.unexpected-property`, and so is a posting line under a Balance or under `option`, `account-root`, `include`, `commodity`, `account`, `entity` or `module`. A property after the first posting, or after a rule's first template line, is also `parse.unexpected-property`; so is `split` or `paid-by` under a template line. The block is not loaded.
-- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; among reserved properties, `from`, `every` and `override` on a schedule or an installment. On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
+- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; `from`, `every` and `override` under `statement` [specified], and on a schedule or an installment (reserved). On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
 - A rule's properties come before its template lines, and its first property is `active` or `cap-group`; a segment property before the first `active` is `parse.syntax` [specified].
 
 ### Whitespace
