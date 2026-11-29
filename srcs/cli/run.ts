@@ -8,6 +8,7 @@ import { balanceCommand } from "./commands/balance.js";
 import { checkCommand, problems } from "./commands/check.js";
 import { groupCommand } from "./commands/group.js";
 import { obligationsCommand } from "./commands/obligations.js";
+import { periodsCommand } from "./commands/periods.js";
 import type { Command, Options } from "./commands/command.js";
 import { queryCommand } from "./commands/query.js";
 import { reconcileCommand } from "./commands/reconcile.js";
@@ -39,6 +40,8 @@ const OPTIONS = {
   pairs: { type: "boolean" },
   depth: { type: "string" },
   balance: { type: "boolean" },
+  statement: { type: "string" },
+  overdue: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -49,6 +52,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   register: registerCommand,
   reconcile: reconcileCommand,
   obligations: obligationsCommand,
+  periods: periodsCommand,
   group: groupCommand,
 };
 
@@ -65,6 +69,8 @@ Commands:
   reconcile <account> --at <time>
                               the reconciliation view of one account
   obligations [account...]    the progress of obligations
+  periods <anchor> --at <time>
+                              the periods of a cycle, with each statement's status
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
 

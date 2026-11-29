@@ -12,7 +12,7 @@
 | Filters | `implemented` |
 | Settled obligations, display names and pairs | `implemented` |
 | `trades` and `holdings` | `specified` |
-| `periods` and statements | `specified` |
+| `periods` and statements | `implemented` |
 | Metadata columns | `specified` |
 | Output | `implemented` |
 | Exit status | `implemented` |
@@ -132,7 +132,7 @@ Status: `specified`
 
 ### `periods` and statements
 
-Status: `specified`
+Status: `implemented`
 
 | Command | Arguments | API |
 | --- | --- | --- |
@@ -171,15 +171,15 @@ Status: `implemented`
 | `query` | Matched posting, in query order | `date`, `transaction`, `posting`, `occurrence`, `status`, `account`, `value`, `commodity`, `description`, then the metadata columns [specified] |
 | `trades` [specified] | Trade row, in its order | `date`, `transaction`, `posting`, `quantity`, `commodity`, `unit_price`, `total`, `cost`, `realized`, `average_cost`, `quote` |
 | `holdings` [specified] | Holding, in its order | `commodity`, `quantity`, `cost`, `average_cost`, `unit_price`, `value`, `unrealized`, `value_source`, `quote` |
-| `periods` [specified] | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
+| `periods` | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
 | `obligations` | Row of `obligations`, in its order | `account`, `commodity`, `entities` (separated by `,`), `original`, `repaid`, `remaining`, `settled`, `last_repaid` |
 | `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty. A table shows the same columns, without a header |
-| `reconcile` | View, one per commodity | A heading `<account>  <commodity>  <after> .. <until>`, with `start` when the period starts at the beginning of the ledger; opening, the period's postings, closing; asserted and difference when a Balance sits at `--at`; then the uncleared postings as `query` rows. With `--balance`, see "Filters". For an account with a billing cycle [specified], one view per statement and commodity, with the heading `<account>  <commodity>  <label>  <after> .. <until>  due <date>`, `start` for `<after>` in the first period; asserted and difference come from a Balance at the closing date, and original, repaid, remaining and `overdue` follow closing, left out before the closing date |
+| `reconcile` | View, one per commodity | A heading `<account>  <commodity>  <after> .. <until>`, with `start` when the period starts at the beginning of the ledger; opening, the period's postings, closing; asserted and difference when a Balance sits at `--at`; then the uncleared postings as `query` rows. With `--balance`, see "Filters". For an account with a billing cycle, one view per statement and commodity, with the heading `<account>  <commodity>  <label>  <after> .. <until>  due <date>`, `start` for `<after>` in the first period; asserted and difference come from a Balance at the closing date, and original, repaid, remaining and `overdue` follow closing, left out before the closing date |
 
 - `date` is the posting's time on the query's axis, as written, as `timeOnAxis` gives it (see [core/time.md](core/time.md), "API"). In `reconcile`, it is always the posting's effective time.
 - **Time zones of records.** A record's time, in `date` and `last_repaid`, is written by `timeText` with the ledger's `settings.timezone` (see [core/time.md](core/time.md), "API"), so a time read in another zone, such as a group ledger's, shows it: `2025-01-26T20:11[Asia/Tokyo]`.
 - **Tables.** Each table is aligned on its own: in `register`, the account rows share one alignment and each row's postings another; in `reconcile`, each view has its own. Amounts are written as `valueText` and `formatText` write them (see [core/commodities.md](core/commodities.md), "API"), never rounded. Where the commodity has a column of its own, as in `obligations`, the value is written alone and no format is used; a `reconcile` view names its commodity in its heading by code, and its amounts still use the format. `balance` indents each account two spaces per segment after the first and marks subtotal rows `(total)`. `query` shows a mark: `!` planned, `#` cancelled, `*` cleared. `check` prints `<source>:<line>:<column>: <severity> <code>: <message>`, leaving out the parts of the place a diagnostic does not have: `main.hueke: warning option.missing-timezone: …`. Several `reconcile` views are separated by a blank line.
-- In `periods` [specified], `checked` and `overdue` are shown as `checked` and `overdue`, or empty, in tables, and as `true` or `false` in CSV.
+- In `periods`, `checked` and `overdue` are shown as `checked` and `overdue`, or empty, in tables, and as `true` or `false` in CSV.
 - In `obligations`, `settled` is shown as `settled` or `open` in tables, and as `true` or `false` in CSV; `last_repaid` is the time as written, empty when there is none.
 - **CSV.** A header row, then the fields as plain text; amounts are the API's values, with `.` as the decimal mark, no group mark and no padding. Fields containing `,`, `"` or a line break are quoted.
 - In `trades` and `holdings`, a field the API leaves out is empty. [specified]

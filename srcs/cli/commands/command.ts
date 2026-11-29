@@ -27,6 +27,8 @@ export interface Options {
   readonly pairs?: boolean;
   readonly depth?: string;
   readonly balance?: boolean;
+  readonly statement?: string;
+  readonly overdue?: boolean;
 }
 
 export interface Command {
