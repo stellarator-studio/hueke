@@ -36,7 +36,7 @@ Status: `implemented`
 
 | Written | Form |
 | --- | --- |
-| `2026`, `2026-10`, `2026-W45`, `2026-10-11` | A date: a year, a month, a week or a day |
+| `2026`, `2026-Q4`, `2026-10`, `2026-W45`, `2026-10-11` | A date: a year, a quarter, a month, a week or a day |
 | `2026-10-11T14:30` | A date with a time of day, to the minute |
 | `2026-11-01T01:30-04:00` | A time of day followed by its UTC offset |
 | `<point>[Asia/Tokyo]` | A point followed by a time zone in brackets |

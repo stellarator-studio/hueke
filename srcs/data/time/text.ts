@@ -5,9 +5,12 @@
 
 import type { TimeValue } from "./types.js";
 
-/** One point of a time value, as written; groups: year, week, month, day, hour, minute, offset, zone. */
+/**
+ * One point of a time value, as written; groups: year, week, quarter, month, day, hour, minute,
+ * offset, zone.
+ */
 export const POINT =
-  /^(\d{4})(?:-(?:W(\d{2})|(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})([+-]\d{2}:\d{2})?)?)?))?(?:\[([A-Za-z0-9/_+-]+)\])?$/;
+  /^(\d{4})(?:-(?:W(\d{2})|Q(\d)|(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})([+-]\d{2}:\d{2})?)?)?))?(?:\[([A-Za-z0-9/_+-]+)\])?$/;
 
 /** Returns a message when `text` (a time value, optionally `<time>=<time>`) is not valid. */
 export function timeTextError(text: string, allowAccounting: boolean): string | undefined {
@@ -30,10 +33,14 @@ function pointError(point: string): string | undefined {
     return `"${point}": a time of day is written to the minute, without seconds`;
   const m = POINT.exec(point);
   if (!m) return `"${point}" is not a time value`;
-  const [, year, week, month, day, hour, minute, offset] = m;
+  const [, year, week, quarter, month, day, hour, minute, offset] = m;
   if (week !== undefined) {
     const w = Number(week);
     return w < 1 || w > 53 ? `"${point}": there is no week ${week}` : undefined;
+  }
+  if (quarter !== undefined) {
+    const q = Number(quarter);
+    return q < 1 || q > 4 ? `"${point}": there is no quarter ${quarter}` : undefined;
   }
   if (month === undefined) return undefined;
   const mo = Number(month);

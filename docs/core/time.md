@@ -25,7 +25,7 @@ A time value becomes a UTC half-open interval `[start, end)`, while the local da
 | Field | Meaning |
 | --- | --- |
 | `literal` | The text as written, such as `2026-12` or `2026-10-10..2026-10-13`. |
-| `precision` | `year`, `month`, `week`, `day` or `time` (a time of day, to the minute): that of the first point of an interval. |
+| `precision` | `year`, `quarter`, `month`, `week`, `day` or `time` (a time of day, to the minute): that of the first point of an interval. |
 | `timezone` | The IANA zone name the value was read in. |
 | `localDate` | The first local date covered. |
 | `localEnd` | The last local date covered, inclusive. |
@@ -40,6 +40,7 @@ Status: `implemented`
 | Written | Precision | Interval |
 | --- | --- | --- |
 | `2026` | year | The whole year |
+| `2026-Q4` | quarter | The whole quarter: Q1 is January to March, Q2 April to June, Q3 July to September, Q4 October to December |
 | `2026-10` | month | The whole month |
 | `2026-W05` | week | The whole week (see "Weeks") |
 | `2026-10-12` | day | The whole calendar day |
@@ -49,7 +50,7 @@ Status: `implemented`
 - A time of day is written to the minute and has precision `time`. Seconds are not written: `2026-10-12T09:30:15` is `parse.invalid-time`.
 - A value may carry a zone (see [../dsl/records.md](../dsl/records.md), "Time values"), such as `2026-10-21T00:30[Asia/Tokyo]`. Zones are IANA names in their own case, never offsets: `asia/tokyo` and `+08:00` are unknown zones. A value without a zone uses the ledger's default time zone.
 - `a..b` where `b` ends before `a` starts is `parse.invalid-time`.
-- Values wrong from their text alone (`2026-13`, `2026-02-30`, `W00`, `W54`, `T25:00`) and unknown zones are `parse.invalid-time`.
+- Values wrong from their text alone (`2026-13`, `2026-02-30`, `W00`, `W54`, `Q0`, `Q5`, `T25:00`) and unknown zones are `parse.invalid-time`.
 - A record with a time error is not loaded; an error in a posting's time drops the whole transaction.
 - Out of scope:
   - Times in the years 0000 and 9999, at the edges of the four-digit range. They may be read wrongly, or stop the ledger from loading.
@@ -92,12 +93,12 @@ Status: `implemented`
 
 | Axis | On | Meaning |
 | --- | --- | --- |
-| `accounting` | Transaction and Balance | The period the transaction belongs to. May be a month, a year or an interval. On a Balance, it is only the accounting time of the transaction its `pad` generates (see [balance.md](balance.md), "`pad` assertions"). |
+| `accounting` | Transaction and Balance | The period the transaction belongs to. May be a month, a quarter, a year or an interval. On a Balance, it is only the accounting time of the transaction its `pad` generates (see [balance.md](balance.md), "`pad` assertions"). |
 | `effective` | Transaction, posting and Balance | On a transaction: when it happened. On a posting: when the amount actually hit that account (bank value date, card posting date). |
 | `txn-effective` | Transaction | The transaction's own effective time, ignoring the postings' own times. Used for calendar views. |
 
 - **Inheritance.** A transaction without an accounting time uses its effective time. A posting without an effective time uses its transaction's.
-- **A posting's effective time is one day or one moment**: precision `day` or `time`. It is never a week, a month, a year or an interval (`a..b`), not even an interval within one day. The rule applies to the time the posting uses, whether written on it or inherited from its transaction. A violation is `posting.invalid-effective`, and the transaction is not loaded.
+- **A posting's effective time is one day or one moment**: precision `day` or `time`. It is never a week, a month, a quarter, a year or an interval (`a..b`), not even an interval within one day. The rule applies to the time the posting uses, whether written on it or inherited from its transaction. A violation is `posting.invalid-effective`, and the transaction is not loaded.
   - A transaction whose effective time is a period may have postings only when each of them writes its own time. Income and expense postings cannot, so such a transaction writes the period as its accounting time instead: `2026-10-01=2026-10`.
   - A transaction with no postings may have any effective time. The accounting time is not restricted.
 - Postings have no accounting time of their own: all postings of a transaction share one accounting period, so income, expenses and equity agree.
@@ -145,7 +146,7 @@ A time filter compares the record's interval R on the query's axis with the quer
 
 - A record that is a point is inside Q when its local date falls in Q; then both `within(Q)` and `overlaps(Q)` hold, and otherwise neither does.
 - A record that is a point (length 0) never covers a query time.
-- A week (`2026-W01`) in a query is shorthand for the interval of days it covers. Quarters exist only as grouping labels (see [query.md](query.md)), not as query times.
+- A week (`2026-W01`) or a quarter (`2026-Q4`) in a query is shorthand for the interval of days it covers.
 
 ### Times given to the API
 
@@ -154,7 +155,7 @@ Status: `implemented`
 - Wherever the API takes a time, it accepts a time value or its text.
 - Text is read with the ledger's default time zone and week start, and checked by exactly the rules for ledger text: `2026-13`, `2026-02-30` and `T25:00` are rejected, never adjusted.
 - Text that cannot be read is a misuse of the API: the call throws an error whose message names the diagnostic code the same text would get in a ledger (`parse.invalid-time`, `time.nonexistent-local-time`, `time.ambiguous-local-time`, `time.nonexistent-week`, `time.offset-mismatch`).
-- A query time (`within`, `overlaps`, `covers`, `until`, `reconcile`'s and `obligations`' `at`, `periods`' and `periodRange`'s `at` and `periods`' `range`, and `holdings`' `at` and `trades`' `range` [specified]) is a day, a week, a month or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
+- A query time (`within`, `overlaps`, `covers`, `until`, `reconcile`'s and `obligations`' `at`, `periods`' and `periodRange`'s `at` and `periods`' `range`, and `holdings`' `at` and `trades`' `range` [specified]) is a day, a week, a month, a quarter or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
 - Text is read before its time of day is checked, so text that cannot be read throws with its ledger code even when it has a time of day: `2026-03-08T02:30[America/New_York]` given to `within` names `time.nonexistent-local-time`. A time value given instead of text is checked only for a time of day.
 
 ## API

@@ -53,6 +53,7 @@ describe("reading the same text again", () => {
     ["2026", TAIPEI],
     ["2026-10", TAIPEI],
     ["2026-W05", TAIPEI],
+    ["2026-Q4", TAIPEI],
     ["2026-10-12", TAIPEI],
     ["2026-10-12T09:30", TAIPEI],
     ["2026-10-12T09:30+08:00", TAIPEI],
@@ -70,6 +71,8 @@ describe("reading the same text again", () => {
     ["2026-10-12[Mars/Base]", TAIPEI, "parse.invalid-time"],
     ["2026-10-14..2026-10-12", TAIPEI, "parse.invalid-time"],
     ["2026-W53", TAIPEI, "time.nonexistent-week"],
+    ["2026-Q5", TAIPEI, "parse.invalid-time"],
+    ["2026-Q0", TAIPEI, "parse.invalid-time"],
     ["2026-03-08T02:30", NEW_YORK, "time.nonexistent-local-time"],
     ["2026-11-01T01:30", NEW_YORK, "time.ambiguous-local-time"],
     ["2026-10-12T09:00+08:00[Asia/Tokyo]", TAIPEI, "time.offset-mismatch"],
@@ -230,6 +233,8 @@ describe("whole days, weeks, months and years", () => {
     ["2026-11", "month", "2026-11-01T04:00Z", "2026-12-01T05:00Z", "2026-11-01", "2026-11-30"],
     ["2026", "year", "2026-01-01T05:00Z", "2027-01-01T05:00Z", "2026-01-01", "2026-12-31"],
     ["2026-W10", "week", "2026-03-02T05:00Z", "2026-03-09T04:00Z", "2026-03-02", "2026-03-08"],
+    ["2026-Q1", "quarter", "2026-01-01T05:00Z", "2026-04-01T04:00Z", "2026-01-01", "2026-03-31"],
+    ["2026-Q4", "quarter", "2026-10-01T04:00Z", "2027-01-01T05:00Z", "2026-10-01", "2026-12-31"],
   ])("%s in New York is a %s across its offsets", (text, precision, start, end, first, last) => {
     expect(parseTime(text, NEW_YORK)).toEqual({
       literal: text,

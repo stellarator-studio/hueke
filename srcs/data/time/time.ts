@@ -206,7 +206,7 @@ function dayIn(timezone: string, date: string): Day {
 function parsePoint(text: string, context: TimeContext): Point {
   const m = POINT.exec(text);
   if (!m?.[1]) throw new TimeError("parse.invalid-time", `"${text}" is not a time value`);
-  const [, year, week, month, day, hour, minute, offset, zone] = m;
+  const [, year, week, quarter, month, day, hour, minute, offset, zone] = m;
   const timezone = zone ?? context.timezone;
   if (!isTimeZone(timezone))
     throw new TimeError("parse.invalid-time", `unknown time zone "${timezone}"`);
@@ -220,6 +220,12 @@ function parsePoint(text: string, context: TimeContext): Point {
       throw new TimeError("time.nonexistent-week", `${String(y)} has no week ${String(n)}`);
     const startDate = dateOfDayNumber(first + (n - 1) * 7);
     return dates("week", timezone, startDate, addDays(startDate, 6));
+  }
+  if (quarter !== undefined) {
+    // The text has been checked, so the quarter is 1 to 4.
+    const first = (Number(quarter) - 1) * 3 + 1;
+    const next = first === 10 ? dateText(y + 1, 1, 1) : dateText(y, first + 3, 1);
+    return dates("quarter", timezone, dateText(y, first, 1), addDays(next, -1));
   }
   if (month === undefined) return dates("year", timezone, dateText(y, 1, 1), dateText(y, 12, 31));
   const mo = Number(month);
