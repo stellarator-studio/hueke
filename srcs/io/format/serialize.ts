@@ -3,7 +3,8 @@
 // initialization; the directives are never read here.
 
 import { markedNumber } from "../../data/model/display.js";
-import type { Commodity, LedgerSettings } from "../../data/model/types.js";
+import { findPeriod } from "../../data/model/cycle.js";
+import type { Account, BillingCycle, Commodity, LedgerSettings } from "../../data/model/types.js";
 import { UNSUPPORTED_SCOPES } from "../../data/raw/anchor.js";
 import { unquote } from "../../data/raw/include.js";
 import type {
@@ -40,6 +41,8 @@ import {
 export interface SerializeLedger {
   readonly settings: LedgerSettings;
   readonly commodities: readonly Commodity[];
+  /** For period anchors, written with their labels; none without it. */
+  readonly accounts?: readonly Account[];
 }
 
 const RECORD = "    ";
@@ -47,12 +50,23 @@ const CHILD = "        ";
 /** Properties in their canonical order; others have no canonical form (docs/dsl/formatting.md). */
 const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>> = {
   commodity: ["display-name", "item", "precision", "format", "alias"],
-  account: ["display-name", "obligation", "pad-account", "primary", "source", "self", "map"],
+  account: [
+    "display-name",
+    "obligation",
+    "pad-account",
+    "primary",
+    "statement",
+    "source",
+    "self",
+    "map",
+  ],
   entity: ["display-name"],
   module: ["share"],
 };
 /** Properties whose value is a few tokens, written with single spaces between them. */
 const TOKENS = new Set(["alias", "source", "self", "map", "share"]);
+/** Under `statement`, after its segments: each `from` with its `every`, in `from` order. */
+const STATEMENT_ORDER = ["count", "until", "due", "override"];
 
 /** Thrown when a record has a part the canonical form does not cover or a value it cannot read. */
 class Unwritable extends Error {
@@ -78,10 +92,22 @@ export function serialize(ledger: SerializeLedger, record: ItemData): string {
 class Writer {
   private readonly format: NumberFormat;
   private readonly aliases: AliasTable;
+  private readonly period: (ref: AnchorRef) => string;
 
   constructor(ledger: SerializeLedger) {
     this.format = ledger.settings;
     this.aliases = aliasTable(ledger.commodities);
+    const cycles = new Map<string, BillingCycle>();
+    for (const a of ledger.accounts ?? [])
+      if (a.anchor !== undefined && a.statement) cycles.set(a.anchor, a.statement);
+    // A period of a billing cycle is written with its label; one the cycle does not have, as
+    // written (docs/dsl/formatting.md). After another anchor, a period has no canonical form.
+    this.period = (ref) => {
+      const billing = cycles.get(ref.name);
+      if (!billing || ref.period === undefined)
+        throw new Unwritable(`the period after ${ref.name}`);
+      return findPeriod(billing.cycle, ledger.settings.weekStart, ref.period)?.label ?? ref.period;
+    };
   }
 
   // ---- Records ----
@@ -89,11 +115,16 @@ class Writer {
   transaction(t: TransactionData): string[] {
     const head = [timeOf(t.effective, t.accounting)];
     if (t.mark) head.push(t.mark);
-    if (t.anchor) head.push(`%${scopedText(t.anchor)}`);
+    if (t.anchor)
+      head.push(
+        t.anchor.period === undefined
+          ? `%${scopedText(t.anchor)}`
+          : `%${t.anchor.name}/${this.period(t.anchor)}`,
+      );
     if (t.description !== undefined) head.push(quote(t.description));
     head.push(...t.refs.map(reference));
     if (t.primaryTag) head.push(`^${scopedText(t.primaryTag.ref)}`);
-    head.push(...t.tags.map(tag));
+    head.push(...t.tags.map((x) => this.tag(x)));
     const out = [trail(head.join(" "), t.trailer)];
     for (const line of t.lines) {
       if (line.kind === "property") throw new Unwritable(`transaction ${line.key}`);
@@ -178,11 +209,41 @@ class Writer {
 
   private child(line: ItemChild, indent: string): string {
     if (line.kind === "note") return wholeLine(line.note, indent);
-    if (line.children) throw new Unwritable(line.key);
+    if (line.children) {
+      if (line.key !== "statement" || line.value !== "") throw new Unwritable(line.key);
+      return [trail(`${indent}statement`, line.trailer), ...this.statement(line.children)].join(
+        "\n",
+      );
+    }
     // Some values are a few tokens; the others run to the end of the line.
     const written = TOKENS.has(line.key) ? this.tokens(line.key, line.value) : value(line.value);
     const text = line.value === "" ? line.key : `${line.key} ${written}`;
     return trail(`${indent}${text}`, line.trailer);
+  }
+
+  /** The lines under `statement`: segments in `from` order, then the rest in canonical order. */
+  private statement(children: readonly ItemChild[]): string[] {
+    const segments: ItemChild[][] = [];
+    const rest: ItemChild[] = [];
+    for (const line of children) {
+      if (line.kind === "property" && line.key === "from") segments.push([line]);
+      else if (line.kind === "property" && line.key === "every") segments.at(-1)?.push(line);
+      else rest.push(line);
+    }
+    const from = (g: ItemChild[]): string => (g[0]?.kind === "property" ? g[0].value : "");
+    segments.sort((a, b) => (from(a) < from(b) ? -1 : from(a) > from(b) ? 1 : 0));
+    return [...segments.flat(), ...inOrder(rest, STATEMENT_ORDER)].map((l) =>
+      l.kind === "note"
+        ? wholeLine(l.note, CHILD)
+        : trail(`${CHILD}${l.key} ${l.value.trim().split(/\s+/).join(" ")}`, l.trailer),
+    );
+  }
+
+  /** `#travel`, never `#tag:travel`; a statement tag's period is written with its label. */
+  private tag(t: TagData): string {
+    if (t.scope === "statement" && t.ref.period !== undefined && t.ref.module === undefined)
+      return `#statement:${t.ref.name}/${this.period(t.ref)}`;
+    return tag(t);
   }
 
   private posting(p: PostingData): {
@@ -202,7 +263,7 @@ class Writer {
     if (p.price) rest.push(this.price(p.price));
     if (p.effective !== undefined) rest.push(`[${timeOf(p.effective)}]`);
     if (p.anchor) rest.push(`%${anchorText(p.anchor)}`);
-    rest.push(...p.refs.map(reference), ...p.tags.map(tag));
+    rest.push(...p.refs.map(reference), ...p.tags.map((x) => this.tag(x)));
     const tail = rest.map((r) => ` ${r}`).join("");
     if (p.slot) throw new Unwritable("a template posting");
     if (p.amount === undefined) return { lead, rest: tail };
