@@ -15,7 +15,6 @@ import type {
   PriceRecord,
   Transaction,
 } from "../data/model/types.js";
-import { anchorKey } from "../data/raw/anchor.js";
 import type { AnchorRef, ModuleData } from "../data/raw/model.js";
 import { logicalPath } from "../data/source/paths.js";
 import {
@@ -36,6 +35,7 @@ import {
   settledCommodity,
   type Declarations,
 } from "./normalize/declarations.js";
+import { checkStatements, periodNames } from "./normalize/cycles.js";
 import { collectModules } from "./normalize/modules.js";
 import {
   checkStandalone,
@@ -164,14 +164,22 @@ export class Hueke {
     );
     inner.groups = groups;
 
+    // Periods of billing cycles are named by their labels (docs/core/cycles.md).
+    const periods = periodNames(
+      modules.items,
+      declared.accounts,
+      modules.billing,
+      declared.settings.weekStart,
+      out,
+    );
     // Anchors defined more than once define nothing (docs/core/anchors.md, "Anchors").
-    const duplicated = duplicateAnchors(modules.items, declared.accounts, where, out);
+    const duplicated = duplicateAnchors(modules.items, declared.accounts, where, out, periods.key);
     for (const [id, a] of declared.accounts)
       if (a.anchor !== undefined && duplicated.has(a.anchor)) {
         const { anchor, ...rest } = a;
         declared.accounts.set(id, rest);
       }
-    const defines = (ref: AnchorRef): boolean => !duplicated.has(anchorKey(ref));
+    const defines = (ref: AnchorRef): boolean => !duplicated.has(periods.key(ref));
     const usedDecimals = new Map<Id, number>();
     const base = {
       format: declared.settings,
@@ -180,6 +188,8 @@ export class Hueke {
       roots: declared.roots,
       accounts: declared.accounts,
       defines,
+      key: periods.key,
+      label: periods.label,
       out,
       decimals,
       usedDecimals,
@@ -196,11 +206,19 @@ export class Hueke {
       decimals,
       out,
       sharedNames(groups),
+      periods,
     );
     const replaced = new Map(transactions.map((t, i) => [t, resolved[i] as Transaction]));
     records = records.map((r) => ("postings" in r ? (replaced.get(r) ?? r) : r));
     transactions = resolved;
     for (const t of transactions) order.set(t, order.size);
+    checkStatements(
+      declared.accounts.values(),
+      transactions,
+      declared.accountSources,
+      declared.settings.weekStart,
+      out,
+    );
     // A group ledger on its own: its members, splits and member money are checked.
     if (modules.standalone) checkStandalone(modules.standalone, root, declared, transactions, out);
 

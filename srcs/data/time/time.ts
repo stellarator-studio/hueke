@@ -149,7 +149,7 @@ function dateText(year: number, month: number, day: number): string {
 }
 
 /** The local date `days` after one, as text; the date is valid. */
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   return dateOfDayNumber(dayNumberOf(date) + days);
 }
 
@@ -349,6 +349,30 @@ export function weekLabel(date: string, weekStart: Weekday): string {
   while (weekOne(year, weekStart) > d) year--;
   const n = Math.floor((d - weekOne(year, weekStart)) / 7) + 1;
   return `${String(year)}-W${String(n).padStart(2, "0")}`;
+}
+
+/** The number of days from `a` to `b`; negative when `b` is earlier. */
+export function daysBetween(a: string, b: string): number {
+  return dayNumberOf(b) - dayNumberOf(a);
+}
+
+/**
+ * The local date `months` months after `date`; a day the month does not have is its last day, so
+ * 2026-01-31 plus one month is 2026-02-28.
+ */
+export function addMonths(date: string, months: number): string {
+  const index = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months;
+  const year = Math.floor(index / 12);
+  const month = index - year * 12 + 1;
+  return dateText(year, month, Math.min(Number(date.slice(8)), daysIn(year, month)));
+}
+
+/** The number of days in a month. */
+function daysIn(year: number, month: number): number {
+  return (
+    dayNumber(month === 12 ? year + 1 : year, month === 12 ? 1 : month + 1, 1) -
+    dayNumber(year, month, 1)
+  );
 }
 
 /** Each local date from `first` to `last`, inclusive. */

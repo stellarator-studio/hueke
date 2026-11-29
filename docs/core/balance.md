@@ -15,7 +15,7 @@ A **Balance assertion** states the balance an account should have at a point. A 
 | Shared accounts in Balance assertions | `implemented` |
 | Balance checks | `implemented` |
 | Reconciliation view | `implemented` |
-| Statements in the reconciliation view | `specified` |
+| Statements in the reconciliation view | `implemented` |
 
 ## Concepts
 
@@ -63,7 +63,7 @@ Reconciliation has no record of its own. It is made of three things:
 | `uncleared` | The IDs of the account's postings in the view's commodity with status `none` up to `until`. |
 | `asserted` | The amount of the Balance at `until` in the view's commodity, if one sits there; of the first in source position when several do. |
 | `difference` | Recorded minus asserted: `closing − asserted`, when there is an assertion. |
-| `period`, `due`, `checked`, `progress`, `overdue` | Only for an account with a billing cycle: the statement's period, due date, whether it is checked, its progress and whether it is overdue (see [cycles.md](cycles.md), "Concepts"). [specified] |
+| `period`, `due`, `checked`, `progress`, `overdue` | Only for an account with a billing cycle: the statement's period, due date, whether it is checked, its progress and whether it is overdue (see [cycles.md](cycles.md), "Concepts"). |
 
 ## Behavior
 
@@ -168,7 +168,7 @@ The view is a statement for one commodity: opening balance, plus the period's po
 
 ### Statements in the reconciliation view
 
-Status: `specified`
+Status: `implemented`
 
 An account with a billing cycle is reconciled one statement at a time (see [cycles.md](cycles.md)).
 
@@ -181,7 +181,7 @@ An account with a billing cycle is reconciled one statement at a time (see [cycl
 ## API
 
 - `reconcile(ledger, { account, at })` returns the account's reconciliation views, one per commodity, `at` being a time (see [time.md](time.md), "Times given to the API"). The list is empty when the account has nothing in any commodity up to `at`. It throws before initialization, and when `at` is rejected.
-- For an account with a billing cycle, `reconcile(ledger, { account, at, statement?, overdue? })` returns one view per period and commodity (see "Statements in the reconciliation view"). `statement` is a period label, such as `2026-10` or `2026-10/2`, or a period number, such as `n10`, and keeps that period only; `overdue: true` keeps only overdue statements. A label the cycle does not have gives an empty list. On an account without a billing cycle, `statement` and `overdue` throw. [specified]
+- For an account with a billing cycle, `reconcile(ledger, { account, at, statement?, overdue? })` returns one view per period and commodity (see "Statements in the reconciliation view"). `statement` is a period label, such as `2026-10` or `2026-10/2`, or a period number, such as `n10`, and keeps that period only; `overdue: true` keeps only overdue statements. A label the cycle does not have gives an empty list. On an account without a billing cycle, `statement` and `overdue` throw.
 - Balances themselves are in the ledger's `balances`; their failures come from `check` (see [ledger.md](ledger.md)).
 - `balanceChecks(ledger)` returns each Balance's check, one per Balance, in the order of the ledger's `balances` (see "Balance checks"). It throws before initialization.
 

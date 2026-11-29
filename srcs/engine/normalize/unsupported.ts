@@ -13,7 +13,6 @@ const PROPERTIES = new Set([
   "account active",
   "account allow",
   "account deny",
-  "account statement",
   "transaction share",
   "transaction into",
 ]);
@@ -29,9 +28,10 @@ export function supported(
   source: SourcePath,
   out: Diagnostic[],
   group = false,
+  billing: ReadonlySet<string> = new Set(),
 ): { item: ItemData; dropped?: true }[] {
   return items.flatMap((item) => {
-    const what = unsupported(item, group);
+    const what = unsupported(item, group, billing);
     if (what === undefined) return [{ item }];
     out.push(diagnostic("syntax.unsupported", `${what} is not supported yet`, source, item.span));
     return item.kind === "transaction" ? [{ item, dropped: true as const }] : [];
@@ -39,14 +39,46 @@ export function supported(
 }
 
 /** Whether a record of the ledger, not of a group ledger, holds no unsupported syntax. */
-export const isSupported = (item: ItemData): boolean => unsupported(item, false) === undefined;
+export const isSupported = (item: ItemData): boolean =>
+  unsupported(item, false, new Set()) === undefined;
 
-function unsupported(item: ItemData, group: boolean): string | undefined {
+/**
+ * The anchors of the billing cycles a module declares: those of its account declarations that take
+ * effect and write `statement` (docs/core/cycles.md, "Billing cycles"). A period may follow these
+ * anchors.
+ */
+export function billingAnchors(items: readonly ItemData[]): Set<string> {
+  const anchors = new Set<string>();
+  // Only an account's first declaration takes effect (docs/core/ledger.md, "Duplicate
+  // declarations"), so a later one names no billing cycle.
+  const declared = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "account") continue;
+    const [id = ""] = item.args;
+    if (declared.has(id)) continue;
+    declared.add(id);
+    if (
+      item.anchor !== undefined &&
+      item.anchor.scope === undefined &&
+      item.lines.some((l) => l.kind === "property" && l.key === "statement")
+    )
+      anchors.add(item.anchor.name);
+  }
+  return anchors;
+}
+
+function unsupported(
+  item: ItemData,
+  group: boolean,
+  billing: ReadonlySet<string>,
+): string | undefined {
   if (item.kind === "balance" || item.kind === "price") return undefined;
   if (item.kind === "transaction") {
     for (const line of item.lines)
       if (line.kind === "property" && PROPERTIES.has(`transaction ${line.key}`)) return line.key;
-    if (item.anchor?.period !== undefined) return "a period after an anchor";
+    const anchor = item.anchor;
+    if (anchor?.period !== undefined && (anchor.scope !== undefined || !billing.has(anchor.name)))
+      return "a period after an anchor that names no billing cycle";
     for (const p of item.postings) {
       const what = posting(p, group);
       if (what !== undefined) return what;
@@ -70,7 +102,8 @@ function posting(p: PostingData, group: boolean): string | undefined {
 function tags(list: readonly TagData[]): string | undefined {
   for (const t of list) {
     if (t.scope !== undefined && UNSUPPORTED_SCOPES.has(t.scope)) return `the tag scope ${t.scope}`;
-    if (t.ref.period !== undefined) return "a period after an anchor";
+    if (t.ref.period !== undefined && t.scope !== "statement")
+      return "a period in a tag other than statement";
   }
   return undefined;
 }

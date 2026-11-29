@@ -16,7 +16,7 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | Declarations | `implemented` |
 | `include` | `implemented` |
 | Account restrictions | `specified` |
-| Billing cycles | `specified` |
+| Billing cycles | `implemented` |
 | Splits | `specified` |
 | Split tables | `specified` |
 | Rules | `specified` |
@@ -175,7 +175,7 @@ Status: `implemented`
 | Setting | `option <name> <value>`; the value runs to the end of the line | None |
 | Account root | `account-root <name> <type>` | None |
 | Commodity | `commodity <code>` | `display-name <text>`, `item` (no value), `precision <whole number>`, `format <template>`, `alias <text> prefix` or `alias <text> suffix` (may repeat), metadata |
-| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; `statement` (see "Billing cycles") [specified]; for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
+| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; `statement` (see "Billing cycles"); for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
 | Entity | `entity <id>` | `display-name <text>`, metadata; `type` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax") |
 | Include | `include <path>`; the path is one token | None |
 | Rule [specified] | `rule %<id> ["description"]` | See "Rules" |
@@ -250,7 +250,7 @@ account Liabilities:OldCard
 
 ### Billing cycles
 
-Status: `specified`
+Status: `implemented`
 
 ```hueke
 account Liabilities:CreditCard %card

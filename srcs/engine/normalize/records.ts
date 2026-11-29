@@ -18,6 +18,7 @@ import type {
   Transaction,
 } from "../../data/model/types.js";
 import { anchorKey } from "../../data/raw/anchor.js";
+import { labelMonth } from "../../data/model/cycle.js";
 import { isPnl, obligationPlaceIn } from "../../data/model/account.js";
 import type {
   AnchorRef,
@@ -60,6 +61,10 @@ export interface RecordContext {
   readonly accounts: ReadonlyMap<Id, Account>;
   /** Whether an anchor defines its record: an anchor defined more than once does not. */
   readonly defines: (anchor: AnchorRef) => boolean;
+  /** An anchor's key, a billing cycle's period written as its label; `anchorKey` by default. */
+  readonly key?: (anchor: AnchorRef) => string;
+  /** The label of a billing cycle's period; its month is the accounting time of its transaction. */
+  readonly label?: (anchor: AnchorRef) => string | undefined;
   readonly out: Diagnostic[];
   /** Digits after the decimal mark of each written posting amount, for precision checks. */
   readonly decimals: Map<Posting, number>;
@@ -193,8 +198,15 @@ function transaction(
   written: Written,
 ): Transaction {
   const effective = parseTime(data.effective, ctx.time);
+  // A transaction that defines a period has the month its label names as accounting time
+  // (docs/core/cycles.md, "Closing transactions").
+  const label = data.anchor && ctx.label?.(data.anchor);
   const accounting =
-    data.accounting === undefined ? effective : parseTime(data.accounting, ctx.time);
+    label !== undefined
+      ? parseTime(labelMonth(label), ctx.time)
+      : data.accounting === undefined
+        ? effective
+        : parseTime(data.accounting, ctx.time);
   const occurrence = data.mark === "!" ? "planned" : data.mark === "#" ? "cancelled" : "occurred";
   const status: Status = data.mark === "*" ? "cleared" : "none";
 
@@ -497,7 +509,9 @@ export function buildRecords(
     if (item.kind === "transaction") {
       const c = ctx(source);
       const id =
-        item.anchor && c.defines(item.anchor) ? anchorKey(item.anchor) : `~${String(++auto)}`;
+        item.anchor && c.defines(item.anchor)
+          ? (c.key ?? anchorKey)(item.anchor)
+          : `~${String(++auto)}`;
       if (dropped) continue;
       const t = buildTransaction(item, id, c);
       if (!t) continue;

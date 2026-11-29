@@ -7,6 +7,7 @@ import { anchorKey } from "../../data/raw/anchor.js";
 import type { AnchorRef, DeclarationData, TagData } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
 import { diagnostic, type Code } from "../../data/source/diagnostics.js";
+import type { PeriodNames } from "./cycles.js";
 import type { Where } from "./declarations.js";
 import type { SourcedItem } from "./shared.js";
 
@@ -15,14 +16,22 @@ const SCOPES: Readonly<Record<string, readonly ("transaction" | "posting")[]>> =
   tag: ["transaction", "posting"],
   refund: ["transaction"],
   shared: ["transaction"],
+  statement: ["transaction", "posting"],
 };
 
 /**
  * Whether a transaction or posting defines the anchor it writes: its ID is the anchor's key. One
  * defined more than once takes another ID (docs/core/anchors.md, "Anchors").
  */
-export const definesAnchor = (r: Transaction | Posting): boolean =>
-  r.origin?.anchor !== undefined && r.id === anchorKey(r.origin.anchor);
+export const definesAnchor = (r: Transaction | Posting): boolean => {
+  const anchor = r.origin?.anchor;
+  if (anchor === undefined) return false;
+  // A billing cycle's period is the ID with its label, however it is written.
+  return (
+    r.id === anchorKey(anchor) ||
+    (anchor.period !== undefined && r.id.startsWith(`${anchor.name}/`))
+  );
+};
 
 /**
  * Reports every definition of an anchor after the first, in source order, and returns the anchors
@@ -34,11 +43,12 @@ export function duplicateAnchors(
   accounts: ReadonlyMap<Id, Account>,
   where: Where,
   out: Diagnostic[],
+  keyOf: (ref: AnchorRef) => string = anchorKey,
 ): Set<string> {
   const first = new Map<string, { source: SourcePath; span: SourceSpan | undefined }>();
   const duplicated = new Set<string>();
   const define = (ref: AnchorRef, source: SourcePath, span: SourceSpan | undefined): void => {
-    const key = anchorKey(ref);
+    const key = keyOf(ref);
     const earlier = first.get(key);
     if (!earlier) {
       first.set(key, { source, span });
@@ -100,6 +110,7 @@ export function resolveTags(
   decimals: Map<Posting, number>,
   out: Diagnostic[],
   shared: SharedNames = NO_GROUPS,
+  periods?: PeriodNames,
 ): Transaction[] {
   const definers = new Map<string, Definer>();
   for (const t of transactions) {
@@ -109,6 +120,13 @@ export function resolveTags(
   }
   for (const a of accounts)
     if (a.anchor !== undefined) definers.set(a.anchor, { kind: "account", account: a });
+  // The billing cycles a `statement` tag may name (docs/core/cycles.md, "Paying a given statement").
+  const names = {
+    ...shared,
+    billing: periods?.billing ?? new Set<string>(),
+    key: periods?.key ?? anchorKey,
+    label: periods?.label ?? (() => undefined),
+  };
 
   return transactions.map((t) => {
     const at = (span: SourceSpan | undefined) => (code: Code, message: string) =>
@@ -119,7 +137,7 @@ export function resolveTags(
         "shared.unknown-module",
         `%${anchorKey(anchor)}: this ledger has no group ledger named ${anchor.name}`,
       );
-    const own = resolve(t.origin?.tags ?? [], "transaction", t.id, definers, shared, at(t.span));
+    const own = resolve(t.origin?.tags ?? [], "transaction", t.id, definers, names, at(t.span));
     let primaryTarget: Id | undefined;
     let primaryDropped = false;
     const primary = t.origin?.primaryTag;
@@ -136,7 +154,7 @@ export function resolveTags(
     }
     const postings = t.postings.map((p) => {
       const tags = [
-        ...resolve(p.origin?.tags ?? [], "posting", p.id, definers, shared, at(p.span)),
+        ...resolve(p.origin?.tags ?? [], "posting", p.id, definers, names, at(p.span)),
         ...own,
       ];
       const posting: Posting = { ...p, tags };
@@ -163,13 +181,17 @@ function resolve(
   level: "transaction" | "posting",
   self: Id,
   definers: ReadonlyMap<string, Definer>,
-  shared: SharedNames,
+  shared: SharedNames & {
+    readonly billing: ReadonlySet<string>;
+    readonly key: (ref: AnchorRef) => string;
+    readonly label: (ref: AnchorRef) => string | undefined;
+  },
   report: (code: Code, message: string) => void,
 ): Tag[] {
   const tags: Tag[] = [];
   for (const w of written) {
     const scope = w.scope ?? "tag";
-    const key = anchorKey(w.ref);
+    const key = shared.key(w.ref);
     const text = w.ref.scope === undefined ? `#${scope}:${key}` : `#${key}`;
     if (scope === "system") {
       report("tag.reserved-scope", `${text}: the scope system is only for generated records`);
@@ -193,6 +215,18 @@ function resolve(
         );
       else tags.push({ scope, ref: w.ref, target: key });
       continue;
+    }
+    if (scope === "statement") {
+      const named =
+        w.ref.period !== undefined && w.ref.scope === undefined && shared.billing.has(w.ref.name);
+      if (!named) {
+        report("tag.wrong-target", `${text} must name a period of a billing cycle`);
+        continue;
+      }
+      if (shared.label(w.ref) === undefined) {
+        report("cycle.unknown-period", `${text}: the cycle has no such period`);
+        continue;
+      }
     }
     if (scope === "shared" && !shared.groups.has(w.ref.name)) {
       report("tag.wrong-target", `${text} must name a group ledger of this ledger`);

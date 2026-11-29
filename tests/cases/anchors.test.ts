@@ -1063,7 +1063,7 @@ describe("refunds in order and across modules", () => {
 
 describe("anchors of a transaction dropped for unsupported syntax", () => {
   const DROPPED = `
-2026-10-01 * %t_card "Card payment" #statement:card
+2026-10-01 * %t_card "Card payment" #installment:card
     Liabilities:Card     900 NTD  %p_card
     Bank:Checking       -900 NTD
 

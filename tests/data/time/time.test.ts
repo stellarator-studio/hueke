@@ -1,6 +1,12 @@
 import { Temporal } from "temporal-polyfill";
 import { describe, expect, it, vi } from "vitest";
-import { parseTime, TimeError, type TimeContext } from "../../../srcs/data/time/time.js";
+import {
+  addDays,
+  addMonths,
+  parseTime,
+  TimeError,
+  type TimeContext,
+} from "../../../srcs/data/time/time.js";
 
 const UTC: TimeContext = { timezone: "UTC", weekStart: "monday" };
 const TAIPEI: TimeContext = { timezone: "Asia/Taipei", weekStart: "monday" };
@@ -410,5 +416,26 @@ describe("a day whose last minutes occur twice", () => {
     expect(timesFirst["2010-11-06T23:30"]).toBe("time.ambiguous-local-time");
     expect(timesFirst["2010-11-06T12:00"]).toMatchObject({ start: "2010-11-06T15:00Z" });
     expect(timesFirst["2010-11-06T23:30-04:00"]).toMatchObject({ start: "2010-11-07T03:30Z" });
+  });
+});
+
+describe("calendar arithmetic on local dates", () => {
+  it("adds months, giving a day the month does not have its last day", () => {
+    expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addMonths("2028-01-31", 1)).toBe("2028-02-29");
+    expect(addMonths("2026-01-31", 2)).toBe("2026-03-31");
+    expect(addMonths("2026-11-30", 3)).toBe("2027-02-28");
+    expect(addMonths("2026-12-25", 1)).toBe("2027-01-25");
+    expect(addMonths("2028-02-29", 12)).toBe("2029-02-28");
+    expect(addMonths("2026-10-25", 0)).toBe("2026-10-25");
+    expect(addMonths("2026-01-25", -1)).toBe("2025-12-25");
+    expect(addMonths("2026-03-31", -1)).toBe("2026-02-28");
+    expect(addMonths("2026-01-15", 120)).toBe("2036-01-15");
+  });
+  it("adds days across months and years", () => {
+    expect(addDays("2026-10-25", 16)).toBe("2026-11-10");
+    expect(addDays("2026-12-25", 16)).toBe("2027-01-10");
+    expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
   });
 });

@@ -610,7 +610,7 @@ account Shared:trip
     expect(canonical(FORMATTED)).toEqual([FORMATTED]);
   });
   it("throws on a tag with a reserved scope or a period, and on a header anchor's period", () => {
-    const text = `2026-10-12 "Card" #statement:card
+    const text = `2026-10-12 "Phone" #installment:phone
     Expenses:Food  2 NTD
     Assets:Cash
 2026-10-12 "Trip" #trip/2026-10

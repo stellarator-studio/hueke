@@ -44,7 +44,7 @@ An **account** is a named place that holds amounts, in any number of commodities
 | `allowed` | The commodities the account may hold, if declared; any commodity otherwise. [specified] |
 | `denied` | The commodities the account may not hold, if declared. [specified] |
 | `active` | When the account may be posted to: `from`, `until`, or both, if declared (see "Active periods"). [specified] |
-| `statement` | The account's billing cycle, if declared (see [cycles.md](cycles.md), "Billing cycles"). [specified] |
+| `statement` | The account's billing cycle, if declared (see [cycles.md](cycles.md), "Billing cycles"). |
 | `shared` | For a shared account, its group ledger, self and mappings (see [group-ledgers.md](group-ledgers.md), "Concepts"); absent otherwise. |
 | `meta` | Metadata written under the declaration. |
 
@@ -65,7 +65,7 @@ Status: `implemented`
 - An account is declared with `account <name>`, optionally followed by `%anchor` (see "Account anchors and display names").
 - `primary <commodity>` sets `primaryCommodity`.
 - Metadata lines under the declaration go to the account's `meta`, apart from any posting's metadata.
-- `display-name`, `obligation`, `pad-account`, `allow`, `deny` and `active` are described below; `source`, `self` and `map`, which only a shared account takes, in [group-ledgers.md](group-ledgers.md), "Shared accounts". `statement`, a billing cycle, in [cycles.md](cycles.md), "Billing cycles" [specified].
+- `display-name`, `obligation`, `pad-account`, `allow`, `deny` and `active` are described below; `source`, `self` and `map`, which only a shared account takes, in [group-ledgers.md](group-ledgers.md), "Shared accounts". `statement`, a billing cycle, in [cycles.md](cycles.md), "Billing cycles".
 
 ### Account anchors and display names
 

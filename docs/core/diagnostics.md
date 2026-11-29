@@ -122,13 +122,13 @@ Status: per code, in the last column.
 | `balance.pad-needs-amount` | error | A pad on an obligation account, an obligation, an account inside one, or a shared account does not write its padding (see [balance.md](balance.md), "Obligations in Balance assertions", "Shared accounts in Balance assertions") | No record generated | `implemented` |
 | `balance.obligation-entity` | error | A Balance on an obligation account or inside one has an entity, other than a pad on one obligation (see [balance.md](balance.md), "Obligations in Balance assertions") | Record not loaded | `implemented` |
 | `balance.ambiguous` | error | A pad on an obligation account itself, not on one obligation | No record generated | `implemented` |
-| `cycle.incomplete` | error | A cycle has no `from`, or a segment has no `every` (see [cycles.md](cycles.md), "Cycles") | Skipped: the record has no cycle and no periods | `specified` |
-| `cycle.empty-segment` | warning | A segment has no period left, because a later segment replaces all of it (see [cycles.md](cycles.md), "Segments") | Computed as written | `specified` |
-| `cycle.unknown-period` | error | An override, a closing transaction or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `specified` |
-| `cycle.override-conflict` | warning | A closing transaction and an `override close` both give one period's closing date (see [cycles.md](cycles.md), "Overrides") | Computed with the transaction's date | `specified` |
-| `cycle.period-accounting-time` | error | A transaction that defines a period writes an accounting time (see [cycles.md](cycles.md), "Closing transactions") | Computed with the period's own accounting time, its month | `specified` |
-| `statement.missing-anchor` | error | An account with `statement` has no anchor (see [cycles.md](cycles.md), "Billing cycles") | Skipped: the account loads without a billing cycle | `specified` |
-| `statement.close-out-of-range` | error | A closing transaction is dated before the previous period's actual closing date, or after the next period's nominal closing date (see [cycles.md](cycles.md), "Closing transactions") | The transaction loads and fulfils the period; its date is not the closing date | `specified` |
+| `cycle.incomplete` | error | A cycle has no `from`, or a segment has no `every` (see [cycles.md](cycles.md), "Cycles") | Skipped: the record has no cycle and no periods | `implemented` |
+| `cycle.empty-segment` | warning | A segment has no period left, because a later segment replaces all of it or the cycle ends before it (see [cycles.md](cycles.md), "Segments") | Computed as written | `implemented` |
+| `cycle.unknown-period` | error | An override, a closing transaction or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `implemented` |
+| `cycle.override-conflict` | warning | A closing transaction and an `override close` both give one period's closing date (see [cycles.md](cycles.md), "Overrides") | Computed with the transaction's date | `implemented` |
+| `cycle.period-accounting-time` | error | A transaction that defines a period writes an accounting time (see [cycles.md](cycles.md), "Closing transactions") | Computed with the period's own accounting time, its month | `implemented` |
+| `statement.missing-anchor` | error | An account with `statement` has no anchor (see [cycles.md](cycles.md), "Billing cycles") | Skipped: the account loads without a billing cycle | `implemented` |
+| `statement.close-out-of-range` | error | A closing transaction is dated before the previous period's actual closing date, or after the next period's nominal closing date (see [cycles.md](cycles.md), "Closing transactions") | The transaction loads and fulfils the period; its date is not the closing date | `implemented` |
 | `price.invalid-time` | error | A price record's time is not one day or one moment (see [valuation.md](valuation.md), "Price records") | Record not loaded | `implemented` |
 | `price.not-positive` | error | A price record's unit price is zero or negative | Record not loaded | `implemented` |
 | `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
@@ -190,7 +190,7 @@ The parser reads the whole language. Syntax whose feature is not supported yet i
 | `schedule`, `installment` | The declaration |
 | A `rule` with `follows` or `every`; with `per <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
 
-Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow`, `deny` and `statement`, the scopes `rule` and `statement`, and periods after a billing cycle's anchor are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
+Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
 
 ## Examples
 

@@ -6,15 +6,15 @@ A **cycle** is a sequence of dates, one per **period**: the 25th of every month,
 
 | Feature | Status |
 | --- | --- |
-| Cycles | `specified` |
-| Segments | `specified` |
-| Overrides | `specified` |
-| Billing cycles | `specified` |
-| Closing transactions | `specified` |
-| Statement ranges | `specified` |
-| Due dates | `specified` |
-| Statement status | `specified` |
-| Paying a given statement | `specified` |
+| Cycles | `implemented` |
+| Segments | `implemented` |
+| Overrides | `implemented` |
+| Billing cycles | `implemented` |
+| Closing transactions | `implemented` |
+| Statement ranges | `implemented` |
+| Due dates | `implemented` |
+| Statement status | `implemented` |
+| Paying a given statement | `implemented` |
 
 ## Concepts
 
@@ -46,14 +46,14 @@ A cycle with neither `count` nor `until` has no end.
 | Field | Meaning |
 | --- | --- |
 | `cycle` | The cycle; each period is one statement, and its date is the closing date. |
-| `due` | When a statement is due: a number of days after the closing date, or a day of the month after it. |
+| `due` | When a statement is due: a number of days after the closing date, or a day of the month after it. Absent when not written: statements then have no due date and are never overdue. |
 
 **Statement**: one period of a billing cycle, in one commodity, as the reconciliation view shows it (see [balance.md](balance.md), "Statements in the reconciliation view"). It has no record of its own: its range, amount and progress are derived from the cycle, the closing transaction, the account's postings and its Balances.
 
 | Field | Meaning |
 | --- | --- |
 | `period` | The period. |
-| `due` | The due date. |
+| `due` | The due date; absent when the billing cycle has no `due`. |
 | `checked` | Whether a Balance at the closing date holds (see "Statement status"). |
 | `progress` | `original`, the statement amount, made positive; `repaid`, what has been paid against it; `remaining`, `original − repaid`, never below zero; `settled`. Absent before the closing date (see "Statement status"). |
 | `overdue` | Whether the due date has passed and the statement is not settled. |
@@ -62,7 +62,7 @@ A cycle with neither `count` nor `until` has no end.
 
 ### Cycles
 
-Status: `specified`
+Status: `implemented`
 
 - A cycle is written with `from` and `every`, and optionally `count`, `until` and `override` (see [../dsl/records.md](../dsl/records.md), "Billing cycles").
 - **Dates.** With a step of n units, period k of a segment falls on its `from` plus (k − 1) × n units. For months, quarters and years, a day that the month does not have is the last day of that month: from 2026-01-31 every month gives 2026-01-31, 2026-02-28, 2026-03-31. Every date is counted from `from`, so dates never drift.
@@ -70,13 +70,13 @@ Status: `specified`
 - A period's accounting time is the month of its nominal date, such as `2026-11`, for every period of that month.
 - Overrides and closing transactions move a period's date, never its label, so two periods never share a label.
 - **Numbers.** Periods are numbered from 1 across the whole cycle, segments included. A number changes when a period before it is added or removed, such as by another `from`; a label changes only when that happens in the same month. Records are therefore better written with labels.
-- **End.** `count` is the number of periods of the whole cycle. `until` keeps the periods whose nominal date is on or before the end of `until`. With both, the cycle ends at whichever comes first.
+- **End.** `count` is the number of periods of the whole cycle. `until` keeps the periods whose nominal date is on or before the end of `until`. With both, the cycle ends at whichever comes first. Every cycle ends by 9998-12-31, the last date Core reads in a ledger: a period number or label past it names no period.
 - A cycle is a list of dates, not a record: it has no ID, and only the record it belongs to does. A cycle without an end is only listed up to the point asked for (see "API").
 - A cycle without `from`, or a segment without `every`, is `cycle.incomplete`. The record that writes it has no cycle and no periods. An `every` before the first `from`, or a second `every` in one segment, is `parse.syntax` (see [../dsl/records.md](../dsl/records.md), "Billing cycles").
 
 ### Segments
 
-Status: `specified`
+Status: `implemented`
 
 A lasting change, such as a card that closes on the 27th from July on, starts a new segment with another `from`.
 
@@ -85,25 +85,25 @@ A lasting change, such as a card that closes on the 27th from July on, starts a 
 - When the next segment's step has the same unit, it also replaces the period in the same day, week, month, quarter or year as its `from`: the earlier segment has no period there. With `from 2026-01-25` and `from 2026-07-27`, both every month, July has one period, on 2026-07-27, and June's is 2026-06-25. Weeks follow the ledger's `week-start` (see [time.md](time.md), "Weeks").
 - With different units, nothing more is replaced. Every month from 2026-01-25, then every week from 2026-03-04, gives 2026-01-25, 2026-02-25, 2026-03-04, 2026-03-11. Every week from 2026-03-02, then every month from 2026-03-25, gives 2026-03-16, 2026-03-23, 2026-03-25, 2026-04-25 at the change.
 - Nominal dates therefore always go forward, from one segment to the next as well.
-- A segment left with no period at all is `cycle.empty-segment`, a warning; the cycle is computed as written. It usually means a wrong `from`.
+- A segment left with no period at all, because a later segment replaces all of it or the cycle ends before it, is `cycle.empty-segment`, a warning; the cycle is computed as written. It usually means a wrong `from`.
 - Numbering goes on across segments: in the example above, the July period is number 7.
 
 ### Overrides
 
-Status: `specified`
+Status: `implemented`
 
 An override is a change agreed in advance for some periods, written on the cycle. What actually happened is written as a record instead (see "Closing transactions").
 
 - `override <selector> <parameter> <value>` sets one parameter for the selected periods; several parameters take several lines. A billing cycle takes the parameters `close`, a date, and `due`, written as the statement's `due` (see "Due dates").
 - A selector is a label (`2026-10`, `2026-10/2`), a period number (`n10`), or a range of two labels or two numbers joined by `..` (`2026-01..2026-03`, `2026-10/2..2026-10/4`, `n1..n3`), both ends included. A label names one period at either end of a range too: `2026-10..2026-11` ends with the first period of November, not the last. A range mixing the two, such as `2026-01..n3`, is `parse.syntax`.
-- A selector that names any period the cycle does not have, such as `n10..n20` in a cycle of 12, is `cycle.unknown-period`; the whole override line is skipped.
+- A selector that names any period the cycle does not have, such as `n10..n20` in a cycle of 12, is `cycle.unknown-period`; the whole override line is skipped. So is a range whose end comes before its start, such as `n3..n1`.
 - An `override close` outside the bounds of a closing transaction (see "Closing transactions") is `statement.close-out-of-range`, reported on the override line, and that line is skipped.
 - When the selected periods of two override lines overlap on one parameter, the later line in the source wins for those periods.
 - Order of precedence: a record over an override, and an override over the cycle's own rule. When an `occurred` closing transaction whose date is used and an `override close` give one period different closing dates, `cycle.override-conflict` is reported, a warning, and the transaction's date is used. The same date is no conflict, and neither is a `planned` or `cancelled` closing transaction, or one that is `statement.close-out-of-range`, since its date is not used.
 
 ### Billing cycles
 
-Status: `specified`
+Status: `implemented`
 
 - An account gets a billing cycle with `statement`, written under the account's declaration with the cycle's properties and `due` (see [../dsl/records.md](../dsl/records.md), "Billing cycles").
 - An account with a billing cycle must have an anchor (`account Liabilities:CreditCard %card`), because periods are named after it. Without one, it is `statement.missing-anchor`: the account loads, without a billing cycle.
@@ -113,7 +113,7 @@ Status: `specified`
 
 ### Closing transactions
 
-Status: `specified`
+Status: `implemented`
 
 A statement closes with a **closing transaction**: an ordinary transaction whose `%anchor` is the period anchor, dated with the actual closing date on the statement. It usually has no postings, and a `document` metadata naming the statement file; fees and interest on the statement may be recorded on it. The statement amount is checked with a separate Balance on the same date.
 
@@ -127,7 +127,7 @@ A statement closes with a **closing transaction**: an ordinary transaction whose
 
 ### Statement ranges
 
-Status: `specified`
+Status: `implemented`
 
 - A period's **actual closing date** is, in this order: the local date of the effective time of its `occurred` closing transaction, unless that is `statement.close-out-of-range`; the period's `override close`; its nominal date. It is the period's `date`.
 - A delayed closing, such as one moved past a holiday, needs no override: the closing transaction is written on the actual date.
@@ -137,7 +137,7 @@ Status: `specified`
 
 ### Due dates
 
-Status: `specified`
+Status: `implemented`
 
 - `due +<n> days` sets the due date n days after the actual closing date.
 - `due next-month <day>` sets it on that day of the month after the closing date's month; a day the month does not have is its last day.
@@ -146,7 +146,7 @@ Status: `specified`
 
 ### Statement status
 
-Status: `specified`
+Status: `implemented`
 
 The status of a statement is four separate things, all judged at the point `at` given to the API (see "API"). Only records up to `at` count.
 
@@ -167,7 +167,7 @@ The status of a statement is four separate things, all judged at the point `at` 
 
 ### Paying a given statement
 
-Status: `specified`
+Status: `implemented`
 
 - `#statement:<period anchor>`, such as `#statement:card/2026-10`, on a transaction or one of its postings, says which statement a payment is for. On a transaction, it is a tag of each of its postings.
 - A tagged posting on the account counts like any other payment (see "Statement status"), except towards statements before the one it names. A payment made before the named statement closes is in that statement's amount already, so it counts for no statement.

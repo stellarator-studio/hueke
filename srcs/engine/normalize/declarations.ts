@@ -30,6 +30,7 @@ import {
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 import type { HuekeOptions } from "../hueke.js";
+import { billingCycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
 /** A declaration with its module. */
@@ -318,6 +319,7 @@ export function collectDeclarations(
     const obligation = property(at.d, "obligation") as ObligationKind | undefined;
     const padAccount = property(at.d, "pad-account");
     const shared = sharedOf(at, rootType(roots, id) === "shared", report);
+    const statement = statementOf(at, settings.weekStart, out);
     const account = makeAccount(id, roots, {
       ...(at.d.span && { span: at.d.span }),
       ...(at.d.anchor && { anchor: at.d.anchor.name }),
@@ -326,6 +328,7 @@ export function collectDeclarations(
       ...(obligation !== undefined && { obligation }),
       ...(padAccount !== undefined && { padAccount }),
       ...(shared && { shared }),
+      ...(statement && { statement }),
       meta: metaFrom(at.d.lines, at.d.trailer),
     });
     accounts.set(id, account);
@@ -400,6 +403,29 @@ export function collectDeclarations(
         incomeExpenseAt: { source: ie.at.source, ...(ie.at.d.span && { span: ie.at.d.span }) },
       }),
   };
+}
+
+/**
+ * An account's billing cycle (docs/core/cycles.md, "Billing cycles"): undefined without
+ * `statement`, without an anchor (`statement.missing-anchor`), or when the cycle is incomplete.
+ */
+function statementOf(
+  at: Sourced,
+  weekStart: LedgerSettings["weekStart"],
+  out: Diagnostic[],
+): Account["statement"] {
+  const line = at.d.lines.find((l) => l.kind === "property" && l.key === "statement");
+  if (line?.kind !== "property") return undefined;
+  const report = (code: Parameters<typeof diagnostic>[0], message: string, span?: SourceSpan) =>
+    out.push(diagnostic(code, message, at.source, span ?? at.d.span));
+  if (at.d.anchor === undefined || at.d.anchor.scope !== undefined) {
+    report(
+      "statement.missing-anchor",
+      `${at.d.args[0] ?? ""} has a statement but no anchor; it has no billing cycle`,
+    );
+    return undefined;
+  }
+  return billingCycleOf(line.children ?? [], line.span, weekStart, report);
 }
 
 const SHARED_PROPERTIES = new Set(["source", "self", "map"]);
