@@ -76,5 +76,4 @@ export function readSetting<N extends SettingName>(
     case "group-mark":
       return GROUP_MARKS.has(text) ? ok(GROUP_MARKS.get(text)) : undefined;
   }
-  return undefined;
 }

@@ -33,10 +33,7 @@ export function addPrice(ledger: PriceLedger, options: AddPriceOptions): TextPat
   const module = ownModule(ledger, "addPrice", source);
   let time: TimeValue;
   try {
-    time = parseTime(at, {
-      timezone: ledger.settings.timezone,
-      weekStart: ledger.settings.weekStart,
-    });
+    time = parseTime(at, ledger.settings);
   } catch (e) {
     if (e instanceof TimeError)
       throw new Error(`addPrice(): ${e.code}: ${e.message}`, { cause: e });

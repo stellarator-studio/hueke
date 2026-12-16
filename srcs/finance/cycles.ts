@@ -102,16 +102,11 @@ const periodOf = (anchor: string, d: StatementDates): Period => {
   };
 };
 
-const context = (ledger: Hueke) => ({
-  timezone: ledger.settings.timezone,
-  weekStart: ledger.settings.weekStart,
-});
-
 /** The periods of a cycle, by number (docs/core/cycles.md, "API"). */
 export function periods(ledger: Hueke, req: PeriodsOptions): Period[] {
   if (!initialized(ledger)) throw new Error("periods() before init()");
-  const at = timeInput(req.at, context(ledger));
-  const range = req.range === undefined ? undefined : timeInput(req.range, context(ledger));
+  const at = timeInput(req.at, ledger.settings);
+  const range = req.range === undefined ? undefined : timeInput(req.range, ledger.settings);
   const found = billingOf(ledger, req.cycle);
   if (!found) throw new Error(`periods(): ${req.cycle} names no record with a cycle`);
   const more = range
@@ -125,7 +120,7 @@ export function periods(ledger: Hueke, req: PeriodsOptions): Period[] {
 /** The range a period anchor covers, judged at `at` (docs/core/cycles.md, "API"). */
 export function periodRange(ledger: Hueke, req: { anchor: string; at: TimeInput }): PeriodRange {
   if (!initialized(ledger)) throw new Error("periodRange() before init()");
-  const at = timeInput(req.at, context(ledger));
+  const at = timeInput(req.at, ledger.settings);
   const slash = req.anchor.indexOf("/");
   const name = req.anchor.slice(0, slash);
   const found = slash < 0 ? undefined : billingOf(ledger, name);
@@ -154,7 +149,7 @@ export function reconcile(ledger: Hueke, req: ReconcileOptions): ReconcileView[]
       throw new Error(`reconcile(): ${req.account} has no billing cycle`);
     return accountReconcile(ledger, req);
   }
-  const at = timeInput(req.at, context(ledger));
+  const at = timeInput(req.at, ledger.settings);
   const { weekStart } = ledger.settings;
   const dates = statementsAt(ledger, anchor, billing, at, startedBy(at));
   const postings = query(ledger).axis("effective").accounts(req.account).until(at).postings();
@@ -205,10 +200,7 @@ export function reconcile(ledger: Hueke, req: ReconcileOptions): ReconcileView[]
       });
       const listed = own.filter((p) => inRange(day(p)));
       const opening = total(own.filter((p) => after !== undefined && day(p) <= after));
-      const closing = total([
-        ...own.filter((p) => after !== undefined && day(p) <= after),
-        ...listed,
-      ]);
+      const closing = total(own.filter((p) => day(p) <= d.date));
       const balance = balances.find(
         (b) => b.amount.commodity === commodity && b.effective.localEnd === d.date,
       );
@@ -216,7 +208,7 @@ export function reconcile(ledger: Hueke, req: ReconcileOptions): ReconcileView[]
       const checked = check?.status === "holds" || check?.status === "padded";
       let progress: StatementProgress | undefined;
       if (at.localEnd >= d.date) {
-        const owed = rational(total(own.filter((p) => day(p) <= d.date)).value);
+        const owed = rational(closing.value);
         const original = cmp(owed, ZERO) < 0 ? sub(ZERO, owed) : ZERO;
         const paid = own.filter((p) => {
           if (day(p) <= d.date || cmp(rational(p.amount.value), ZERO) <= 0) return false;
@@ -236,7 +228,7 @@ export function reconcile(ledger: Hueke, req: ReconcileOptions): ReconcileView[]
       }
       const overdue =
         progress !== undefined && !progress.settled && d.due !== undefined && at.localEnd > d.due;
-      const time = (date: string): TimeValue => parseTime(date, context(ledger));
+      const time = (date: string): TimeValue => parseTime(date, ledger.settings);
       views.push({
         account: req.account,
         commodity,

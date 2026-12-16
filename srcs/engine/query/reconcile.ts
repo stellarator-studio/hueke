@@ -1,7 +1,7 @@
 // The reconciliation view of an account (docs/core/balance.md, "Reconciliation view"): one view
 // per commodity, from the latest Balance in that commodity before `at` to `at`.
 
-import { initialized, type Hueke } from "../hueke.js";
+import type { Hueke } from "../hueke.js";
 import { compareText } from "../../data/model/order.js";
 import type { Amount, Id, Period, Posting, TimeValue } from "../../data/model/types.js";
 import { compareTime, matches, timeInput } from "../../data/time/time.js";
@@ -35,10 +35,9 @@ export interface StatementProgress {
   readonly settled: boolean;
 }
 
+/** For `reconcile` of the financial modules, which checks that the ledger is initialized. */
 export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): ReconcileView[] {
-  if (!initialized(ledger)) throw new Error("reconcile() before init()");
-  const { timezone, weekStart } = ledger.settings;
-  const at = timeInput(req.at, { timezone, weekStart });
+  const at = timeInput(req.at, ledger.settings);
   // Only Balances on exactly this account count, not those on its sub-accounts nor those with an
   // entity.
   const mine = ledger.balances.filter(

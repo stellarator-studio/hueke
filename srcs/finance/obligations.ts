@@ -39,8 +39,7 @@ export interface ObligationProgress {
 
 export function obligations(ledger: Hueke, options: ObligationsOptions = {}): ObligationProgress[] {
   if (!initialized(ledger)) throw new Error("obligations() before init()");
-  const { timezone, weekStart } = ledger.settings;
-  const at = options.at === undefined ? undefined : timeInput(options.at, { timezone, weekStart });
+  const at = options.at === undefined ? undefined : timeInput(options.at, ledger.settings);
   const accounts = accountsById(ledger);
   const entities = obligationEntitiesOf(ledger);
   // An account given that is neither an obligation account nor inside one matches nothing; an

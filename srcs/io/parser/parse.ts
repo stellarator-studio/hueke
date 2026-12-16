@@ -243,7 +243,7 @@ interface Block {
   span: { start: number; end: number };
   lines: ItemChild[];
   postings?: PostingData[];
-  posting?: { data: PostingData; lines: PostingChild[]; span: { start: number; end: number } };
+  posting?: { lines: PostingChild[]; span: { start: number; end: number } };
   statement?: {
     children: ItemChild[];
     span: { start: number; end: number };
@@ -253,8 +253,6 @@ interface Block {
   };
   /** Keys seen in the record; for a rule, segment keys only since the last `active`. */
   seen: Set<string>;
-  hasItem: boolean;
-  hasPrecision: boolean;
 }
 
 class Builder {
@@ -457,8 +455,6 @@ class Builder {
       lines,
       ...(postings && { postings }),
       seen: new Set(),
-      hasItem: false,
-      hasPrecision: false,
     };
   }
 
@@ -731,7 +727,7 @@ class Builder {
       const lines: PostingChild[] = [];
       const posting = this.posting(ctx, span, trailer, lines, TEMPLATE.has(block.kind));
       block.postings.push(posting);
-      block.posting = { data: posting, lines, span };
+      block.posting = { lines, span };
       delete block.statement;
       extend(span.end);
       return;
@@ -799,9 +795,7 @@ class Builder {
       throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
     block.seen.add(key);
     if (block.kind === "commodity") {
-      if (key === "item") block.hasItem = true;
-      if (key === "precision") block.hasPrecision = true;
-      if (block.hasItem && block.hasPrecision)
+      if (block.seen.has("item") && block.seen.has("precision"))
         throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
       if (key === "precision" && !/^\d+$/.test(line.value))
         throw new BlockError("parse.syntax", `precision must be a whole number: "${line.value}"`);

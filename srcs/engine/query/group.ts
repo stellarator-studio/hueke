@@ -155,15 +155,14 @@ export class GroupedQuery implements Grouped {
 
 /** The label of the period a local date falls in, for one time key, as `groupBy` writes it. */
 export function periodLabel(ledger: Hueke, date: string, key: Bucket): string {
-  const { timezone, weekStart } = ledger.settings;
   // Checked first, so that a time of day is also parse.invalid-time, not query.time-of-day.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
     throw new Error(`parse.invalid-time: "${date}" is not a day`);
   // A date that exists is its own local date. Any other, and the years 0000 and 9999, is read as a
   // time given to the API: a date that does not exist throws its error.
-  if (isPlainDate(date)) return bucketOf(key, date, weekStart);
-  const time = timeInput(date, { timezone, weekStart });
-  return bucketOf(key, time.localDate, weekStart);
+  if (isPlainDate(date)) return bucketOf(key, date, ledger.settings.weekStart);
+  const time = timeInput(date, ledger.settings);
+  return bucketOf(key, time.localDate, ledger.settings.weekStart);
 }
 
 function bucketOf(k: Bucket, date: string, weekStart: Weekday): string {

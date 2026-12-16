@@ -233,7 +233,7 @@ function groupTransactions(
     source: ref.path,
     format: declared.settings,
     aliases: declared.aliases,
-    time: { timezone: declared.settings.timezone, weekStart: declared.settings.weekStart },
+    time: declared.settings,
     roots: declared.roots,
     accounts: declared.accounts,
     defines,

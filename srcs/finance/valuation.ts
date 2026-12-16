@@ -90,7 +90,6 @@ interface Observation {
   readonly price: Rational;
   /** Whether `price`, of `a` in `b`, is as written. */
   readonly written: boolean;
-  readonly time: TimeValue;
   readonly row: Omit<PriceRow, "commodity" | "quote" | "unitPrice" | "written">;
 }
 
@@ -122,7 +121,6 @@ function observations(ledger: Hueke): readonly Observation[] {
           b: other.commodity,
           price: div(total, quantity),
           written: used?.kind === "unit",
-          time: p.effective,
           row: { effective: p.effective, basis: "posting", transaction: t.id, posting: p.id },
         },
         rank: [0, order(t), i],
@@ -136,7 +134,6 @@ function observations(ledger: Hueke): readonly Observation[] {
         b: p.quote,
         price: rational(p.unitPrice),
         written: true,
-        time: p.effective,
         row: {
           effective: p.effective,
           basis: "price",
@@ -148,7 +145,9 @@ function observations(ledger: Hueke): readonly Observation[] {
     });
   });
   const list = ranked
-    .sort((x, y) => compareTime(x.o.time, y.o.time) || compareRanks(x.rank, y.rank))
+    .sort(
+      (x, y) => compareTime(x.o.row.effective, y.o.row.effective) || compareRanks(x.rank, y.rank),
+    )
     .map((r) => r.o);
   if (initialized(ledger)) kept.set(ledger, list);
   return list;
@@ -173,15 +172,13 @@ function oriented(o: Observation, commodity: Id): { quote: Id; price: Rational; 
 export function prices(ledger: Hueke, options: PricesOptions): PriceRow[] {
   if (!initialized(ledger)) throw new Error("prices() before init()");
   if (!options.commodity) throw new Error("prices() needs a commodity");
-  const { timezone, weekStart } = ledger.settings;
-  const range =
-    options.range === undefined ? undefined : timeInput(options.range, { timezone, weekStart });
+  const range = options.range === undefined ? undefined : timeInput(options.range, ledger.settings);
   const rows: PriceRow[] = [];
   for (const o of observations(ledger)) {
     if (o.a !== options.commodity && o.b !== options.commodity) continue;
     const { quote, price, written } = oriented(o, options.commodity);
     if (options.quote !== undefined && quote !== options.quote) continue;
-    if (range && !matches(o.time, "within", range)) continue;
+    if (range && !matches(o.row.effective, "within", range)) continue;
     rows.push({
       commodity: options.commodity,
       quote,
@@ -280,8 +277,7 @@ export function priceAt(ledger: Hueke, options: PriceAtOptions): PriceQuote | un
   if (!initialized(ledger)) throw new Error("priceAt() before init()");
   if (!options.commodity || !options.quote)
     throw new Error("priceAt() needs a commodity and a quote");
-  const { timezone, weekStart } = ledger.settings;
-  const at = timeInput(options.at, { timezone, weekStart });
+  const at = timeInput(options.at, ledger.settings);
   const override = tableOf("override", options.override);
   const fallback = tableOf("fallback", options.fallback);
   const { commodity, quote } = options;
@@ -291,7 +287,7 @@ export function priceAt(ledger: Hueke, options: PriceAtOptions): PriceQuote | un
   // The latest price of each pair at the point; later observations replace earlier ones.
   const edges: Edges = new Map();
   for (const o of observations(ledger))
-    if (matches(o.time, "until", at)) setPair(edges, o.a, o.b, o.price, o.written, o.row);
+    if (matches(o.row.effective, "until", at)) setPair(edges, o.a, o.b, o.price, o.written, o.row);
   for (const e of override) setPair(edges, e.a, e.b, e.price, true, { basis: "override" });
   let steps = shortestPath(edges, commodity, quote);
   if (!steps && fallback.length > 0) {
@@ -332,8 +328,7 @@ export function convert(ledger: Hueke, options: ConvertOptions): Conversion {
   if (!initialized(ledger)) throw new Error("convert() before init()");
   if (!quote) throw new Error("convert() needs a quote");
   // The time and the tables are checked even when nothing needs a price.
-  const { timezone, weekStart } = ledger.settings;
-  timeInput(at, { timezone, weekStart });
+  timeInput(at, ledger.settings);
   tableOf("override", override);
   tableOf("fallback", fallback);
   const price = new Map<Id, Rational | undefined>();
