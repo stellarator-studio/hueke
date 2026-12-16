@@ -55,7 +55,8 @@ function pointError(point: string): string | undefined {
   return undefined;
 }
 
-function daysInMonth(year: number, month: number): number {
+/** The number of days in a month, from 1 to 12. */
+export function daysInMonth(year: number, month: number): number {
   if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
   return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }

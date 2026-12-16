@@ -2,7 +2,8 @@
 // actual closing and due dates of a billing cycle (docs/core/cycles.md). Calendar arithmetic on
 // local dates only; no time zone is involved.
 
-import { addDays, addMonths, daysBetween, WEEKDAYS } from "../time/time.js";
+import { daysInMonth } from "../time/text.js";
+import { addDays, addMonths, daysBetween, weekStartOf } from "../time/time.js";
 import type { Weekday } from "../time/types.js";
 import type {
   BillingCycle,
@@ -39,14 +40,6 @@ function step(from: string, k: number, n: number, unit: CycleUnit): string {
     case "year":
       return addMonths(from, 12 * k * n);
   }
-}
-
-/** Monday is 0. */
-const weekdayOf = (date: string): number => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-
-/** The first day of the week holding `date`. */
-function weekStartOf(date: string, weekStart: Weekday): string {
-  return addDays(date, -((weekdayOf(date) - WEEKDAYS.indexOf(weekStart) + 7) % 7));
 }
 
 /** The first date of the unit holding `date`. */
@@ -235,7 +228,7 @@ export function selectedPeriods(
 export function dueDate(date: string, due: Due): string {
   if (due.kind === "days") return addDays(date, due.days);
   const first = addMonths(`${date.slice(0, 7)}-01`, 1);
-  const last = Number(addDays(addMonths(first, 1), -1).slice(8));
+  const last = daysInMonth(Number(first.slice(0, 4)), Number(first.slice(5, 7)));
   return `${first.slice(0, 8)}${pad(Math.min(due.day, last))}`;
 }
 

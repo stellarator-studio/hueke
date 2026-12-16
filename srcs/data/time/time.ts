@@ -3,7 +3,7 @@
 
 import { Temporal } from "temporal-polyfill";
 import type { Precision, TimeValue, Weekday } from "./types.js";
-import { POINT, timeTextError } from "./text.js";
+import { daysInMonth, POINT, timeTextError } from "./text.js";
 
 export interface TimeContext {
   readonly timezone: string;
@@ -224,16 +224,13 @@ function parsePoint(text: string, context: TimeContext): Point {
   if (quarter !== undefined) {
     // The text has been checked, so the quarter is 1 to 4.
     const first = (Number(quarter) - 1) * 3 + 1;
-    const next = first === 10 ? dateText(y + 1, 1, 1) : dateText(y, first + 3, 1);
-    return dates("quarter", timezone, dateText(y, first, 1), addDays(next, -1));
+    const last = dateText(y, first + 2, daysInMonth(y, first + 2));
+    return dates("quarter", timezone, dateText(y, first, 1), last);
   }
   if (month === undefined) return dates("year", timezone, dateText(y, 1, 1), dateText(y, 12, 31));
   const mo = Number(month);
-  if (day === undefined) {
-    const first = dateText(y, mo, 1);
-    const next = mo === 12 ? dateText(y + 1, 1, 1) : dateText(y, mo + 1, 1);
-    return dates("month", timezone, first, addDays(next, -1));
-  }
+  if (day === undefined)
+    return dates("month", timezone, dateText(y, mo, 1), dateText(y, mo, daysInMonth(y, mo)));
   // The text has been checked, so the date exists.
   const date = dateText(y, mo, Number(day));
   if (hour === undefined || minute === undefined) return dates("day", timezone, date, date);
@@ -337,16 +334,24 @@ export function isPlainDate(text: string): boolean {
   return year >= 1 && year <= 9998 && dateOfDayNumber(dayNumberOf(text)) === text;
 }
 
+/** The first day of the week holding a day, both as day numbers. */
+function firstOfWeek(day: number, weekStart: Weekday): number {
+  // Day 0, 1970-01-01, is a Thursday: 3 days after a Monday.
+  const weekday = (((day + 3) % 7) + 7) % 7; // 0 is Monday
+  return day - ((weekday - WEEKDAYS.indexOf(weekStart) + 7) % 7);
+}
+
+/** The first day of the week holding a local date. */
+export function weekStartOf(date: string, weekStart: Weekday): string {
+  return dateOfDayNumber(firstOfWeek(dayNumberOf(date), weekStart));
+}
+
 /**
  * Week 1 is the week that contains January 1, starting on `weekStart` (not ISO 8601): the day
  * number of its first day.
  */
-function weekOne(year: number, weekStart: Weekday): number {
-  const jan1 = dayNumber(year, 1, 1);
-  // Day 0, 1970-01-01, is a Thursday: 3 days after a Monday.
-  const weekday = (((jan1 + 3) % 7) + 7) % 7; // 0 is Monday
-  return jan1 - ((weekday - WEEKDAYS.indexOf(weekStart) + 7) % 7);
-}
+const weekOne = (year: number, weekStart: Weekday): number =>
+  firstOfWeek(dayNumber(year, 1, 1), weekStart);
 
 /** The week label ("2027-W01") of a local date. */
 export function weekLabel(date: string, weekStart: Weekday): string {
@@ -370,15 +375,7 @@ export function addMonths(date: string, months: number): string {
   const index = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months;
   const year = Math.floor(index / 12);
   const month = index - year * 12 + 1;
-  return dateText(year, month, Math.min(Number(date.slice(8)), daysIn(year, month)));
-}
-
-/** The number of days in a month. */
-function daysIn(year: number, month: number): number {
-  return (
-    dayNumber(month === 12 ? year + 1 : year, month === 12 ? 1 : month + 1, 1) -
-    dayNumber(year, month, 1)
-  );
+  return dateText(year, month, Math.min(Number(date.slice(8)), daysInMonth(year, month)));
 }
 
 /** Each local date from `first` to `last`, inclusive. */
