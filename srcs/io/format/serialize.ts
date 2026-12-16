@@ -64,7 +64,7 @@ const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>
   module: ["share"],
 };
 /** Properties whose value is a few tokens, written with single spaces between them. */
-const TOKENS = new Set(["alias", "source", "self", "map", "share"]);
+export const TOKENS: ReadonlySet<string> = new Set(["alias", "source", "self", "map", "share"]);
 /** Under `statement`, after its segments: each `from` with its `every`, in `from` order. */
 const STATEMENT_ORDER = ["count", "until", "due", "override"];
 
@@ -299,8 +299,7 @@ class Writer {
    * `source` path is quoted as an `include` path is; references and a `share` ratio are canonical.
    */
   private tokens(key: string, text: string): string {
-    const parts = text.match(/"(?:[^"\\]|\\.)*"|\S+/g) ?? [];
-    return parts
+    return propertyTokens(text)
       .map((part, i) => {
         if (key === "source" && i === 0)
           return includePath(part.startsWith('"') ? unquote(part) : part);
@@ -359,6 +358,11 @@ class Writer {
     const n = parseNumber(text, this.format);
     return n.expression ?? markedNumber(n.value, n.decimals, this.format);
   }
+}
+
+/** The tokens of a property's value, a quoted one with its quotes. */
+export function propertyTokens(text: string): string[] {
+  return text.match(/"(?:[^"\\]|\\.)*"|\S+/g) ?? [];
 }
 
 /** Aliases as initialization resolved them: one in conflict is not loaded. */

@@ -1,6 +1,6 @@
 # Transactions, postings and breakdowns
 
-A **transaction** records one event; its **postings** change the balances of accounts, and their **breakdown** lines describe amounts without affecting balances. This document covers what a transaction and a posting hold, their occurrence and status, how a transaction must balance, how an omitted amount is filled in, and the transactions and postings Core generates.
+A **transaction** records one event; its **postings** change the balances of accounts, and their **breakdown** lines describe amounts without affecting balances. This document covers what a transaction and a posting hold, their occurrence and status, how a transaction must balance, how an omitted amount is filled in, the transactions and postings Core generates, and the text patches that add, change and remove transactions.
 
 ## Features
 
@@ -16,6 +16,7 @@ A **transaction** records one event; its **postings** change the balances of acc
 | Breakdowns | `implemented` |
 | System-generated transactions | `implemented` |
 | Generated postings | `specified` |
+| Writing transactions | `implemented` |
 
 ## Concepts
 
@@ -183,6 +184,54 @@ Status: `specified`
 - Splits and rules add postings to the transaction they read; how they are marked is in [generators.md](generators.md), "Generated postings".
 - The transaction itself is not generated: it keeps its `span`, `origin` and status, and only its generated postings are marked.
 
+### Writing transactions
+
+Status: `implemented`
+
+A platform adds, changes and removes transactions through text patches (see [ledger.md](ledger.md), "Text patches"), so it never writes ledger text itself. Which transactions can be written, how they are given and written, and what is refused, follow [ledger.md](ledger.md), "Writing records".
+
+| Function | Changes | Patches |
+| --- | --- | --- |
+| `addTransaction` | Adds a transaction to a module | Its canonical form, appended |
+| `replaceTransaction` | Replaces a transaction with another | Its canonical form over the old block |
+| `removeTransaction` | Removes a transaction | Takes out its lines |
+| `markStatus` | Marks transactions or postings cleared, or not | Only the `*` marks |
+| `setOccurrence` | Marks a transaction occurred, planned or cancelled | Only the marks |
+
+- A transaction or posting is named by its ID (see [ledger.md](ledger.md), "IDs"). An ID without an anchor changes when records are added before it, but the patches are made from the ledger the ID came from, and apply only to that text.
+- `markStatus` and `setOccurrence` change nothing but the marks, so the rest of the block stays as written. A header mark is written after the time, with one space before it, and goes with the space before it; when what follows is joined to the time or to the mark, as in `2026-10-12 *%lunch`, one space is put before it. A posting's `*` is written before its account, with one space after it, and goes with the spaces after it. When two or more spaces separate the account from what follows it, such as its amount, that gap gives up two spaces for a new `*`, as long as two remain, and takes back as many as go with a `*`, so the amount keeps its column.
+- `markStatus` and `setOccurrence` give no patch when there is nothing to change. `replaceTransaction` always gives its one patch, whose `text` may equal its `expect`.
+- Removing a transaction changes no other record: a record that names its anchor, such as a refund or an actual payment, is reported when the result loads, such as with `tag.wrong-target`.
+
+**Marking status**
+
+| Named | `cleared` | `none` |
+| --- | --- | --- |
+| A transaction | `*` in its header; its postings' own `*` go, since the header's covers them | Every `*` goes, the header's and the postings' |
+| A posting | `*` before its account, unless the posting is cleared already, by its own `*` or by its transaction's | Its own `*` goes. When its transaction's `*` clears it, that `*` goes, and every other posting of the transaction gets its own `*` |
+
+- One call takes several IDs and one status. IDs in the same transaction are marked together, in one patch per mark, and IDs may be in different modules: each patch names its own module, and they are sorted by module, in the ledger's module order, then by `start`.
+- Only an `occurred` transaction, or a posting of one, can be marked `cleared` (see "Status and occurrence"); anything else throws.
+
+**Setting occurrence**
+
+| `occurrence` | Header mark | Postings' `*` |
+| --- | --- | --- |
+| `occurred` | `!` and `#` go; `*` stays | Stay |
+| `planned` | `!`, in place of any mark | Go |
+| `cancelled` | `#`, in place of any mark | Go |
+
+- A planned or cancelled transaction cannot be cleared, so making one planned or cancelled drops its status; making it occurred again leaves it `none`.
+
+## API
+
+- `addTransaction(ledger, { source, transaction })` returns the text patch that appends `transaction`, a Raw transaction, to the module `source` (see "Writing transactions"). It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
+- `replaceTransaction(ledger, { id, transaction })` returns the text patch that writes `transaction` over the transaction `id`.
+- `removeTransaction(ledger, { id })` returns the text patch that removes the transaction `id`.
+- `markStatus(ledger, { ids, status })` returns the text patches that mark the transactions and postings `ids` with `status`, `cleared` or `none`; an empty list when nothing changes.
+- `setOccurrence(ledger, { id, occurrence })` returns the text patches that make the transaction `id` `occurred`, `planned` or `cancelled`; an empty list when nothing changes.
+- All of them throw before initialization and on anything refused. `replaceTransaction`, `removeTransaction` and `setOccurrence` throw on an ID that names no transaction, a posting's included; `markStatus` on one that names neither a transaction nor a posting. All of them throw on an ID that names a generated record or one outside the ledger's modules (see [ledger.md](ledger.md), "Writing records"), and `markStatus` when marking `cleared` what is not `occurred`.
+
 ## Examples
 
 | Postings | Result |
@@ -240,3 +289,32 @@ Posting statuses, in order: `Expenses:Groceries` cleared, `Assets:Cash` none, `E
 | --- | --- |
 | `2026-11-15 ! "Tax due"` with a posting marked `*` | `txn.cleared-not-occurred` |
 | `2026-10-12 # "Lunch"` with 180 NTD, and `2026-10-12 * "Lunch (corrected to 150)"` with 150 NTD | `Assets:Cash` is −150 NTD; a query for cancelled transactions lists the 180 NTD lunch |
+
+**Writing transactions**
+
+```hueke
+2026-10-12 * "Lunch"
+    Expenses:Food    180 NTD
+    Assets:Cash
+
+2026-10-13 "Taxi"
+    Expenses:Transport    250 NTD
+    * Assets:Cash        -250 NTD
+
+2026-10-14 balance Assets:Cash -500 NTD pad -> Equity:Opening
+```
+
+| Call | Patches to `main.hueke` |
+| --- | --- |
+| `markStatus(ledger, { ids: ["~2"], status: "cleared" })` | ` *` after `2026-10-13`; `* ` before the second `Assets:Cash` goes |
+| `markStatus(ledger, { ids: ["~2.1"], status: "cleared" })` | `* ` before `Expenses:Transport` |
+| `markStatus(ledger, { ids: ["~1.1"], status: "none" })` | ` *` after `2026-10-12` goes; `* ` before the first `Assets:Cash` |
+| `markStatus(ledger, { ids: ["~1", "~2.2"], status: "cleared" })` | None |
+| `markStatus(ledger, { ids: ["~balance.1"], status: "cleared" })` | Throws: the pad's transaction is generated |
+| `setOccurrence(ledger, { id: "~1", occurrence: "cancelled" })` | `*` after `2026-10-12` becomes `#` |
+| `setOccurrence(ledger, { id: "~2", occurrence: "planned" })` | ` !` after `2026-10-13`; `* ` before the second `Assets:Cash` goes |
+| `markStatus(ledger, { ids: ["~2"], status: "cleared" })` after the transaction is made planned | Throws: a planned transaction cannot be cleared |
+| `removeTransaction(ledger, { id: "~1" })` | "Lunch", its postings and the blank line after it go, so `2026-10-13 "Taxi"` follows the blank line that was before "Lunch" |
+| `replaceTransaction(ledger, { id: "~2", transaction })`, `transaction` being its `origin` with `description: "Bus"` and the first posting's `amount: "30 NTD"`, the second's `"-30 NTD"` | The block of "Taxi" becomes `2026-10-13 "Bus"`, `    Expenses:Transport  30 NTD`, `    * Assets:Cash      -30 NTD` |
+| `addTransaction(ledger, { source: "main.hueke", transaction })`, `transaction` being `{ kind: "transaction", effective: "2026-10-15", description: "Tea", refs: [], tags: [], lines: [], postings: [{ cleared: false, account: "Expenses:Food", amount: "60 NTD", refs: [], tags: [], lines: [] }, { cleared: false, account: "Assets:Cash", refs: [], tags: [], lines: [] }] }` | Appended after one blank line: `2026-10-15 "Tea"`, `    Expenses:Food  60 NTD`, `    Assets:Cash` |
+| The same with `description: "Tea\nand cake"` | Throws: the description cannot be written on one line |

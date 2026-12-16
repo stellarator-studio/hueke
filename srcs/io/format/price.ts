@@ -3,20 +3,18 @@
 // never writes files.
 
 import { markedNumber } from "../../data/model/display.js";
-import type { NoteLine, ModuleData, PriceRecordData } from "../../data/raw/model.js";
+import type { NoteLine, PriceRecordData } from "../../data/raw/model.js";
 import type { SourcePath, TextPatch } from "../../data/source/source.js";
 import { isOneDayOrMoment, parseTime, TimeError } from "../../data/time/time.js";
 import type { TimeValue } from "../../data/time/types.js";
 import type { Decimal, Id } from "../../data/values/types.js";
 import { compareValues } from "../../data/values/decimal.js";
 import { parse } from "../parser/parse.js";
+import { appendPatch, ownModule, type ModuleLedger } from "./record.js";
 import { serialize, type SerializeLedger } from "./serialize.js";
 
 /** What addPrice reads from an initialized ledger. */
-interface PriceLedger extends SerializeLedger {
-  readonly modules: readonly SourcePath[];
-  readonly data: ReadonlyMap<SourcePath, ModuleData>;
-}
+type PriceLedger = SerializeLedger & ModuleLedger;
 
 export interface AddPriceOptions {
   /** One of the ledger's modules: the root or a module it includes. */
@@ -32,8 +30,7 @@ export interface AddPriceOptions {
 /** The patch that appends the price record at the end of `source`, after one blank line. */
 export function addPrice(ledger: PriceLedger, options: AddPriceOptions): TextPatch {
   const { source, at, commodity, quote, unitPrice, meta = [] } = options;
-  const module = ledger.modules.includes(source) ? ledger.data.get(source) : undefined;
-  if (!module) throw new Error(`addPrice() needs an initialized ledger and one of its modules`);
+  const module = ownModule(ledger, "addPrice", source);
   let time: TimeValue;
   try {
     time = parseTime(at, {
@@ -90,16 +87,5 @@ export function addPrice(ledger: PriceLedger, options: AddPriceOptions): TextPat
     });
   if (!same) throw new Error(`addPrice(): the price record cannot be written as given`);
 
-  const text = module.text;
-  // Lines written follow the file's own line break.
-  const eol = /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
-  const lead =
-    text === "" || text.endsWith(`${eol}${eol}`) ? "" : text.endsWith(eol) ? eol : eol + eol;
-  return {
-    source,
-    start: text.length,
-    end: text.length,
-    text: lead + written.replaceAll("\n", eol),
-    expect: "",
-  };
+  return appendPatch(source, module.text, written);
 }

@@ -1,6 +1,6 @@
 # Loading and normalization
 
-Core never sees files. The platform parses each file into a **module** and loads it; initializing a **ledger** from a root module follows its `include`s, reads its settings and declarations, and normalizes every record into one derived model. This document covers the two models, loading and initialization, declarations and strict mode, the normalization steps, IDs, source positions, and the text patches through which Core changes a module's text.
+Core never sees files. The platform parses each file into a **module** and loads it; initializing a **ledger** from a root module follows its `include`s, reads its settings and declarations, and normalizes every record into one derived model. This document covers the two models, loading and initialization, declarations and strict mode, the normalization steps, IDs, source positions, the text patches through which Core changes a module's text, and how those patches write, replace and remove records.
 
 ## Features
 
@@ -13,6 +13,7 @@ Core never sees files. The platform parses each file into a **module** and loads
 | IDs | `implemented` |
 | Source positions | `implemented` |
 | Text patches | `implemented` |
+| Writing records | `implemented` |
 
 ## Concepts
 
@@ -155,6 +156,21 @@ Core never writes files. A function that changes a ledger's text, such as `setOp
 - Applied from the last to the first, each patch's offsets stay valid.
 - The ledger the patches came from does not change. To see the result, the platform parses and loads the changed module and initializes a new ledger.
 
+### Writing records
+
+Status: `implemented`
+
+The functions that add, replace or remove records, `addRecords` (see "API"), `addTransaction`, `replaceTransaction` and `removeTransaction` (see [transactions.md](transactions.md), "Writing transactions") and `addBalance` (see [balance.md](balance.md), "Writing a Balance"), follow these rules. `addPrice` (see [valuation.md](valuation.md), "Writing a price record") takes its parts rather than a Raw record and checks them, but follows the rules on which modules, canonical form, line breaks and adding.
+
+- **Which records.** Only a record written in one of the ledger's `modules`, the root or a module it includes, can be replaced or removed, and a record is added only to one of them. A generated transaction (see [transactions.md](transactions.md), "System-generated transactions"), a converted one included, and a record of a group ledger are refused: the platform changes the record they come from.
+- **As Raw records.** A record to write is given as its Raw record, without `span`: what is written, not what it derives to. Its parts are text as written in a ledger, such as `180 NTD` or `2026-10-12`. To change a record, a platform starts from its `origin` and changes the parts it means to change, so that the rest, such as metadata, comments and breakdown lines, stays as it was.
+- **Canonical form.** A record is written in canonical form (see [../dsl/formatting.md](../dsl/formatting.md)), with its metadata and comments in place. Lines follow the module's own line break: `\r\n` when the module has at least one line break and all of them are `\r\n`, otherwise `\n`.
+- **Adding** appends the record at the end of the module, after one blank line when the module has text; a line of only spaces counts as blank. A module whose text does not end with a line break gets one first. Several records added at once follow one another in the order given, each after one blank line, in one patch.
+- **Declarations** are added only to the root module, since only its declarations take effect (see [modules.md](modules.md), "Declarations in included modules"), such as an account with its opening Balance after it.
+- **Replacing** writes the record's canonical form over its block, the text its `span` covers.
+- **Removing** takes out the record's lines and the blank lines after it, up to the next line that is not blank. When nothing but blank lines follows the record, the blank lines before it go instead, so the module still ends with a line break after its last record.
+- **Refusals.** A function throws when the record is not of the kind it writes, or a declaration is to go outside the root module; when the record has a part the canonical form does not cover, such as a template posting, or a value it cannot read, such as an amount or a time; and when its canonical form would not read back, without parse errors, as exactly one record of the same kind with the same parts, written the same way again. What the canonical form writes its own way (see [../dsl/formatting.md](../dsl/formatting.md)) is no difference: amounts, figures, weights, ratios, periods and the commodity of a price record are compared only for being there, and a reference's default scope (`person:`, `tag:`), the order of a declaration's lines, and the spaces and quotes between a property's tokens are not compared. A parse warning, such as `parse.metadata-after-breakdown`, refuses nothing. It does not check what loading checks, such as balancing or undeclared accounts: loading the result reports those, as for any text.
+
 ## API
 
 - `parse(path, text)` reads one file's text into a module (its Raw model, with parse diagnostics). The path is used only as the `source` of its diagnostics.
@@ -167,6 +183,7 @@ Core never writes files. A function that changes a ledger's text, such as `setOp
 - `compareText(a, b)` compares two texts by Unicode code points, the order in which Core sorts text (see [../README.md](../README.md), "Conventions"). It returns a negative number, zero or a positive number as `a` comes before, is equal to or comes after `b`, the same in every locale.
 - The functions for modules and paths, `referencedSources` and `resolvePath`, are described in [modules.md](modules.md).
 - Records are looked up by anchor or ID with the query clause `ids` (see [anchors.md](anchors.md), "Looking up by ID").
+- `addRecords(ledger, { source, records })` returns the text patch that appends `records`, Raw records of any kind, in that order, to the module `source` (see "Writing records"). It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, when `records` is empty, and on anything refused.
 
 ## Examples
 
@@ -179,3 +196,12 @@ Core never writes files. A function that changes a ledger's text, such as `setOp
 | The same postings, with strict mode given when creating the ledger | The same diagnostics as `option strict account, commodity, entity` |
 | `account-root Bank asset`, then `account-root Bank liability` | `Bank` is an asset root; `declaration.duplicate` on the second declaration |
 | `commodity NTD` with `precision 0`, then `commodity NTD` with `precision 2` | Precision 0; `declaration.duplicate` on the second declaration |
+
+**Adding records**, with the root `main.hueke` being `option timezone Asia/Taipei` and `include 2026.hueke`, each line ending with a line break:
+
+| Call | Result |
+| --- | --- |
+| `addRecords(ledger, { source: "main.hueke", records })`, `records` being the account `Assets:Bank:Savings` with the properties `display-name Savings` and `primary NTD`, then a Balance of it on `2026-12-15`, `12000 NTD`, padded from `Equity:Opening` | One insertion at the end of `main.hueke`: a blank line, `account Assets:Bank:Savings`, `    display-name Savings`, `    primary NTD`, a blank line, then `2026-12-15 balance Assets:Bank:Savings 12,000 NTD pad -> Equity:Opening`, each with a line break |
+| The same with `source: "2026.hueke"` | Throws: a declaration is added only to the root module |
+| The Balance alone with `source: "2026.hueke"` | One insertion at the end of `2026.hueke` |
+| `records: []` | Throws |

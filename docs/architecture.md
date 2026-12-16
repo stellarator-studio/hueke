@@ -22,7 +22,7 @@ flowchart LR
     text[Ledger text] -- parse --> raw[Raw model]
     raw -- "load, init" --> derived["Derived model (Hueke)"]
     raw -- serialize --> text
-    derived -- "setOption: text patches" --> text
+    derived -- "setOption, addTransaction, …: text patches" --> text
     api["query, balance, register, reconcile, balanceChecks, pairedPostings, obligations, refunds, check"] --> derived
 ```
 
@@ -90,7 +90,7 @@ Each subdirectory of `srcs/` is one module. Unit tests in `tests/` mirror `srcs/
 | `srcs/engine/query/` | Ledger engine | Query filters, grouping, the account tree, `balance` and `register` with settled obligations left out, and the progress of obligations they need for that; `reconcile` |
 | `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; valuation (`valuation.ts`): `prices`, `priceAt` and `convert`, and `trades` and `holdings` once written |
 | `srcs/io/parser/` | File I/O | ANTLR grammar, hand-written lexer, error recovery, `parse` |
-| `srcs/io/format/` | File I/O | `serialize`; `setOption`; `addPrice` |
+| `srcs/io/format/` | File I/O | `serialize`; the functions that return text patches: `setOption` (`option.ts`), `addPrice` (`price.ts`), `addRecords`, `addTransaction`, `replaceTransaction`, `removeTransaction` and `addBalance` (`record.ts`), `markStatus` and `setOccurrence` (`marks.ts`) |
 | `srcs/cli/` | CLI | `main.ts` (the `hueke` binary); argument handling and loading, including following `referencedSources`; one file per subcommand; output formats |
 
 - `srcs/io/parser/generated/` is generated from `Hueke.g4` by `pnpm generate` and not committed. `prepare` (run by `pnpm install`), `typecheck`, `test` and `lint` run `generate` first.
@@ -111,14 +111,14 @@ Each document drives the code and tests listed here. When a document changes, th
 | [core/anchors.md](core/anchors.md) | `srcs/data/raw/` (anchor keys), `srcs/engine/normalize/anchors.ts`, `srcs/engine/normalize/shared.ts` and `validate.ts` (refunds), `srcs/engine/query/` (`ids`), `srcs/finance/` (`refunds`) | `tests/cases/anchors.test.ts` |
 | [core/entities.md](core/entities.md) | `srcs/data/model/`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/records.ts` | `tests/cases/entities.test.ts` |
 | [core/obligations.md](core/obligations.md) | `srcs/data/model/account.ts` (where an account stands), `srcs/engine/normalize/declarations.ts` (inheritance), `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/query/` (settled obligations), `srcs/finance/` | `tests/cases/obligations.test.ts` |
-| [core/transactions.md](core/transactions.md) | `srcs/data/model/`, `srcs/engine/normalize/records.ts`, `srcs/engine/normalize/validate.ts` | `tests/cases/transactions.test.ts` |
-| [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts`, `srcs/engine/hueke.ts` (`balanceChecks`) | `tests/cases/balance.test.ts` |
+| [core/transactions.md](core/transactions.md) | `srcs/data/model/`, `srcs/engine/normalize/records.ts`, `srcs/engine/normalize/validate.ts`, `srcs/io/format/` (writing transactions) | `tests/cases/transactions.test.ts` |
+| [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts`, `srcs/engine/hueke.ts` (`balanceChecks`), `srcs/io/format/` (`addBalance`) | `tests/cases/balance.test.ts` |
 | [core/cycles.md](core/cycles.md) | `srcs/data/model/cycle.ts` (dates, labels, closing and due dates), `srcs/engine/normalize/cycles.ts` (billing cycles, period anchors, checks), `srcs/engine/normalize/unsupported.ts` and `anchors.ts` (period anchors, `#statement:`), `srcs/finance/cycles.ts` | `tests/cases/cycles.test.ts` |
 | [core/generators.md](core/generators.md) | `srcs/data/model/`, `srcs/engine/normalize/generate.ts` (once written), `srcs/engine/normalize/shared.ts` (tolerance), `srcs/engine/normalize/records.ts` (omitted amounts), `srcs/engine/normalize/validate.ts` | `tests/cases/generators.test.ts` (once written); the tolerance in `tests/cases/group-ledgers.test.ts` |
 | [core/group-ledgers.md](core/group-ledgers.md) | `srcs/data/model/`, `srcs/engine/normalize/modules.ts`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/groups.ts`, `srcs/engine/query/pairs.ts` | `tests/cases/group-ledgers.test.ts` |
 | [core/query.md](core/query.md) | `srcs/engine/query/`, `srcs/data/time/` (predicates) | `tests/cases/query.test.ts` |
 | [core/valuation.md](core/valuation.md) | `srcs/finance/valuation.ts`, `srcs/engine/normalize/records.ts` (price records), `srcs/engine/hueke.ts` (`prices`, `price.duplicate`), `srcs/io/format/price.ts` (`addPrice`) | `tests/cases/valuation.test.ts` |
-| [core/ledger.md](core/ledger.md) | `srcs/engine/hueke.ts`, `srcs/engine/normalize/`, `srcs/data/source/` (source positions, text patches), `srcs/io/parser/` (the module's text), `srcs/data/model/order.ts` (`compareText`) | `tests/cases/ledger.test.ts` |
+| [core/ledger.md](core/ledger.md) | `srcs/engine/hueke.ts`, `srcs/engine/normalize/`, `srcs/data/source/` (source positions, text patches), `srcs/io/format/` (writing records), `srcs/io/parser/` (the module's text), `srcs/data/model/order.ts` (`compareText`) | `tests/cases/ledger.test.ts`; writing records in `tests/cases/transactions.test.ts` |
 | [core/modules.md](core/modules.md) | `srcs/engine/normalize/modules.ts`, `srcs/data/source/` (paths), `srcs/data/raw/` (`referencedSources`, including `source`) | `tests/cases/modules.test.ts`, `tests/data/source/paths.test.ts`, `tests/data/raw/include.test.ts` |
 | [core/settings.md](core/settings.md) | `srcs/data/model/` (setting values), `srcs/engine/normalize/declarations.ts`, `srcs/io/format/` (`setOption`) | `tests/cases/settings.test.ts` |
 | [core/diagnostics.md](core/diagnostics.md) | `srcs/data/source/`, `srcs/engine/normalize/unsupported.ts` | Every file in `tests/cases/` |
@@ -140,14 +140,15 @@ Each document drives the code and tests listed here. When a document changes, th
 | Export | Described in |
 | --- | --- |
 | `parse` | [core/ledger.md](core/ledger.md), "API" |
-| `Hueke` (`load`, `init`), `check`, `position`, `anchorKey`, `compareText` | [core/ledger.md](core/ledger.md), "API" |
+| `Hueke` (`load`, `init`), `check`, `position`, `anchorKey`, `compareText`, `addRecords` | [core/ledger.md](core/ledger.md), "API" |
 | `resolvePath`, `referencedSources` | [core/modules.md](core/modules.md), "API" |
 | `timeOnAxis`, `timeText` | [core/time.md](core/time.md), "API" |
 | `inAccount` | [core/accounts.md](core/accounts.md), "API" |
 | `valueText`, `formatText` | [core/commodities.md](core/commodities.md), "API" |
 | `sumValues`, `multiplyValues`, `negateValue`, `compareValues` | [core/values.md](core/values.md), "API" |
+| `addTransaction`, `replaceTransaction`, `removeTransaction`, `markStatus`, `setOccurrence` | [core/transactions.md](core/transactions.md), "API" |
 | `query`, `balance`, `register`, `periodLabel` | [core/query.md](core/query.md), "API" |
-| `reconcile`, `balanceChecks` | [core/balance.md](core/balance.md), "API" |
+| `reconcile`, `balanceChecks`, `addBalance` | [core/balance.md](core/balance.md), "API" |
 | `periods`, `periodRange` | [core/cycles.md](core/cycles.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |

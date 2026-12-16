@@ -17,6 +17,24 @@ export { serialize } from "./io/format/serialize.js";
 export { setOption } from "./io/format/option.js";
 export type * from "./io/format/price.js";
 export { addPrice } from "./io/format/price.js";
+export {
+  addBalance,
+  addRecords,
+  addTransaction,
+  removeTransaction,
+  replaceTransaction,
+  type AddBalanceOptions,
+  type AddRecordsOptions,
+  type AddTransactionOptions,
+  type RemoveTransactionOptions,
+  type ReplaceTransactionOptions,
+} from "./io/format/record.js";
+export {
+  markStatus,
+  setOccurrence,
+  type MarkStatusOptions,
+  type SetOccurrenceOptions,
+} from "./io/format/marks.js";
 export { Hueke, balanceChecks, check, type HuekeOptions } from "./engine/hueke.js";
 export {
   query,

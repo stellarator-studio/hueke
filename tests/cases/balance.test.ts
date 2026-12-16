@@ -1,6 +1,17 @@
 // docs/core/balance.md
 import { describe, expect, it } from "vitest";
-import { balanceChecks, check, Hueke, parse, query, reconcile } from "../../srcs/index.js";
+import {
+  addBalance,
+  balanceChecks,
+  check,
+  Hueke,
+  parse,
+  query,
+  reconcile,
+  type BalanceData,
+  type TextPatch,
+  type TransactionData,
+} from "../../srcs/index.js";
 import { balanceOf, codes, diagnostics, ledger, modules } from "./ledger.js";
 
 const message = (h: ReturnType<typeof ledger>, code: string): string =>
@@ -1256,5 +1267,211 @@ account Shared:trip
     const h = new Hueke();
     h.load("main.hueke", parse("main.hueke", OPENING));
     expect(() => balanceChecks(h)).toThrow();
+  });
+});
+
+describe("writing a Balance", () => {
+  /** The first example. */
+  const FIRST = `2026-10-03 "Bookstore"
+    Expenses:Other             500 NTD
+    Liabilities:CreditCard    -500 NTD
+
+2026-10-12 * "Supermarket"
+    Expenses:Groceries         2700 NTD
+    Liabilities:CreditCard    -2700 NTD
+
+2026-10-25 balance Liabilities:CreditCard -3200 NTD
+`;
+  const BALANCE: BalanceData = {
+    kind: "balance",
+    time: "2026-10-31",
+    account: "Liabilities:CreditCard",
+    amount: "-3200 NTD",
+    lines: [],
+  };
+  const applied = (h: Hueke, patch: TextPatch): string => {
+    const text = h.data.get(patch.source)?.text ?? "";
+    expect(patch.expect).toBe(text.slice(patch.start, patch.end));
+    return text.slice(0, patch.start) + patch.text + text.slice(patch.end);
+  };
+  const reload = (h: Hueke, patch: TextPatch): Hueke => {
+    const again = new Hueke();
+    again.load("main.hueke", parse("main.hueke", applied(h, patch)));
+    again.init("main.hueke");
+    return again;
+  };
+  it("appends a Balance after one blank line", () => {
+    const h = ledger(FIRST);
+    const text = h.data.get("main.hueke")?.text ?? "";
+    const patch = addBalance(h, { source: "main.hueke", balance: BALANCE });
+    expect(patch).toStrictEqual({
+      source: "main.hueke",
+      start: text.length,
+      end: text.length,
+      text: "\n2026-10-31 balance Liabilities:CreditCard -3,200 NTD\n",
+      expect: "",
+    });
+  });
+  it("appends a Balance that loads and passes", () => {
+    const h = ledger(FIRST);
+    const again = reload(h, addBalance(h, { source: "main.hueke", balance: BALANCE }));
+    expect(codes(again)).toEqual([]);
+    expect(again.balances).toHaveLength(2);
+    expect(again.balances[1]?.effective.literal).toBe("2026-10-31");
+    expect(again.balances[1]?.mode).toBe("hard");
+    expect(again.balances[1]?.amount).toEqual({ value: "-3200", commodity: "NTD" });
+  });
+  it("writes a pad with its counter-account", () => {
+    const h = ledger(FIRST);
+    const patch = addBalance(h, {
+      source: "main.hueke",
+      balance: { ...BALANCE, amount: "-3300 NTD", pad: { account: "Expenses:Other" } },
+    });
+    expect(patch.text).toBe(
+      "\n2026-10-31 balance Liabilities:CreditCard -3,300 NTD pad -> Expenses:Other\n",
+    );
+  });
+  it("writes a pad that loads and generates its transaction", () => {
+    const h = ledger(FIRST);
+    const patch = addBalance(h, {
+      source: "main.hueke",
+      balance: { ...BALANCE, amount: "-3300 NTD", pad: { account: "Expenses:Other" } },
+    });
+    const again = reload(h, patch);
+    expect(codes(again)).toEqual([]);
+    expect(again.balances[1]?.mode).toBe("pad");
+    expect(again.balances[1]?.padAccount).toBe("Expenses:Other");
+    expect(
+      generated(again).flatMap((t) => t.postings.map((p) => `${p.account} ${p.amount.value}`)),
+    ).toEqual(["Liabilities:CreditCard -100", "Expenses:Other 100"]);
+    expect(balanceOf(again, "Liabilities:CreditCard", "2026-10-31")).toBe("-3300");
+  });
+  it("refuses an amount that cannot be read", () => {
+    expect(() =>
+      addBalance(ledger(FIRST), {
+        source: "main.hueke",
+        balance: { ...BALANCE, amount: "a lot" },
+      }),
+    ).toThrow();
+  });
+  it("refuses a module the ledger does not have", () => {
+    expect(() => addBalance(ledger(FIRST), { source: "other.hueke", balance: BALANCE })).toThrow();
+  });
+  it("writes an entity and a module's own `\\r\\n`", () => {
+    const h = modules({
+      "main.hueke": "option timezone Asia/Taipei\r\nentity acme\r\n",
+    });
+    const patch = addBalance(h, {
+      source: "main.hueke",
+      balance: { ...BALANCE, account: "Bank:Checking", entity: "acme", amount: "0 NTD" },
+    });
+    expect(patch.text).toBe("\r\n2026-10-31 balance Bank:Checking @acme 0 NTD\r\n");
+    expect(reload(h, patch).balances[0]?.entity).toBe("acme");
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", FIRST));
+    expect(() => addBalance(h, { source: "main.hueke", balance: BALANCE })).toThrow();
+  });
+  it("writes an entity given with its default role, as copied from an origin, without it", () => {
+    const h = modules({
+      "main.hueke":
+        "option timezone Asia/Taipei\nentity acme\n\n2026-10-31 balance Bank:Checking @person:acme 0 NTD\n",
+    });
+    const origin = h.balances[0]?.origin;
+    expect(origin?.entity).toBe("person:acme");
+    if (origin?.entity === undefined) throw new Error("an entity expected");
+    const patch = addBalance(h, {
+      source: "main.hueke",
+      balance: {
+        kind: "balance",
+        time: "2026-11-30",
+        account: origin.account,
+        entity: origin.entity,
+        amount: origin.amount,
+        lines: [],
+      },
+    });
+    expect(patch.text).toBe("\n2026-11-30 balance Bank:Checking @acme 0 NTD\n");
+    expect(reload(h, patch).balances.map((b) => b.entity)).toEqual(["acme", "acme"]);
+  });
+  it("refuses a record that is not a Balance", () => {
+    const transaction = {
+      kind: "transaction",
+      effective: "2026-10-31",
+      refs: [],
+      tags: [],
+      lines: [],
+      postings: [],
+    } satisfies TransactionData;
+    expect(() =>
+      addBalance(ledger(FIRST), {
+        source: "main.hueke",
+        balance: transaction as unknown as BalanceData,
+      }),
+    ).toThrow(/not a/);
+  });
+  it("writes metadata and comments in place", () => {
+    const h = ledger(FIRST);
+    const patch = addBalance(h, {
+      source: "main.hueke",
+      balance: {
+        ...BALANCE,
+        trailer: { kind: "comment", text: "from the statement" },
+        lines: [
+          { kind: "note", note: { kind: "meta", key: "statement", value: "2026-10" } },
+          { kind: "note", note: { kind: "comment", text: "checked by hand" } },
+        ],
+      },
+    });
+    expect(patch.text).toBe(
+      "\n2026-10-31 balance Liabilities:CreditCard -3,200 NTD  ; from the statement\n" +
+        "    ;; statement: 2026-10\n    ; checked by hand\n",
+    );
+    const again = reload(h, patch);
+    expect(codes(again)).toEqual([]);
+    expect(again.balances[1]?.meta).toEqual({ statement: "2026-10" });
+  });
+  it("writes into an included module", () => {
+    const h = modules({
+      "main.hueke": 'option timezone Asia/Taipei\ninclude "balances.hueke"\n',
+      "balances.hueke": "2026-10-25 balance Assets:Cash 0 NTD\n",
+    });
+    const patch = addBalance(h, {
+      source: "balances.hueke",
+      balance: { ...BALANCE, account: "Assets:Cash", amount: "0 NTD" },
+    });
+    expect(patch).toMatchObject({
+      source: "balances.hueke",
+      start: 37,
+      end: 37,
+      text: "\n2026-10-31 balance Assets:Cash 0 NTD\n",
+    });
+    const again = new Hueke();
+    again.load("main.hueke", parse("main.hueke", h.data.get("main.hueke")?.text ?? ""));
+    again.load("balances.hueke", parse("balances.hueke", applied(h, patch)));
+    again.init("main.hueke");
+    expect(again.balances.map((b) => `${b.source} ${b.effective.literal}`)).toEqual([
+      "balances.hueke 2026-10-25",
+      "balances.hueke 2026-10-31",
+    ]);
+  });
+  it("refuses a group ledger's module", () => {
+    const h = modules({
+      "main.hueke": `option timezone Asia/Taipei
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+`,
+      "trip.hueke": 'module shared "Trip"\n    share @ME 1\n',
+    });
+    expect(h.data.has("trip.hueke")).toBe(true);
+    expect(() =>
+      addBalance(h, {
+        source: "trip.hueke",
+        balance: { ...BALANCE, account: "Assets:Cash", amount: "0 NTD" },
+      }),
+    ).toThrow();
   });
 });

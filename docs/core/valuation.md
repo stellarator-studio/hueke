@@ -173,8 +173,7 @@ Status: `implemented`
 
 `addPrice` gives the text patch (see [ledger.md](ledger.md), "Text patches") that adds one price record to a module of the ledger, such as a price entered by hand or one fetched by a platform, so that the platform never writes ledger text itself.
 
-- The module is one of the ledger's `modules`: the root or a module it includes, never a group ledger.
-- The record is appended at the end of the module, in canonical form (see [../dsl/formatting.md](../dsl/formatting.md)), after one blank line when the module has text. A module whose text does not end with a line break gets one first. Lines follow the module's own line break.
+- The record is added as [ledger.md](ledger.md), "Writing records", describes: to one of the ledger's `modules`, appended at the end in canonical form.
 - The unit price is written in the ledger's decimal and group marks; a value that is a fraction is written as an expression, such as `(100/3)`.
 - Metadata, when given, is written under the record, one key per line, in the order given.
 - The time is text, read as a ledger time in the ledger's default time zone: one day or one moment, such as `2026-11-27` or `2026-11-27T13:30`.
