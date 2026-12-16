@@ -106,12 +106,30 @@ export function collectDeclarations(
   }
   const kind = (k: DeclarationData["kind"]): Sourced[] =>
     declarations.filter((x) => x.d.kind === k);
-  const duplicate = (what: string, first: Sourced, at: Sourced): void => {
-    report(
-      "declaration.duplicate",
-      `${what} is declared again; the first declaration (${where(first.source, first.d.span)}) is used`,
-      at,
-    );
+  /**
+   * Reads the first declaration of each name of a kind, in order, and returns them by name; a later
+   * one of the same name is reported.
+   */
+  const firsts = (
+    k: DeclarationData["kind"],
+    read: (name: string, at: Sourced) => void,
+  ): Map<string, Sourced> => {
+    const declared = new Map<string, Sourced>();
+    for (const at of kind(k)) {
+      const [name = ""] = at.d.args;
+      const first = declared.get(name);
+      if (first) {
+        report(
+          "declaration.duplicate",
+          `${k} ${name} is declared again; the first declaration (${where(first.source, first.d.span)}) is used`,
+          at,
+        );
+        continue;
+      }
+      declared.set(name, at);
+      read(name, at);
+    }
+    return declared;
   };
 
   // ---- Roots first: the merged root of option income-expense must not name a root ----
@@ -119,17 +137,10 @@ export function collectDeclarations(
   const roots = new Map<string, AccountRoot>(
     BUILTIN_ROOTS.map(([name, type]) => [name, { name, type, builtin: true }]),
   );
-  const rootDeclared = new Map<string, Sourced>();
-  for (const at of kind("account-root")) {
-    const [name = "", type = ""] = at.d.args;
-    const first = rootDeclared.get(name);
-    if (first) {
-      duplicate(`account-root ${name}`, first, at);
-      continue;
-    }
-    rootDeclared.set(name, at);
+  firsts("account-root", (name, at) => {
+    const [, type = ""] = at.d.args;
     roots.set(name, { name, type: type as AccountType, builtin: false });
-  }
+  });
 
   // ---- Options ----
   const byName = new Map<SettingName, Sourced[]>();
@@ -238,16 +249,8 @@ export function collectDeclarations(
   // ---- Commodities and aliases ----
   // The parser has checked each precision and alias line.
   const commodities = new Map<Id, Commodity>();
-  const commodityDeclared = new Map<Id, Sourced>();
   const aliasEntries: (AliasEntry & { at: Sourced })[] = [];
-  for (const at of kind("commodity")) {
-    const [id = ""] = at.d.args;
-    const first = commodityDeclared.get(id);
-    if (first) {
-      duplicate(`commodity ${id}`, first, at);
-      continue;
-    }
-    commodityDeclared.set(id, at);
+  const commodityDeclared = firsts("commodity", (id, at) => {
     let item = false;
     let precision: number | undefined;
     const aliases: CommodityAlias[] = [];
@@ -277,7 +280,7 @@ export function collectDeclarations(
         meta: metaFrom(at.d.lines, at.d.trailer),
       }),
     );
-  }
+  });
   // Commodities above come first, so each takes what they have already inherited.
   const own = new Map(commodities);
   for (const c of byDepth(commodities.values()))
@@ -305,15 +308,7 @@ export function collectDeclarations(
 
   // ---- Accounts ----
   const accounts = new Map<Id, Account>();
-  const accountDeclared = new Map<Id, Sourced>();
-  for (const at of kind("account")) {
-    const [id = ""] = at.d.args;
-    const first = accountDeclared.get(id);
-    if (first) {
-      duplicate(`account ${id}`, first, at);
-      continue;
-    }
-    accountDeclared.set(id, at);
+  const accountDeclared = firsts("account", (id, at) => {
     const primary = property(at.d, "primary");
     const displayName = property(at.d, "display-name");
     const obligation = property(at.d, "obligation") as ObligationKind | undefined;
@@ -333,7 +328,7 @@ export function collectDeclarations(
     });
     accounts.set(id, account);
     accountSources.set(id, at.source);
-  }
+  });
 
   // An `obligation` inside an obligation account takes no effect; outer accounts come first.
   const effective = new Map<Id, Account>();
@@ -371,15 +366,7 @@ export function collectDeclarations(
 
   // ---- Entities ----
   const entities = new Map<Id, Entity>();
-  const entityDeclared = new Map<Id, Sourced>();
-  for (const at of kind("entity")) {
-    const [id = ""] = at.d.args;
-    const first = entityDeclared.get(id);
-    if (first) {
-      duplicate(`entity ${id}`, first, at);
-      continue;
-    }
-    entityDeclared.set(id, at);
+  firsts("entity", (id, at) => {
     const displayName = property(at.d, "display-name");
     const entity: Entity = {
       id,
@@ -388,7 +375,7 @@ export function collectDeclarations(
       meta: metaFrom(at.d.lines, at.d.trailer),
     };
     entities.set(id, entity);
-  }
+  });
 
   return {
     settings,

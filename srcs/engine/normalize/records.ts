@@ -88,13 +88,22 @@ function fail(
   throw new Dropped(message);
 }
 
-function guard<T>(ctx: RecordContext, data: { span?: TransactionData["span"] }, read: () => T): T {
+/** Reads one record; undefined when it is not loaded, which has been reported. */
+function loaded<T>(
+  ctx: RecordContext,
+  data: { span?: TransactionData["span"] },
+  read: () => T,
+): T | undefined {
+  const report = (code: Code, message: string): void => {
+    ctx.out.push(diagnostic(code, message, ctx.source, data.span));
+  };
   try {
     return read();
   } catch (e) {
-    if (e instanceof NumberError) fail(ctx, "parse.invalid-number", e.message, data);
-    if (e instanceof TimeError) fail(ctx, e.code, e.message, data);
-    throw e;
+    if (e instanceof NumberError) report("parse.invalid-number", e.message);
+    else if (e instanceof TimeError) report(e.code, e.message);
+    else if (!(e instanceof Dropped)) throw e;
+    return undefined;
   }
 }
 
@@ -180,15 +189,10 @@ function buildTransaction(
   id: Id,
   ctx: RecordContext,
 ): Transaction | undefined {
-  try {
-    const written: Written = [];
-    const t = guard(ctx, data, () => transaction(data, id, ctx, written));
-    noteUse(ctx, written);
-    return t;
-  } catch (e) {
-    if (e instanceof Dropped) return undefined;
-    throw e;
-  }
+  const written: Written = [];
+  const t = loaded(ctx, data, () => transaction(data, id, ctx, written));
+  if (t) noteUse(ctx, written);
+  return t;
 }
 
 function transaction(
@@ -402,86 +406,76 @@ function breakdownLine(ctx: RecordContext, line: BreakdownLine): Breakdown {
 }
 
 function buildBalance(data: BalanceData, ctx: RecordContext): Balance | undefined {
-  try {
-    return guard(ctx, data, () => {
-      const effective = parseTime(data.time, ctx.time);
-      if (!isOneDay(effective))
-        fail(ctx, "balance.invalid-effective", `a Balance is on one day, not ${data.time}`, data);
-      const accounting =
-        data.accounting === undefined ? undefined : parseTime(data.accounting, ctx.time);
-      let decimals = 0;
-      const amount = amountOf(ctx, data.amount, (d) => (decimals = d));
-      const [ref] = data.entity === undefined ? [] : referencesOf(ctx, [data.entity], data.span);
-      // On obligations, only a pad on one obligation names an entity
-      // (docs/core/balance.md, "Obligations in Balance assertions").
-      const place = obligationPlaceIn(data.account, ctx.accounts);
-      if (ref && place && !(data.pad && place.kind === "obligation"))
-        fail(
-          ctx,
-          "balance.obligation-entity",
-          `a Balance on ${data.account} asserts whole obligations and takes no entity`,
-          data,
-        );
-      const pad = data.pad?.amount === undefined ? undefined : amountOf(ctx, data.pad.amount);
-      const padPrice =
-        data.pad?.price && pad ? totalOf(ctx, data.pad.price, pad, data.span) : undefined;
-      const balance: Balance = {
-        source: ctx.source,
-        ...(data.span && { span: data.span }),
-        origin: data,
-        account: data.account,
-        ...(ref && { entity: ref.entity }),
-        effective,
-        ...(accounting && { accounting }),
-        amount,
-        mode: data.pad ? "pad" : "hard",
-        ...(pad && { pad }),
-        ...(padPrice && { padPrice }),
-        ...(data.pad?.account !== undefined && { padAccount: data.pad.account }),
-        meta: metaFrom(data.lines, data.trailer),
-      };
-      noteUse(ctx, [[amount.commodity, decimals]]);
-      return balance;
-    });
-  } catch (e) {
-    if (e instanceof Dropped) return undefined;
-    throw e;
-  }
+  return loaded(ctx, data, () => {
+    const effective = parseTime(data.time, ctx.time);
+    if (!isOneDay(effective))
+      fail(ctx, "balance.invalid-effective", `a Balance is on one day, not ${data.time}`, data);
+    const accounting =
+      data.accounting === undefined ? undefined : parseTime(data.accounting, ctx.time);
+    let decimals = 0;
+    const amount = amountOf(ctx, data.amount, (d) => (decimals = d));
+    const [ref] = data.entity === undefined ? [] : referencesOf(ctx, [data.entity], data.span);
+    // On obligations, only a pad on one obligation names an entity
+    // (docs/core/balance.md, "Obligations in Balance assertions").
+    const place = obligationPlaceIn(data.account, ctx.accounts);
+    if (ref && place && !(data.pad && place.kind === "obligation"))
+      fail(
+        ctx,
+        "balance.obligation-entity",
+        `a Balance on ${data.account} asserts whole obligations and takes no entity`,
+        data,
+      );
+    const pad = data.pad?.amount === undefined ? undefined : amountOf(ctx, data.pad.amount);
+    const padPrice =
+      data.pad?.price && pad ? totalOf(ctx, data.pad.price, pad, data.span) : undefined;
+    const balance: Balance = {
+      source: ctx.source,
+      ...(data.span && { span: data.span }),
+      origin: data,
+      account: data.account,
+      ...(ref && { entity: ref.entity }),
+      effective,
+      ...(accounting && { accounting }),
+      amount,
+      mode: data.pad ? "pad" : "hard",
+      ...(pad && { pad }),
+      ...(padPrice && { padPrice }),
+      ...(data.pad?.account !== undefined && { padAccount: data.pad.account }),
+      meta: metaFrom(data.lines, data.trailer),
+    };
+    noteUse(ctx, [[amount.commodity, decimals]]);
+    return balance;
+  });
 }
 
 /** A price record (docs/core/valuation.md, "Price records"). */
 function buildPrice(data: PriceRecordData, ctx: RecordContext): PriceRecord | undefined {
-  try {
-    return guard(ctx, data, () => {
-      const effective = parseTime(data.time, ctx.time);
-      if (!isOneDayOrMoment(effective))
-        fail(
-          ctx,
-          "price.invalid-time",
-          `a price record is at one day or one moment, not ${data.time}`,
-          data,
-        );
-      const commodity = parseCommodity(data.commodity, ctx.aliases);
-      const price = amountOf(ctx, data.amount);
-      if (price.commodity === commodity)
-        fail(ctx, "price.same-commodity", `${commodity} is priced in itself`, data);
-      if (rational(price.value).n <= 0n)
-        fail(ctx, "price.not-positive", `the price of ${commodity} must be positive`, data);
-      return {
-        source: ctx.source,
-        ...(data.span && { span: data.span }),
-        origin: data,
-        commodity,
-        quote: price.commodity,
-        unitPrice: price.value,
-        effective,
-        meta: metaFrom(data.lines, data.trailer),
-      };
-    });
-  } catch (e) {
-    if (e instanceof Dropped) return undefined;
-    throw e;
-  }
+  return loaded(ctx, data, () => {
+    const effective = parseTime(data.time, ctx.time);
+    if (!isOneDayOrMoment(effective))
+      fail(
+        ctx,
+        "price.invalid-time",
+        `a price record is at one day or one moment, not ${data.time}`,
+        data,
+      );
+    const commodity = parseCommodity(data.commodity, ctx.aliases);
+    const price = amountOf(ctx, data.amount);
+    if (price.commodity === commodity)
+      fail(ctx, "price.same-commodity", `${commodity} is priced in itself`, data);
+    if (rational(price.value).n <= 0n)
+      fail(ctx, "price.not-positive", `the price of ${commodity} must be positive`, data);
+    return {
+      source: ctx.source,
+      ...(data.span && { span: data.span }),
+      origin: data,
+      commodity,
+      quote: price.commodity,
+      unitPrice: price.value,
+      effective,
+      meta: metaFrom(data.lines, data.trailer),
+    };
+  });
 }
 
 /** The records of a ledger or a group ledger, in module order. */

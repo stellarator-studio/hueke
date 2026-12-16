@@ -6,7 +6,8 @@ import type { Hueke } from "../hueke.js";
 import { inAccount, isPnl } from "../../data/model/account.js";
 import { compareText } from "../../data/model/order.js";
 import type { Amount, Id, Posting } from "../../data/model/types.js";
-import { add, decimal, rational, ZERO, type Rational } from "../../data/values/decimal.js";
+import type { Rational } from "../../data/values/decimal.js";
+import { addTo, amountsOf } from "../normalize/shared.js";
 
 export interface AccountTreeRow {
   readonly account: Id; // as shown: under the merged root for income and expense accounts
@@ -79,21 +80,6 @@ export function compareAccounts(a: Id, b: Id): number {
 function ancestors(account: Id): Id[] {
   const parts = account.split(":");
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join(":"));
-}
-
-/** Adds an amount to running totals by commodity. */
-export function addTo(totals: Map<Id, Rational>, amount: Amount): Map<Id, Rational> {
-  return totals.set(
-    amount.commodity,
-    add(totals.get(amount.commodity) ?? ZERO, rational(amount.value)),
-  );
-}
-
-/** Running totals as amounts, one per commodity, sorted by commodity. */
-export function amountsOf(totals: ReadonlyMap<Id, Rational>): Amount[] {
-  return [...totals]
-    .sort(([a], [b]) => compareText(a, b))
-    .map(([commodity, total]) => ({ value: decimal(total), commodity }));
 }
 
 /** One total per commodity, sorted by commodity. */

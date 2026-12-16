@@ -15,8 +15,8 @@ import { anchorKey } from "../../data/raw/anchor.js";
 import { eachDate, isPlainDate, timeInput, weekLabel } from "../../data/time/time.js";
 import type { Rational } from "../../data/values/decimal.js";
 import type { Hueke } from "../hueke.js";
+import { addTo, amountsOf } from "../normalize/shared.js";
 import type { TimeClause } from "./query.js";
-import { addTo, amountsOf } from "./tree.js";
 
 export type GroupKey =
   | "account"
