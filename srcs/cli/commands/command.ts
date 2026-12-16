@@ -6,29 +6,49 @@ import type { CliIO } from "../io.js";
 import { UsageError } from "../io.js";
 import type { Format } from "../output.js";
 
-export interface Options {
+/** Every option of the command line, as `parseArgs` takes them. */
+export const OPTIONS = {
+  root: { type: "string" },
+  file: { type: "string" },
+  strict: { type: "boolean" },
+  format: { type: "string" },
+  at: { type: "string" },
+  period: { type: "string" },
+  overlaps: { type: "string" },
+  covers: { type: "string" },
+  axis: { type: "string" },
+  status: { type: "string" },
+  involves: { type: "string" },
+  planned: { type: "boolean" },
+  cancelled: { type: "boolean" },
+  id: { type: "string" },
+  who: { type: "string" },
+  tag: { type: "string" },
+  primary: { type: "string" },
+  breakdown: { type: "string" },
+  all: { type: "boolean" },
+  name: { type: "boolean" },
+  pairs: { type: "boolean" },
+  depth: { type: "string" },
+  balance: { type: "boolean" },
+  statement: { type: "string" },
+  overdue: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+/** The options every command takes; `run` reads them, and `Options` shows only the format. */
+const COMMON_OPTIONS = ["root", "file", "strict", "format", "help"] as const;
+export const COMMON: ReadonlySet<string> = new Set(COMMON_OPTIONS);
+
+type Values = {
+  readonly [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean"
+    ? boolean
+    : string;
+};
+
+/** What a command reads: the format, and the options of its own that are written. */
+export interface Options extends Omit<Values, (typeof COMMON_OPTIONS)[number]> {
   readonly format: Format;
-  readonly at?: string;
-  readonly period?: string;
-  readonly overlaps?: string;
-  readonly covers?: string;
-  readonly axis?: string;
-  readonly status?: string;
-  readonly involves?: string;
-  readonly planned?: boolean;
-  readonly cancelled?: boolean;
-  readonly id?: string;
-  readonly who?: string;
-  readonly tag?: string;
-  readonly primary?: string;
-  readonly breakdown?: string;
-  readonly all?: boolean;
-  readonly name?: boolean;
-  readonly pairs?: boolean;
-  readonly depth?: string;
-  readonly balance?: boolean;
-  readonly statement?: string;
-  readonly overdue?: boolean;
 }
 
 export interface Command {
