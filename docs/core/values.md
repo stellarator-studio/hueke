@@ -1,6 +1,6 @@
 # Values
 
-An **amount** is an exact decimal value in one commodity (see [commodities.md](commodities.md)). Core never converts between commodities by itself; the only links between commodities are the prices and costs written on postings. This document covers amounts, how numbers are read, arithmetic in amounts and on values, and prices and costs.
+An **amount** is an exact decimal value in one commodity (see [commodities.md](commodities.md)). Core never converts between commodities by itself; the only links between commodities are the prices and costs written on postings, and price records (see [valuation.md](valuation.md), "Price records"). This document covers amounts, how numbers are read, arithmetic in amounts and on values, and prices and costs.
 
 ## Features
 

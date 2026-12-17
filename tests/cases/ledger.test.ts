@@ -16,10 +16,6 @@ describe("unsupported syntax", () => {
       "paid-by",
       '2026-10-12 "x"\n    Expenses:Food  2 NTD\n        paid-by @NAT\n    Assets:Cash\n',
     ],
-    [
-      "a statement cycle",
-      "account Liabilities:Card\n    statement\n        from 2026-01-25\n        every 1 month\n",
-    ],
     ["an entity type", "entity NAT\n    type person\n"],
     ["share", '2026-10-12 "x"\n    share @NAT @AMY\n    Expenses:Food  2 NTD\n    Assets:Cash\n'],
     [
@@ -46,7 +42,6 @@ describe("unsupported syntax", () => {
   });
   it.each([
     ["installment", "#installment:phone"],
-    ["statement", "#statement:card"],
     ["fulfills", "#fulfills:order"],
     ["rule", "#rule:tax"],
   ])("a tag with the scope %s does not load its transaction", (_, tag) => {
@@ -63,11 +58,32 @@ describe("unsupported syntax", () => {
   it.each([
     ["on a header's anchor", '2026-10-13 * %rent/2026-11 "Rent"\n'],
     ["on a tag", '2026-10-13 * "Trip" #trip/2026-10\n'],
-    ["on a scoped tag", '2026-10-13 * "Card" #statement:card/n3\n'],
+    ["on a refund tag", '2026-10-13 * "Card" #refund:card/n3\n'],
   ])("a period %s does not load the transaction", (_, header) => {
     const h = ledger(`${header}    Expenses:Food  300 NTD\n    Assets:Cash\n\n${LUNCH}`);
     expect(codes(h)).toEqual(["syntax.unsupported"]);
     expect(h.transactions).toHaveLength(1);
+  });
+  it("a period on a billing cycle's anchor is supported", () => {
+    const h = ledger(
+      "account Liabilities:Card %card\n    statement\n        from 2026-01-25\n        every 1 month\n\n" +
+        '2026-10-25 %card/2026-10 "October statement"\n\n' +
+        '2026-10-26 * "Card payment" #statement:card/2026-10\n    Liabilities:Card  300 NTD\n    Assets:Cash\n\n' +
+        LUNCH,
+    );
+    expect(codes(h)).toEqual([]);
+    expect(h.transactions).toHaveLength(3);
+  });
+  it("a statement tag with no period is a wrong target, and its transaction loads", () => {
+    for (const text of [
+      `2026-10-13 * "Dinner" #statement:card\n    Expenses:Food  300 NTD\n    Assets:Cash\n`,
+      `2026-10-13 * "Dinner"\n    Expenses:Food  300 NTD  #statement:card\n    Assets:Cash\n`,
+    ]) {
+      const h = ledger(`${text}\n${LUNCH}`);
+      expect(codes(h)).toEqual(["tag.wrong-target"]);
+      expect(h.transactions).toHaveLength(2);
+      expect(balanceOf(h, "Assets:Cash", "2026-10-31")).toBe("-480");
+    }
   });
   it("names what is not supported", () => {
     const h = ledger('schedule %rent "Rent"\n');
@@ -379,7 +395,7 @@ describe("IDs", () => {
     Expenses:Food
     Assets:Cash
 
-2026-10-02 * "Card payment" #statement:card
+2026-10-02 * "Card payment" #installment:card
     Liabilities:Card     900 NTD
     Bank:Checking       -900 NTD
 

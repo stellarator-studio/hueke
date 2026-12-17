@@ -1,6 +1,6 @@
 # Balance assertions and reconciliation
 
-A **Balance assertion** states the balance an account should have at a point. A `hard` Balance only checks it; a `pad` Balance makes the account reach it by generating a transaction. Together with each posting's status, Balances make up reconciliation, and the **reconciliation view** shows one account as a statement. This document covers both kinds of Balance, how pads are expanded, Balances limited to one entity, Balances on obligations, what each Balance's check found, and the view.
+A **Balance assertion** states the balance an account should have at a point. A `hard` Balance only checks it; a `pad` Balance makes the account reach it by generating a transaction. Together with each posting's status, Balances make up reconciliation, and the **reconciliation view** shows one account as a statement. This document covers both kinds of Balance, how pads are expanded, Balances limited to one entity, Balances on obligations, what each Balance's check found, the view, and the text patch that writes a Balance.
 
 ## Features
 
@@ -15,6 +15,8 @@ A **Balance assertion** states the balance an account should have at a point. A 
 | Shared accounts in Balance assertions | `implemented` |
 | Balance checks | `implemented` |
 | Reconciliation view | `implemented` |
+| Statements in the reconciliation view | `implemented` |
+| Writing a Balance | `implemented` |
 
 ## Concepts
 
@@ -62,6 +64,7 @@ Reconciliation has no record of its own. It is made of three things:
 | `uncleared` | The IDs of the account's postings in the view's commodity with status `none` up to `until`. |
 | `asserted` | The amount of the Balance at `until` in the view's commodity, if one sits there; of the first in source position when several do. |
 | `difference` | Recorded minus asserted: `closing − asserted`, when there is an assertion. |
+| `period`, `due`, `checked`, `progress`, `overdue` | Only for an account with a billing cycle: the statement's period, due date, whether it is checked, its progress and whether it is overdue (see [cycles.md](cycles.md), "Concepts"). |
 
 ## Behavior
 
@@ -164,10 +167,30 @@ The view is a statement for one commodity: opening balance, plus the period's po
 - It always uses the effective axis, and counts only `occurred` postings.
 - `uncleared` covers the whole ledger up to `at`, because postings left unchecked in earlier periods carry over.
 
+### Statements in the reconciliation view
+
+Status: `implemented`
+
+An account with a billing cycle is reconciled one statement at a time (see [cycles.md](cycles.md)).
+
+- Each view is one period in one commodity. Its range is the statement's range, `(previous actual closing date, actual closing date]`, not the span since the latest Balance; the first period starts at the beginning of the ledger.
+- The views are those of the periods whose range starts on or before `at`, by period number and then by commodity. A commodity has a view in a period when the account has a posting in it up to the end of that period's range or `at`, whichever is earlier, or a Balance asserts it there.
+- `asserted` and `difference` come from a Balance at the actual closing date, as for any view.
+- `period`, `due`, `checked`, `progress` and `overdue` follow [cycles.md](cycles.md), "Statement status", judged at `at`. For the period not closed yet, the range ends at its actual closing date even when that is after `at`, and only postings up to `at` count.
+- `uncleared` still covers the whole ledger up to `at`.
+
+### Writing a Balance
+
+Status: `implemented`
+
+`addBalance` gives the text patch that adds one Balance to a module of the ledger, such as the balance a statement shows or one that settles an obligation, so that the platform never writes ledger text itself. The Balance is given and added as [ledger.md](ledger.md), "Writing records", describes: as a Raw Balance, appended at the end of the module in canonical form.
+
 ## API
 
 - `reconcile(ledger, { account, at })` returns the account's reconciliation views, one per commodity, `at` being a time (see [time.md](time.md), "Times given to the API"). The list is empty when the account has nothing in any commodity up to `at`. It throws before initialization, and when `at` is rejected.
+- For an account with a billing cycle, `reconcile(ledger, { account, at, statement?, overdue? })` returns one view per period and commodity (see "Statements in the reconciliation view"). `statement` is a period label, such as `2026-10` or `2026-10/2`, or a period number, such as `n10`, and keeps that period only; `overdue: true` keeps only overdue statements. A label the cycle does not have gives an empty list. On an account without a billing cycle, `statement` and `overdue` throw.
 - Balances themselves are in the ledger's `balances`; their failures come from `check` (see [ledger.md](ledger.md)).
+- `addBalance(ledger, { source, balance })` returns the text patch that appends `balance`, a Raw Balance, to the module `source` (see "Writing a Balance"). It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
 - `balanceChecks(ledger)` returns each Balance's check, one per Balance, in the order of the ledger's `balances` (see "Balance checks"). It throws before initialization.
 
 ## Examples
@@ -287,3 +310,12 @@ USD has precision 2, so a Balance passes within 0.005 USD:
 | The same, and `2026-10-31 balance Bank:Checking 51200 NTD` | No diagnostics: the Balance without an entity sees the generated posting. `reconcile` at 2026-10-31 has `asserted` 51200 NTD, from that Balance only |
 | `2026-10-31 balance Bank:Checking @acme 50000 NTD` alone | `reconcile` at 2026-11-30 has no `asserted`, and its period starts at the beginning of the ledger: a Balance with an entity does not start one. With `2026-10-31 balance Bank:Checking 51300 NTD` instead, `after` is 2026-10-31 and `opening` 51300 NTD |
 | `2026-10-31 balance Bank:Checking @payee:shop 300 NTD` | `name.unknown-role`, and the Balance asserts every posting: `balance.mismatch`, recorded 51300 NTD |
+
+**Writing a Balance**
+
+| Call, on the first example | Result |
+| --- | --- |
+| `addBalance(ledger, { source: "main.hueke", balance: { kind: "balance", time: "2026-10-31", account: "Liabilities:CreditCard", amount: "-3200 NTD", lines: [] } })` | One insertion at the end of `main.hueke`: a blank line, then `2026-10-31 balance Liabilities:CreditCard -3,200 NTD` and a line break |
+| The same with `pad: { account: "Expenses:Other" }` and `amount: "-3300 NTD"` | `2026-10-31 balance Liabilities:CreditCard -3,300 NTD pad -> Expenses:Other` |
+| The same with `amount: "a lot"` | Throws: the amount cannot be read |
+| The same with `source: "other.hueke"`, a module the ledger does not have | Throws |

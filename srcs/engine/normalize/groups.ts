@@ -44,7 +44,6 @@ import {
   type NumberFormat,
   type ParsedNumber,
 } from "../../data/values/number.js";
-import { compareText } from "../../data/model/order.js";
 import { compareTime, isOneDayOrMoment } from "../../data/time/time.js";
 import type { TimeValue } from "../../data/time/types.js";
 import { inAccount, isPnl } from "../../data/model/account.js";
@@ -57,7 +56,7 @@ import {
 } from "./declarations.js";
 import type { Referenced } from "./modules.js";
 import { buildRecords, type RecordContext } from "./records.js";
-import { weightOf, withinHalfUnit } from "./shared.js";
+import { addTo, amountsOf, weightOf, withinHalfUnit } from "./shared.js";
 
 /** What reading a group transaction's postings needs. */
 interface Sharing {
@@ -233,7 +232,7 @@ function groupTransactions(
     source: ref.path,
     format: declared.settings,
     aliases: declared.aliases,
-    time: { timezone: declared.settings.timezone, weekStart: declared.settings.weekStart },
+    time: declared.settings,
     roots: declared.roots,
     accounts: declared.accounts,
     defines,
@@ -348,12 +347,8 @@ function groupRow(g: Group, t: Transaction, converted: ReadonlySet<Id>): GroupRo
 /** Amounts added up per commodity, by commodity code, leaving out those adding up to zero. */
 function amounts(list: readonly Amount[]): Amount[] {
   const totals = new Map<Id, Rational>();
-  for (const a of list)
-    totals.set(a.commodity, add(totals.get(a.commodity) ?? ZERO, rational(a.value)));
-  return [...totals]
-    .filter(([, v]) => !isZero(v))
-    .sort(([a], [b]) => compareText(a, b))
-    .map(([commodity, v]) => ({ value: decimal(v), commodity }));
+  for (const a of list) addTo(totals, a);
+  return amountsOf(totals).filter((a) => !isZero(rational(a.value)));
 }
 
 /**
@@ -552,23 +547,17 @@ function convert(
   if (!isOneDayOrMoment(balanceTime))
     for (const [i, p] of postings.entries())
       if (i === 0 || compareTime(p.effective, balanceTime) > 0) balanceTime = p.effective;
-  const rest = new Map<Id, Rational>();
-  for (const p of postings) {
-    const w = weightOf(p);
-    rest.set(w.commodity, sub(rest.get(w.commodity) ?? ZERO, rational(w.value)));
-  }
-  for (const [commodity, value] of [...rest].sort(([a], [b]) => compareText(a, b)))
-    if (!isZero(value))
-      postings.push(
-        posting(postings.length + 1, {
-          account: g.account,
-          amount: { value: decimal(value), commodity },
-          effective: times?.shared.get(commodity) ?? balanceTime,
-          tags,
-          refs: [],
-          meta: {},
-        }),
-      );
+  for (const { value, commodity } of amounts(postings.map(weightOf)))
+    postings.push(
+      posting(postings.length + 1, {
+        account: g.account,
+        amount: { value: decimal(neg(rational(value))), commodity },
+        effective: times?.shared.get(commodity) ?? balanceTime,
+        tags,
+        refs: [],
+        meta: {},
+      }),
+    );
 
   return {
     id,
@@ -780,16 +769,11 @@ function checkPayment(
   const priced = new Map<Id, number>();
   for (const l of money) {
     const a = mapAmount(g, weightOf(l));
-    owner.set(a.commodity, add(owner.get(a.commodity) ?? ZERO, rational(a.value)));
+    addTo(owner, a);
     if (l.price || l.cost) priced.set(a.commodity, (priced.get(a.commodity) ?? 0) + 1);
   }
   const paid = new Map<Id, Rational>();
-  for (const p of payment.postings)
-    if (inAccount(p.account, g.account))
-      paid.set(
-        p.amount.commodity,
-        add(paid.get(p.amount.commodity) ?? ZERO, rational(p.amount.value)),
-      );
+  for (const p of payment.postings) if (inAccount(p.account, g.account)) addTo(paid, p.amount);
   const commodities = [...new Set([...owner.keys(), ...paid.keys()])];
   const off = commodities.filter(
     (c) =>

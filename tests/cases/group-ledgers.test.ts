@@ -372,6 +372,11 @@ account-root Other shared
       Array(4).fill("trips/tokyo.hueke"),
     );
   });
+  it("rejects a price record", () => {
+    const h = trip(OPEN, `${GROUP}\n2026-10-15 price JPY 0.21 NTD\n`);
+    expect(codes(h)).toEqual(["module.forbidden-record"]);
+    expect(h.prices).toEqual([]);
+  });
   it("must start with exactly one module declaration", () => {
     const late = trip(OPEN, `option timezone UTC\n${GROUP}`);
     expect(codes(late)).toEqual(["module.missing-declaration"]);

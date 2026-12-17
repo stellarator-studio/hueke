@@ -63,7 +63,7 @@ export function validate(input: ValidationInput): Diagnostic[] {
   for (const t of transactions) {
     if (!t.origin) continue; // generated records balance by construction
     const source = t.source;
-    unbalanced(t, commodities, source, out);
+    unbalanced(t, commodities, out);
     for (const p of t.postings) {
       const c = commodities.get(p.amount.commodity);
       // Only amounts as written are checked: a filled-in amount has no digits written.
@@ -90,8 +90,7 @@ export function validate(input: ValidationInput): Diagnostic[] {
     }
   }
 
-  for (const g of input.groups)
-    for (const t of g.transactions) unbalanced(t, g.commodities, t.source, out);
+  for (const g of input.groups) for (const t of g.transactions) unbalanced(t, g.commodities, out);
 
   itemBalances(transactions, commodities, out);
   hardBalances(input, out);
@@ -103,7 +102,6 @@ export function validate(input: ValidationInput): Diagnostic[] {
 function unbalanced(
   t: Transaction,
   commodities: ReadonlyMap<Id, Commodity>,
-  source: SourcePath,
   out: Diagnostic[],
 ): void {
   if (t.postings.length === 0) return;
@@ -127,7 +125,7 @@ function unbalanced(
       diagnostic(
         "txn.unbalanced",
         `the postings do not balance: ${off.join(", ")}`,
-        source,
+        t.source,
         t.span,
       ),
     );

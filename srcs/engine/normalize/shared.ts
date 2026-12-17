@@ -10,6 +10,7 @@ import type {
   Transaction,
 } from "../../data/model/types.js";
 import { inAccount, obligationPlaceIn } from "../../data/model/account.js";
+import { compareText } from "../../data/model/order.js";
 import type { ItemData, Note } from "../../data/raw/model.js";
 import type { SourcePath } from "../../data/source/source.js";
 import { matches } from "../../data/time/time.js";
@@ -58,6 +59,21 @@ export function weightOf(p: { amount: Amount; price?: Amount; cost?: Amount }): 
     value: decimal(rational(p.amount.value).n < 0n ? neg(value) : value),
     commodity: basis.commodity,
   };
+}
+
+/** Adds an amount to running totals by commodity. */
+export function addTo(totals: Map<Id, Rational>, amount: Amount): Map<Id, Rational> {
+  return totals.set(
+    amount.commodity,
+    add(totals.get(amount.commodity) ?? ZERO, rational(amount.value)),
+  );
+}
+
+/** Running totals as amounts, one per commodity, sorted by commodity. */
+export function amountsOf(totals: ReadonlyMap<Id, Rational>): Amount[] {
+  return [...totals]
+    .sort(([a], [b]) => compareText(a, b))
+    .map(([commodity, total]) => ({ value: decimal(total), commodity }));
 }
 
 export const show = (r: Rational, commodity: Id): string => `${decimal(r)} ${commodity}`;

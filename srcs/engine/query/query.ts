@@ -126,7 +126,9 @@ export class Query implements Iterable<Transaction> {
   }
 
   *[Symbol.iterator](): Iterator<Transaction> {
-    for (const { transaction } of evaluate(this).hits) yield transaction;
+    const { hueke, axis, hits } = evaluate(this);
+    inTimeOrder(hits, (h) => transactionTime(h.transaction, axis), sourceOrder(hueke));
+    for (const { transaction } of hits) yield transaction;
   }
 
   /** The postings that matched, ordered on the query's axis. */
@@ -172,9 +174,8 @@ export class Query implements Iterable<Transaction> {
 
   #time(predicate: Predicate, t: TimeInput): Query {
     const { hueke, state } = inner(this);
-    const { timezone, weekStart } = hueke.settings;
     return this.#with({
-      times: [...state.times, { predicate, time: timeInput(t, { timezone, weekStart }) }],
+      times: [...state.times, { predicate, time: timeInput(t, hueke.settings) }],
     });
   }
 }
@@ -238,7 +239,8 @@ export function periodReport(q: Query): Query {
 
 /**
  * A transaction matches when one of its postings, or its empty posting, meets every clause
- * (docs/core/query.md, "Matched postings").
+ * (docs/core/query.md, "Matched postings"). The hits are in the ledger's order; what lists them
+ * sorts them on the axis.
  */
 function evaluate(q: Query): {
   hueke: Hueke;
@@ -280,8 +282,6 @@ function evaluate(q: Query): {
     const hit = t.postings.filter((p) => postingMatches(s, t, p, axis, read));
     if (hit.length > 0) hits.push({ transaction: t, postings: hit });
   }
-  const order = sourceOrder(hueke);
-  inTimeOrder(hits, (h) => transactionTime(h.transaction, axis), order);
   return { hueke, axis, state: s, hits, read };
 }
 

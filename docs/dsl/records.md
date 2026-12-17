@@ -1,6 +1,6 @@
 # Records and declarations
 
-Each record and declaration is written as a fixed sequence of parts. This document gives that sequence for time values, amounts, transaction headers, postings, breakdowns, Balance assertions, declarations, `include`, splits and split tables, rules, and group ledgers with their shared accounts.
+Each record and declaration is written as a fixed sequence of parts. This document gives that sequence for time values, amounts, transaction headers, postings, breakdowns, Balance assertions, price records, declarations, `include`, splits and split tables, rules, and group ledgers with their shared accounts.
 
 ## Features
 
@@ -12,9 +12,11 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | Postings | `implemented` |
 | Breakdowns | `implemented` |
 | Balance assertions | `implemented` |
+| Price records | `implemented` |
 | Declarations | `implemented` |
 | `include` | `implemented` |
 | Account restrictions | `specified` |
+| Billing cycles | `implemented` |
 | Splits | `specified` |
 | Split tables | `specified` |
 | Rules | `specified` |
@@ -34,7 +36,7 @@ Status: `implemented`
 
 | Written | Form |
 | --- | --- |
-| `2026`, `2026-10`, `2026-W45`, `2026-10-11` | A date: a year, a month, a week or a day |
+| `2026`, `2026-Q4`, `2026-10`, `2026-W45`, `2026-10-11` | A date: a year, a quarter, a month, a week or a day |
 | `2026-10-11T14:30` | A date with a time of day, to the minute |
 | `2026-11-01T01:30-04:00` | A time of day followed by its UTC offset |
 | `<point>[Asia/Tokyo]` | A point followed by a time zone in brackets |
@@ -145,6 +147,25 @@ Status: `implemented`
 2026-10-20 balance Assets:Receivable:lunch-1011 0 NTD pad -50 NTD -> Expenses:Discount
 ```
 
+### Price records
+
+Status: `implemented`
+
+```text
+<time> price <commodity> <amount>
+```
+
+- The time is one day or one moment; an accounting time after `=` is `parse.syntax`. What a price record means is in [../core/valuation.md](../core/valuation.md), "Price records".
+- `<commodity>` is the priced commodity, written as a code or an alias; `<amount>` is the unit price, in the quote commodity, written as any amount (see "Amounts").
+- A price record takes metadata but no tags, anchors or references; any of them is `parse.syntax`.
+
+```hueke
+2026-11-27 price USD 32.1 NTD
+2026-11-27T13:30 price AAPL 175.20 USD
+    ;; source: rate.bot.com.tw
+2025-03-29 price JPY 0.2135 TWD
+```
+
 ### Declarations
 
 Status: `implemented`
@@ -154,7 +175,7 @@ Status: `implemented`
 | Setting | `option <name> <value>`; the value runs to the end of the line | None |
 | Account root | `account-root <name> <type>` | None |
 | Commodity | `commodity <code>` | `display-name <text>`, `item` (no value), `precision <whole number>`, `format <template>`, `alias <text> prefix` or `alias <text> suffix` (may repeat), metadata |
-| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
+| Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; `statement` (see "Billing cycles"); for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
 | Entity | `entity <id>` | `display-name <text>`, metadata; `type` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax") |
 | Include | `include <path>`; the path is one token | None |
 | Rule [specified] | `rule %<id> ["description"]` | See "Rules" |
@@ -226,6 +247,36 @@ account Liabilities:OldCard
 - `allow` and `deny` take commodity codes or aliases, separated by `,`, with optional spaces around it; an empty list or an empty item is `parse.syntax`.
 - `active` takes one time value (see "Time values"): an interval, open at one end or not, such as `2026-01-01..` or `..2025-12`, or a single time, such as `2026`. An interval open at both ends, `..`, is `parse.syntax`.
 - What they mean is described in [../core/accounts.md](../core/accounts.md), "Allowed commodities" and "Active periods".
+
+### Billing cycles
+
+Status: `implemented`
+
+```hueke
+account Liabilities:CreditCard %card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        due +16 days
+        override 2027-01 close 2027-02-02
+
+2026-10-25 %card/2026-10 "October statement"
+    ;; document: statements/card-2026-10.pdf
+
+2026-11-05 * "Card payment" #statement:card/2026-10
+    Liabilities:CreditCard    3200 NTD
+    Bank:Checking            -3200 NTD
+```
+
+- `statement` stands under an account and takes no value; `statement` with a value is `parse.syntax`. The lines after it that are its properties belong to it: `from`, `every`, `count`, `until`, `due` and `override` (see [lexical.md](lexical.md), "Ownership").
+- `from` and `until` take a date. `every` takes a whole number from 1 and a unit: `day`, `week`, `month`, `quarter` or `year`, singular or plural (`every 2 weeks`). `count` takes a whole number from 1. Numbers here are written without marks.
+- `due` is `due +<n> days`, n a whole number from 0 (`day` is accepted too), or `due next-month <day>`, the day from 1 to 31.
+- `override <selector> <parameter> <value>`: the selector is a period label, such as `2026-10` or `2026-10/2`, or `n` and a period number, or two labels or two numbers joined by `..`; a range mixing them is `parse.syntax`; as periods are written after an anchor (see [README.md](README.md), "Reserved syntax"); the parameter is `close`, followed by a date, or `due`, followed by a `due` value.
+- `from`, `every` and `override` may repeat: each `from` starts a segment, and the `every` after it belongs to it. An `every` before the first `from`, or a second `every` in one segment, is `parse.syntax`. `count`, `until` and `due` are written once (`parse.duplicate-property`).
+- `follows` and `skip` under `statement` are `parse.unexpected-property`.
+- Any other value that does not fit, such as `every 0 months`, `every 1 fortnight` or `due 16 days`, is `parse.syntax`; a date that names no day is `parse.invalid-time`. The declaration is not loaded.
+- A closing transaction is written with the period after the header's `%anchor`, and a payment names its statement with `#statement:<anchor>/<period>`, on the header or a posting. What they mean is described in [../core/cycles.md](../core/cycles.md).
 
 ### Splits
 

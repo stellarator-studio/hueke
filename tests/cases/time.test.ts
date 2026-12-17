@@ -23,6 +23,7 @@ const at = (time: string): ReturnType<typeof ledger> => ledger(LUNCH(time));
 describe("time values", () => {
   it.each([
     ["2026", "year", "2026-01-01", "2026-12-31"],
+    ["2026-Q4", "quarter", "2026-10-01", "2026-12-31"],
     ["2026-10", "month", "2026-10-01", "2026-10-31"],
     ["2026-W05", "week", "2026-01-26", "2026-02-01"],
     ["2026-10-12", "day", "2026-10-12", "2026-10-12"],
@@ -42,6 +43,8 @@ describe("time values", () => {
     ["2026-10-12T25:00"],
     ["2026-W00"],
     ["2026-W54"],
+    ["2026-Q0"],
+    ["2026-Q5"],
     ["2026-10-12[Mars/Base]"],
     ["2026-10-14..2026-10-12"],
     ["2026-10-12[+08]"],
@@ -205,6 +208,20 @@ describe("an accounting time that is an interval", () => {
     expect(descriptions(insurance().until("2027-06-29"))).toEqual([]);
     expect(descriptions(insurance().until("2027-06-30"))).toEqual(["Yearly insurance premium"]);
     expect(descriptions(insurance().until("2027-06"))).toEqual(["Yearly insurance premium"]);
+  });
+  it("a quarter in a query is the days it covers", () => {
+    const q = ledger(`
+2026-10-15=2026-Q4 * "Quarterly fee"
+    Expenses:Housing     600 NTD
+    Bank:Checking       -600 NTD
+`);
+    expect(codes(q)).toEqual([]);
+    expect(pnl(q, "2026-Q4")).toEqual(["Expenses:Housing 600 NTD"]);
+    expect(pnl(q, "2026-12")).toEqual(["Expenses:Housing 600 NTD"]);
+    expect(pnl(q, "2027-Q1")).toEqual([]);
+    expect(descriptions(insurance().within("2026-Q4"))).toEqual([]);
+    expect(descriptions(insurance().overlaps("2026-Q4"))).toEqual(["Yearly insurance premium"]);
+    expect(descriptions(insurance().until("2027-Q2"))).toEqual(["Yearly insurance premium"]);
   });
   it("exactly one month", () => {
     const h = ledger(`
@@ -539,7 +556,7 @@ describe("times given to the API", () => {
     ["2026-10-12[Mars/Base]", "parse.invalid-time"],
     ["2026-W53", "time.nonexistent-week"],
     ["2026-10-12+08:00", "parse.invalid-time"],
-    ["2026-Q4", "parse.invalid-time"],
+    ["2026-Q5", "parse.invalid-time"],
     ["2026-11-01T01:30[America/New_York]", "time.ambiguous-local-time"],
     ["2026-10-12T09:00+09:00", "time.offset-mismatch"],
   ])("rejects %s", (text, code) => {

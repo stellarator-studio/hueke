@@ -1,6 +1,12 @@
 import { Temporal } from "temporal-polyfill";
 import { describe, expect, it, vi } from "vitest";
-import { parseTime, TimeError, type TimeContext } from "../../../srcs/data/time/time.js";
+import {
+  addDays,
+  addMonths,
+  parseTime,
+  TimeError,
+  type TimeContext,
+} from "../../../srcs/data/time/time.js";
 
 const UTC: TimeContext = { timezone: "UTC", weekStart: "monday" };
 const TAIPEI: TimeContext = { timezone: "Asia/Taipei", weekStart: "monday" };
@@ -47,6 +53,7 @@ describe("reading the same text again", () => {
     ["2026", TAIPEI],
     ["2026-10", TAIPEI],
     ["2026-W05", TAIPEI],
+    ["2026-Q4", TAIPEI],
     ["2026-10-12", TAIPEI],
     ["2026-10-12T09:30", TAIPEI],
     ["2026-10-12T09:30+08:00", TAIPEI],
@@ -64,6 +71,8 @@ describe("reading the same text again", () => {
     ["2026-10-12[Mars/Base]", TAIPEI, "parse.invalid-time"],
     ["2026-10-14..2026-10-12", TAIPEI, "parse.invalid-time"],
     ["2026-W53", TAIPEI, "time.nonexistent-week"],
+    ["2026-Q5", TAIPEI, "parse.invalid-time"],
+    ["2026-Q0", TAIPEI, "parse.invalid-time"],
     ["2026-03-08T02:30", NEW_YORK, "time.nonexistent-local-time"],
     ["2026-11-01T01:30", NEW_YORK, "time.ambiguous-local-time"],
     ["2026-10-12T09:00+08:00[Asia/Tokyo]", TAIPEI, "time.offset-mismatch"],
@@ -224,6 +233,8 @@ describe("whole days, weeks, months and years", () => {
     ["2026-11", "month", "2026-11-01T04:00Z", "2026-12-01T05:00Z", "2026-11-01", "2026-11-30"],
     ["2026", "year", "2026-01-01T05:00Z", "2027-01-01T05:00Z", "2026-01-01", "2026-12-31"],
     ["2026-W10", "week", "2026-03-02T05:00Z", "2026-03-09T04:00Z", "2026-03-02", "2026-03-08"],
+    ["2026-Q1", "quarter", "2026-01-01T05:00Z", "2026-04-01T04:00Z", "2026-01-01", "2026-03-31"],
+    ["2026-Q4", "quarter", "2026-10-01T04:00Z", "2027-01-01T05:00Z", "2026-10-01", "2026-12-31"],
   ])("%s in New York is a %s across its offsets", (text, precision, start, end, first, last) => {
     expect(parseTime(text, NEW_YORK)).toEqual({
       literal: text,
@@ -410,5 +421,26 @@ describe("a day whose last minutes occur twice", () => {
     expect(timesFirst["2010-11-06T23:30"]).toBe("time.ambiguous-local-time");
     expect(timesFirst["2010-11-06T12:00"]).toMatchObject({ start: "2010-11-06T15:00Z" });
     expect(timesFirst["2010-11-06T23:30-04:00"]).toMatchObject({ start: "2010-11-07T03:30Z" });
+  });
+});
+
+describe("calendar arithmetic on local dates", () => {
+  it("adds months, giving a day the month does not have its last day", () => {
+    expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addMonths("2028-01-31", 1)).toBe("2028-02-29");
+    expect(addMonths("2026-01-31", 2)).toBe("2026-03-31");
+    expect(addMonths("2026-11-30", 3)).toBe("2027-02-28");
+    expect(addMonths("2026-12-25", 1)).toBe("2027-01-25");
+    expect(addMonths("2028-02-29", 12)).toBe("2029-02-28");
+    expect(addMonths("2026-10-25", 0)).toBe("2026-10-25");
+    expect(addMonths("2026-01-25", -1)).toBe("2025-12-25");
+    expect(addMonths("2026-03-31", -1)).toBe("2026-02-28");
+    expect(addMonths("2026-01-15", 120)).toBe("2036-01-15");
+  });
+  it("adds days across months and years", () => {
+    expect(addDays("2026-10-25", 16)).toBe("2026-11-10");
+    expect(addDays("2026-12-25", 16)).toBe("2027-01-10");
+    expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
   });
 });

@@ -17,9 +17,10 @@ file          : (dateLine | declLine | splitLine | paidByLine | propertyLine | b
 // property loops) and no end-of-line predicate (re-evaluated at every decision).
 
 // ---- Top-level lines: date ----
-dateLine      : timeSpec (balanceTail | (STAR | BANG | HASH | ANCHOR | STRING | ENTITY | PRIMARY | TAG)*) ;   // order is checked by the builder
+dateLine      : timeSpec (balanceTail | priceTail | (STAR | BANG | HASH | ANCHOR | STRING | ENTITY | PRIMARY | TAG)*) ;   // order is checked by the builder
 balanceTail   : KW_BALANCE WORD ENTITY? amount padClause? ;
 padClause     : KW_PAD (amount price?)? (ARROW WORD)? ;
+priceTail     : KW_PRICE (WORD | NUMWORD | keyword) amount ;
 
 // ---- Top-level lines: declarations ----
 declLine      : KW_OPTION (~NL)*                                 # optionDecl
@@ -55,7 +56,7 @@ propKeyword   : KW_ITEM | KW_PRECISION | KW_ALIAS | KW_FORMAT | KW_ACTIVE | KW_O
               | KW_FROM | KW_EVERY | KW_COUNT | KW_UNTIL | KW_FOLLOWS | KW_SKIP | KW_DUE | KW_OVERRIDE
               | KW_PRINCIPAL | KW_METHOD | KW_RATE | KW_PERIODIC_RATE | KW_FIRST_PERIOD | KW_ROUNDING
               | KW_ABSORB | KW_FEE | KW_SHARE | KW_INTO | KW_CAP | KW_MINIMUM | KW_CAP_GROUP | KW_FIXED ;
-keyword       : propKeyword | KW_SPLIT | KW_PAID_BY | KW_BALANCE | KW_PAD
+keyword       : propKeyword | KW_SPLIT | KW_PAID_BY | KW_BALANCE | KW_PAD | KW_PRICE
               | KW_OPTION | KW_ACCOUNT_ROOT | KW_COMMODITY | KW_ACCOUNT | KW_ENTITY
               | KW_SCHEDULE | KW_INSTALLMENT | KW_RULE | KW_MODULE | KW_INCLUDE ;
 
@@ -80,6 +81,7 @@ KW_MODULE       : 'module' ;
 KW_INCLUDE      : 'include' ;
 KW_BALANCE      : 'balance' ;
 KW_PAD          : 'pad' ;
+KW_PRICE        : 'price' ;
 KW_ITEM         : 'item' ;
 KW_PRECISION    : 'precision' ;
 KW_ALIAS        : 'alias' ;

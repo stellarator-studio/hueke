@@ -12,7 +12,7 @@ import { includedPath, sourceLine, sourcePath } from "../../data/raw/include.js"
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { DECLARATIONS } from "./declarations.js";
 import type { SourcedItem } from "./shared.js";
-import { isSupported, supported } from "./unsupported.js";
+import { billingAnchors, isSupported, supported } from "./unsupported.js";
 
 /** A group ledger that a shared account refers to. */
 export interface Referenced {
@@ -39,6 +39,8 @@ export interface Modules {
   readonly groups: Referenced[];
   /** The root's `module` declaration, when the root is a group ledger on its own. */
   readonly standalone?: DeclarationData;
+  /** The anchors of the billing cycles the root declares; a period may follow them. */
+  readonly billing: ReadonlySet<string>;
 }
 
 /** The ledger rooted at `root`; the root must be loaded. */
@@ -51,11 +53,14 @@ export function collectModules(
   if (!rootModule) throw new Error(`${root} is not loaded`);
   const [first] = rootModule.items;
   const standalone = first?.kind === "module" ? first : undefined;
+  // Only the root's declarations take effect, so only its billing cycles take periods.
+  const billing = standalone ? new Set<string>() : billingAnchors(rootModule.items);
   const result: Modules = {
     ledger: [],
     items: [],
     parsed: [],
     groups: [],
+    billing,
     ...(standalone && { standalone }),
   };
 
@@ -89,7 +94,9 @@ export function collectModules(
     // Only the root reaches here with a `module` declaration: an included module with one is
     // not visited. A root that starts with one holds only what a group ledger may hold.
     const own = path === root && standalone !== undefined;
-    const records = own ? groupLedgerItems(module, path, out) : supported(module.items, path, out);
+    const records = own
+      ? groupLedgerItems(module, path, out)
+      : supported(module.items, path, out, false, billing);
     for (const { item, dropped } of records) {
       if (item.kind === "module") {
         out.push(
@@ -263,6 +270,7 @@ function allowedItems(items: readonly ItemData[], path: SourcePath, out: Diagnos
 function forbidden(item: ItemData): string | undefined {
   if (item.kind === "transaction") return undefined;
   if (item.kind === "balance") return "a Balance";
+  if (item.kind === "price") return "a price record";
   if (!DECLARATIONS.has(item.kind)) return `a ${item.kind} line`;
   if (item.kind === "account-root" && item.args[1] === "shared") return "a shared account";
   if (item.kind === "account")

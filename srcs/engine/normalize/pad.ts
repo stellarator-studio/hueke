@@ -152,7 +152,6 @@ export function expandPads(
     }
   }
 
-  const generated: Transaction[] = [];
   const result: { balance: Balance; transaction: Transaction }[] = [];
   // The pads generated so far count toward the balances after them.
   const index = indexPostings(transactions);
@@ -204,9 +203,8 @@ export function expandPads(
       b,
       padAccount,
       { value: decimal(diff), commodity },
-      generated.length + 1,
+      result.length + 1,
     );
-    generated.push(transaction);
     indexPostings([transaction], index);
     result.push({ balance: b, transaction });
   }

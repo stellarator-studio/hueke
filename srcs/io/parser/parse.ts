@@ -15,6 +15,7 @@ import {
 } from "antlr4ng";
 import {
   BalanceTailContext,
+  PriceTailContext,
   BreakdownLineContext,
   DateLineContext,
   DeclLineContext,
@@ -67,6 +68,7 @@ import type {
   PostingChild,
   PostingData,
   PriceData,
+  PriceRecordData,
   PropertyLine,
   SplitLine,
   SplitMemberData,
@@ -133,6 +135,7 @@ const RULE_SEGMENT = ["rate", "fixed", "rounding"];
 const TAKES_META = new Set<string>([
   "transaction",
   "balance",
+  "price",
   "commodity",
   "account",
   "entity",
@@ -240,12 +243,16 @@ interface Block {
   span: { start: number; end: number };
   lines: ItemChild[];
   postings?: PostingData[];
-  posting?: { data: PostingData; lines: PostingChild[]; span: { start: number; end: number } };
-  statement?: { children: ItemChild[]; span: { start: number; end: number } };
+  posting?: { lines: PostingChild[]; span: { start: number; end: number } };
+  statement?: {
+    children: ItemChild[];
+    span: { start: number; end: number };
+    seen: Set<string>;
+    /** Whether the current segment has its `every`; undefined before the first `from`. */
+    every?: boolean;
+  };
   /** Keys seen in the record; for a rule, segment keys only since the last `active`. */
   seen: Set<string>;
-  hasItem: boolean;
-  hasPrecision: boolean;
 }
 
 class Builder {
@@ -320,7 +327,7 @@ class Builder {
     }
     if (errors) {
       // A header whose order is wrong reads as an extra token to the grammar; report the order.
-      if (ctx instanceof DateLineContext && !ctx.balanceTail()) {
+      if (ctx instanceof DateLineContext && !ctx.balanceTail() && !ctx.priceTail()) {
         try {
           const toks = this.lineTokensOf(ctx);
           this.header(toks.slice(this.afterTime(toks)));
@@ -385,10 +392,15 @@ class Builder {
         this.metadataAfterBreakdown(span);
       block.posting.lines.push(line);
       block.posting.span.end = span.end;
-    } else if (block.statement) {
+    } else if (block.statement && note.kind !== "meta") {
       block.statement.children.push(line);
       block.statement.span.end = span.end;
-    } else block.lines.push(line);
+    } else {
+      // `statement` takes no metadata: metadata after it is the account's, and ends it
+      // (docs/dsl/lexical.md, "Ownership").
+      delete block.statement;
+      block.lines.push(line);
+    }
     block.span.end = span.end;
   }
 
@@ -418,10 +430,15 @@ class Builder {
     let postings: PostingData[] | undefined;
     if (ctx instanceof DateLineContext) {
       const balance = ctx.balanceTail();
+      const price = ctx.priceTail();
       if (balance) {
         // A balance takes only notes; the parser never puts a property under it.
         const notes: NoteLine[] = [];
         item = this.balance(ctx, balance, span, trailer, notes);
+        lines = notes;
+      } else if (price) {
+        const notes: NoteLine[] = [];
+        item = this.priceRecord(ctx, price, span, trailer, notes);
         lines = notes;
       } else {
         postings = [];
@@ -438,8 +455,6 @@ class Builder {
       lines,
       ...(postings && { postings }),
       seen: new Set(),
-      hasItem: false,
-      hasPrecision: false,
     };
   }
 
@@ -507,6 +522,32 @@ class Builder {
           ...(padAccount && { account: this.text(padAccount.symbol) }),
         },
       }),
+      lines,
+    };
+  }
+
+  private priceRecord(
+    ctx: DateLineContext,
+    p: PriceTailContext,
+    span: SourceSpan,
+    trailer: Note | undefined,
+    lines: NoteLine[],
+  ): PriceRecordData {
+    const { time, accounting } = this.dateTime(ctx);
+    if (accounting !== undefined)
+      throw new BlockError("parse.syntax", "a price record has one time, without `=`");
+    const [, commodityToken] = this.lineTokensOf(p);
+    if (!commodityToken) throw new BlockError("parse.syntax", "price needs a commodity");
+    const commodity = this.text(commodityToken);
+    // A code or an alias, written alone.
+    identifier(commodityError(commodity) && aliasError(commodity));
+    return {
+      kind: "price",
+      span,
+      ...(trailer && { trailer }),
+      time,
+      commodity,
+      amount: this.amountText(this.ctxText(p.amount())),
       lines,
     };
   }
@@ -686,7 +727,7 @@ class Builder {
       const lines: PostingChild[] = [];
       const posting = this.posting(ctx, span, trailer, lines, TEMPLATE.has(block.kind));
       block.postings.push(posting);
-      block.posting = { data: posting, lines, span };
+      block.posting = { lines, span };
       delete block.statement;
       extend(span.end);
       return;
@@ -736,6 +777,7 @@ class Builder {
       value: this.propertyValue(toks),
     };
     if (block.kind === "account" && block.statement && STATEMENT.includes(key)) {
+      statementProperty(block.statement, line);
       block.statement.children.push(line);
       block.statement.span.end = span.end;
       extend(span.end);
@@ -753,9 +795,7 @@ class Builder {
       throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
     block.seen.add(key);
     if (block.kind === "commodity") {
-      if (key === "item") block.hasItem = true;
-      if (key === "precision") block.hasPrecision = true;
-      if (block.hasItem && block.hasPrecision)
+      if (block.seen.has("item") && block.seen.has("precision"))
         throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
       if (key === "precision" && !/^\d+$/.test(line.value))
         throw new BlockError("parse.syntax", `precision must be a whole number: "${line.value}"`);
@@ -807,9 +847,10 @@ class Builder {
       identifier(accountError(line.value));
     }
     if (key === "statement") {
+      if (line.value !== "") throw new BlockError("parse.syntax", "statement takes no value");
       const children: ItemChild[] = [];
       block.lines.push({ ...line, children });
-      block.statement = { children, span };
+      block.statement = { children, span, seen: new Set() };
     } else {
       delete block.statement;
       block.lines.push(line);
@@ -1195,14 +1236,15 @@ function anchorName(name: string): string {
   return name;
 }
 
-/** A label (`2026`, `2026-11`, `2026-11-05`, `2026-W45`, `2026-Q4`) or a period number (`n3`). */
+/** A label, a month and a place in it (`2026-11`, `2026-11/2`), or a period number (`n3`). */
 function period(text: string): string {
   if (text === "") throw new BlockError("parse.syntax", "an anchor's period cannot be empty");
-  if (/^n[1-9]\d*$/.test(text) || /^\d{4}-Q[1-4]$/.test(text)) return text;
-  if (!/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}))?$/.test(text))
+  if (/^n[1-9]\d*$/.test(text)) return text;
+  const month = /^(\d{4}-\d{2})(?:\/[1-9]\d*)?$/.exec(text)?.[1];
+  if (month === undefined)
     throw new BlockError("parse.syntax", `"${text}" is not a period label or a period number`);
-  // A label shaped like a time is checked as one: `2026-13` is an invalid time wherever it stands.
-  const error = timeTextError(text, false);
+  // The month is checked as a time: `2026-13` is an invalid time wherever it stands.
+  const error = timeTextError(month, false);
   if (error) throw new BlockError("parse.invalid-time", error);
   return text;
 }
@@ -1304,4 +1346,83 @@ function mapping(value: string): void {
     identifier(accountError(from));
     identifier(accountError(to));
   }
+}
+
+// ---- Billing cycles (docs/dsl/records.md, "Billing cycles") ----
+
+const UNITS = /^([1-9]\d*) (day|week|month|quarter|year)s?$/;
+const DUE = /^(?:\+(\d+) days?|next-month ([1-9]|[12]\d|3[01]))$/;
+
+/** Checks one property under `statement`, in the order written. */
+function statementProperty(
+  statement: { seen: Set<string>; every?: boolean },
+  line: PropertyLine,
+): void {
+  const { key } = line;
+  // Tokens are separated by any run of spaces and tabs (docs/dsl/lexical.md, "Whitespace").
+  const value = tokensOf(line.value);
+  if (key === "follows" || key === "skip")
+    throw new BlockError("parse.unexpected-property", `statement does not take "${key}"`);
+  if (key === "from") {
+    statement.every = false;
+    date(value, "from");
+    return;
+  }
+  if (key === "every") {
+    if (statement.every !== false)
+      throw new BlockError(
+        "parse.syntax",
+        statement.every === undefined
+          ? "every comes after a from"
+          : "a segment has one every; start another with from",
+      );
+    statement.every = true;
+    if (!UNITS.test(value))
+      throw new BlockError("parse.syntax", `every takes a whole number and a unit: "${value}"`);
+    return;
+  }
+  if (key === "override") {
+    override(value);
+    return;
+  }
+  if (statement.seen.has(key))
+    throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
+  statement.seen.add(key);
+  if (key === "count" && !/^[1-9]\d*$/.test(value))
+    throw new BlockError("parse.syntax", `count takes a whole number from 1: "${value}"`);
+  if (key === "until") date(value, "until");
+  if (key === "due" && !DUE.test(value))
+    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
+}
+
+/** The tokens of a value, joined by single spaces. */
+function tokensOf(text: string): string {
+  return text.trim().split(/\s+/).join(" ");
+}
+
+/** A local date: `2026-01-25`. */
+function date(text: string, what: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text))
+    throw new BlockError("parse.syntax", `${what} takes a date: "${text}"`);
+  const error = timeTextError(text, false);
+  if (error) throw new BlockError("parse.invalid-time", error);
+}
+
+/** `override <selector> close <date>` or `override <selector> due <due>`. */
+function override(text: string): void {
+  const m = /^(\S+) (close|due) (.+)$/.exec(text);
+  if (!m?.[1] || !m[3])
+    throw new BlockError(
+      "parse.syntax",
+      `override takes periods, close or due, and a value: "${text}"`,
+    );
+  const ends = m[1].split("..");
+  if (ends.length > 2 || ends.some((e) => e === ""))
+    throw new BlockError("parse.syntax", `"${m[1]}" is not a period or a range of periods`);
+  const kinds = ends.map((e) => (period(e).startsWith("n") ? "n" : "label"));
+  if (kinds.length === 2 && kinds[0] !== kinds[1])
+    throw new BlockError("parse.syntax", `"${m[1]}" mixes a label and a period number`);
+  if (m[2] === "close") date(m[3], "close");
+  else if (!DUE.test(m[3]))
+    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${m[3]}"`);
 }

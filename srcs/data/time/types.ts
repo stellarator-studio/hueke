@@ -1,7 +1,7 @@
 // Time values and axes (docs/core/time.md).
 
 /** `time` is a time of day, written to the minute. */
-export type Precision = "year" | "month" | "week" | "day" | "time";
+export type Precision = "year" | "quarter" | "month" | "week" | "day" | "time";
 
 export interface TimeValue {
   readonly literal: string; // as written, e.g. "2026-12"

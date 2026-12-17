@@ -5,6 +5,7 @@ import {
   serialize,
   type Hueke,
   type ItemData,
+  type PriceRecord,
   type TransactionData,
 } from "../../srcs/index.js";
 import { ledger, modules, SHARED } from "./ledger.js";
@@ -609,7 +610,7 @@ account Shared:trip
     expect(canonical(FORMATTED)).toEqual([FORMATTED]);
   });
   it("throws on a tag with a reserved scope or a period, and on a header anchor's period", () => {
-    const text = `2026-10-12 "Card" #statement:card
+    const text = `2026-10-12 "Phone" #installment:phone
     Expenses:Food  2 NTD
     Assets:Cash
 2026-10-12 "Trip" #trip/2026-10
@@ -623,6 +624,138 @@ account Shared:trip
     const all = records(h, text);
     expect(all).toHaveLength(3);
     for (const r of all) expect(() => serialize(h, r)).toThrow("cannot serialize");
+  });
+});
+
+describe("billing cycles", () => {
+  const CARD = `account Liabilities:CreditCard %card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        due +16 days
+`;
+  it("writes the lines under statement in canonical order", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        override 2027-01 close 2027-02-02
+        due +16 days
+        from   2026-07-27
+        every 1 month
+        until 2027-12-31
+        override n1..n3 due next-month 5
+        count   24
+        from 2026-01-25
+        every 1 month
+    primary NTD
+    display-name Credit card
+`;
+    const FORMATTED = `account Liabilities:CreditCard %card
+    display-name Credit card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        from 2026-07-27
+        every 1 month
+        count 24
+        until 2027-12-31
+        due +16 days
+        override 2027-01 close 2027-02-02
+        override n1..n3 due next-month 5
+`;
+    expect(canonical(text)).toEqual([FORMATTED]);
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+  });
+  it("keeps the account's metadata after the statement as the account's", () => {
+    const FORMATTED = `${CARD}    ;; note: Main card
+`;
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+    // However deep it is written, metadata is never the statement's.
+    expect(canonical(`${CARD}        ;; note: Main card\n`)).toEqual([FORMATTED]);
+    const h = ledger(FORMATTED);
+    expect(h.accounts.find((a) => a.id === "Liabilities:CreditCard")?.meta).toEqual({
+      note: "Main card",
+    });
+  });
+  it("writes the tokens of every, due and override with single spaces", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every  2   months
+        due\t+16  days
+        override  n1  close   2026-01-26
+`;
+    expect(canonical(text)).toEqual([
+      `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 2 months
+        due +16 days
+        override n1 close 2026-01-26
+`,
+    ]);
+  });
+  it("writes period anchors and statement tags with the label, not the number", () => {
+    const text = `${CARD}
+2026-10-25 %card/n10 "October statement"
+
+2026-11-05 * "Card payment" #statement:card/n10
+    Liabilities:CreditCard  2000 NTD  #statement:card/n11
+    Bank:Checking          -2000 NTD
+`;
+    const written = canonical(text);
+    expect(written.slice(1)).toEqual([
+      '2026-10-25 %card/2026-10 "October statement"\n',
+      '2026-11-05 * "Card payment" #statement:card/2026-10\n' +
+        "    Liabilities:CreditCard  2,000 NTD #statement:card/2026-11\n" +
+        "    Bank:Checking          -2,000 NTD\n",
+    ]);
+    expect(canonical(written.join("\n")).slice(1)).toEqual(written.slice(1));
+  });
+  it("writes a later period of a month with its place, and the first without one", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 1 month
+        from 2026-03-04
+        every 1 week
+
+2026-03-04 %card/2026-03/1 "First"
+
+2026-03-11 %card/n4 "Second" #statement:card/2026-03/1
+
+2026-03-18 %card/2026-03/3 "Third" #statement:card/n4
+`;
+    const written = canonical(text).slice(1);
+    expect(written).toEqual([
+      '2026-03-04 %card/2026-03 "First"\n',
+      '2026-03-11 %card/2026-03/2 "Second" #statement:card/2026-03\n',
+      '2026-03-18 %card/2026-03/3 "Third" #statement:card/2026-03/2\n',
+    ]);
+  });
+  it("keeps a period label as it is", () => {
+    const text = `${CARD}\n2026-10-25 %card/2026-10 "October statement"\n`;
+    expect(canonical(text)[1]).toBe('2026-10-25 %card/2026-10 "October statement"\n');
+  });
+  it("throws for a period on an anchor that is not a billing cycle's", () => {
+    const text = `account Assets:Wallet %wallet
+${CARD}
+2026-10-25 %wallet/2026-10 "Wallet"
+
+2026-10-26 "Trip" #trip/2026-10
+    Expenses:Food  2 NTD
+    Assets:Cash
+`;
+    const h = ledger(text, { prelude: PRELUDE });
+    const [, , wallet, trip] = records(h, text);
+    for (const r of [wallet, trip]) expect(() => r && serialize(h, r)).toThrow("cannot serialize");
+  });
+  it("keeps a period the cycle does not have as written", () => {
+    for (const period of ["2025-12", "2025-12/2", "n99999999"]) {
+      const text = `${CARD}\n2025-12-25 %card/${period} "Old statement"\n`;
+      expect(canonical(text)[1]).toBe(`2025-12-25 %card/${period} "Old statement"\n`);
+    }
   });
 });
 
@@ -781,5 +914,33 @@ describe("commodity forms", () => {
     Assets:Broker     1,000 TWSE:0050 @ 190 NTD
     Bank:Checking  -190,000 NTD
 `);
+  });
+});
+
+describe("price records", () => {
+  it("are written with single spaces, the commodity as its code", () => {
+    expect(
+      canonical(
+        "2026-10-15   price   NT$  0.0312 USD   ; from the bank\n    ;; source: rate.bot.com.tw\n",
+      ),
+    ).toEqual([
+      "2026-10-15 price NTD 0.0312 USD  ; from the bank\n    ;; source: rate.bot.com.tw\n",
+    ]);
+  });
+  it("write the ledger's marks and keep an expression", () => {
+    const prelude = `${PRELUDE}option decimal-mark ,\noption group-mark .\n`;
+    expect(
+      canonical("2026-10-15 price AAPL 1234,5 NTD\n2026-10-16 price AAPL (1000/3) NTD\n", prelude),
+    ).toEqual(["2026-10-15 price AAPL 1.234,5 NTD\n", "2026-10-16 price AAPL (1000/3) NTD\n"]);
+  });
+  it("reach a fixed point with the same meaning", () => {
+    const text = "2026-10-15T13:30 price AAPL 175.20 USD\n";
+    const h = ledger(text);
+    const [record] = records(h, text);
+    const once = record ? serialize(h, record) : "";
+    expect(once).toBe(text);
+    const again = ledger(once);
+    const placeless = ({ span, origin, ...rest }: PriceRecord) => rest;
+    expect(again.prices.map(placeless)).toEqual(h.prices.map(placeless));
   });
 });

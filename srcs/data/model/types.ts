@@ -2,7 +2,13 @@
 // expansion are applied; system-generated records exist only here. Each record points back to the
 // Raw record it came from through `origin`.
 
-import type { AnchorRef, BalanceData, PostingData, TransactionData } from "../raw/model.js";
+import type {
+  AnchorRef,
+  BalanceData,
+  PostingData,
+  PriceRecordData,
+  TransactionData,
+} from "../raw/model.js";
 import type { SourcePath, SourceSpan } from "../source/source.js";
 import type { TimeValue, Weekday } from "../time/types.js";
 import type { Amount, Decimal, Id } from "../values/types.js";
@@ -65,7 +71,57 @@ export interface Account {
   readonly padAccount?: Id;
   /** Only on a shared account declared with `source` and `self`. */
   readonly shared?: SharedAccount;
+  /** The billing cycle, on an account with an anchor (docs/core/cycles.md, "Billing cycles"). */
+  readonly statement?: BillingCycle;
   readonly meta: Metadata;
+}
+
+// ---------- Cycles (docs/core/cycles.md) ----------
+
+export type CycleUnit = "day" | "week" | "month" | "quarter" | "year";
+
+/** One segment of a cycle: a start date and a step. */
+export interface CycleSegment {
+  readonly from: string; // a local date, YYYY-MM-DD
+  readonly every: { readonly n: number; readonly unit: CycleUnit };
+}
+
+/** A billing cycle's `due`: days after the closing date, or a day of the next month. */
+export type Due =
+  | { readonly kind: "days"; readonly days: number }
+  | { readonly kind: "next-month"; readonly day: number };
+
+/** An override line: the periods it selects, from and to inclusive, and one parameter. */
+export interface CycleOverride {
+  readonly from: string; // a label or `n<number>`, as written
+  readonly to?: string;
+  readonly param: "close" | "due";
+  readonly close?: string; // a local date, for `close`
+  readonly due?: Due; // for `due`
+  readonly span?: SourceSpan;
+}
+
+export interface Cycle {
+  readonly segments: readonly CycleSegment[]; // sorted by `from`
+  readonly count?: number;
+  readonly until?: string; // a local date
+  readonly overrides: readonly CycleOverride[]; // in source order; unknown periods left out
+}
+
+export interface BillingCycle {
+  readonly cycle: Cycle;
+  readonly due?: Due; // absent when not written: statements have no due date
+}
+
+/** One period of a cycle (docs/core/cycles.md, "Concepts"). */
+export interface Period {
+  readonly cycle: string; // the anchor of the record the cycle belongs to
+  readonly n: number;
+  readonly label: string;
+  readonly nominal: string; // a local date
+  readonly date: string; // the actual date: for a billing cycle, the closing date
+  readonly realization: "planned" | "fulfilled";
+  readonly transaction?: Id;
 }
 
 /** What a shared account refers to (docs/core/group-ledgers.md, "Concepts"). */
@@ -207,6 +263,18 @@ export interface Balance {
   readonly pad?: Amount; // written padding on the asserted account
   readonly padPrice?: Amount; // total
   readonly padAccount?: Id;
+  readonly meta: Metadata;
+}
+
+/** A price record: one unit of `commodity` is worth `unitPrice` of `quote` (docs/core/valuation.md). */
+export interface PriceRecord {
+  readonly source: SourcePath;
+  readonly span?: SourceSpan;
+  readonly origin?: PriceRecordData;
+  readonly commodity: Id;
+  readonly quote: Id;
+  readonly unitPrice: Decimal; // positive
+  readonly effective: TimeValue; // one day or one moment
   readonly meta: Metadata;
 }
 
