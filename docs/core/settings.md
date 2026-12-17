@@ -10,6 +10,10 @@ A **ledger setting** is written as `option <name> <value>` in the root module an
 | Errors in settings | `implemented` |
 | Changing settings | `implemented` |
 
+## Concepts
+
+A setting has a **name**, written after `option`, and a **field**, its name in the ledger's `settings`. A setting that is not written, or does not take effect, has its **default**.
+
 ## Behavior
 
 ### Settings
@@ -21,12 +25,11 @@ Status: `implemented`
 | `timezone` | `timezone` | An IANA name | The `timezone` given when creating the ledger, else UTC | [time.md](time.md), "Default time zone" |
 | `pad-account` | `padAccount` | An account name, kept as written; it is not checked when read | None | [balance.md](balance.md), "`pad` assertions" |
 | `week-start` | `weekStart` | `monday` … `sunday` | `monday` | [time.md](time.md), "Weeks" |
-| `strict` | `strict` | Comma-separated kinds: `account`, `commodity`, `entity`; spaces around the commas are allowed. An empty value or an empty kind (`account,`) is `option.invalid-value` | None | [ledger.md](ledger.md), "Declarations and strict mode" |
-| `income-expense` | `incomeExpenseRoot` | `on` or `on <name>`, such as `on Flow`; the name starts with a letter and contains no whitespace, `:`, `;`, `"` or `,`. Any other value is `option.invalid-value` | Off. The field holds the merged root's name, and is absent when off | [accounts.md](accounts.md), "Combined income and expense" |
+| `strict` | `strict` | Comma-separated kinds: `account`, `commodity`, `entity`; spaces around the commas are allowed, empty kinds (`account,`) are not. A kind written twice counts once | None | [ledger.md](ledger.md), "Declarations and strict mode" |
+| `income-expense` | `incomeExpenseRoot` | `on` or `on <name>`, such as `on Flow`; the name starts with a letter and contains no whitespace, `:`, `;`, `"` or `,` | Off. The field holds the merged root's name, and is absent when off | [accounts.md](accounts.md), "Combined income and expense" |
 | `decimal-mark` | `decimalMark` | `.` or `,` | `.`; `,` when `group-mark` is `.` (see "Errors in settings") | [values.md](values.md), "Numbers as written" |
 | `group-mark` | `groupMark` | `,`, `.`, `'` or `none` (no group mark) | `,`; `.` when `decimal-mark` is `,` (see "Errors in settings") | [values.md](values.md), "Numbers as written" |
 
-- The field is the setting's name in the ledger's `settings`.
 - The value runs to the end of the line (see [../dsl/records.md](../dsl/records.md), "Declarations").
 
 ### Errors in settings
@@ -36,14 +39,15 @@ Status: `implemented`
 - An unknown setting is `option.unknown`; the line is ignored.
 - A setting written more than once in the root module is `option.duplicate`, reported on each writing after the first. **Every** writing of it is ignored in favor of the default, so the result never depends on order.
 - An invalid value is `option.invalid-value`; the default is used.
-- When only one of `decimal-mark` and `group-mark` takes effect, because the other is not written, or is invalid or written twice, the other's default changes so that the two differ (see the table). When both are written with the same mark, that is `option.invalid-number-format`, reported on `decimal-mark`; both fall back to `.` and `,`.
+- When only one of `decimal-mark` and `group-mark` takes effect, because the other is not written, or is invalid or written twice, the other's default changes so that the two differ. When both are written with the same mark, that is `option.invalid-number-format`, reported on `decimal-mark`; both fall back to `.` and `,`.
 - A merged income and expense root whose name is already taken is `option.invalid-root` (see [accounts.md](accounts.md), "Combined income and expense").
+- In a referenced module, the referring ledger's value takes the place of the default (see [modules.md](modules.md), "Referenced modules").
 
 ### Changing settings
 
 Status: `implemented`
 
-A platform changes a setting by asking Core for text patches to the root module and applying them (see [ledger.md](ledger.md), "Text patches"). Only the root module changes: settings written in included modules take no effect and are left as written.
+A platform changes a setting by asking Core for text patches to the root module and applying them (see [ledger.md](ledger.md), "Text patches"). Only the root module changes; settings written in included modules are left as written.
 
 - The value is given as it would be written after the setting's name, such as `account, entity` for `strict` or `on Flow` for `income-expense`, and is written as given.
 
@@ -59,8 +63,8 @@ A platform changes a setting by asking Core for text patches to the root module 
 - These are refused with an exception, and no patch is returned:
   - a name that is not a setting, which would be `option.unknown`;
   - a value that would be `option.invalid-value`;
-  - a value that is empty, contains `;`, or starts or ends with a space, or has whitespace other than spaces, such as a line break or a tab. A setting's value is the rest of its line, trimmed (see [../dsl/lexical.md](../dsl/lexical.md), "Strings and values"), and `setOption` writes a value on one line, unquoted.
-- A value that is valid on its own but not in this ledger is written, and is reported by `check` once the changed module is loaded again: an `income-expense` name already taken (`option.invalid-root`), a `decimal-mark` equal to the `group-mark` (`option.invalid-number-format`), or a `pad-account` that names an unknown account.
+  - a value that could not be read back as given: one that is empty, starts with `"`, contains `;`, starts or ends with a space, or has whitespace other than spaces, such as a line break or a tab (see [../dsl/lexical.md](../dsl/lexical.md), "Strings and values").
+- A value that is valid on its own but not in this ledger is written, and is reported by `check` once the changed module is loaded again: an `income-expense` name already taken (`option.invalid-root`), or a `decimal-mark` equal to the `group-mark` (`option.invalid-number-format`). A `pad-account` is never checked (see "Settings").
 
 ## API
 

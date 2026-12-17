@@ -13,7 +13,7 @@ A ledger may span several files. Each file is one **module**, identified by a **
 
 ## Concepts
 
-A **module** is the Raw model of one file. The ledger is initialized from one **root** module; the modules it includes, directly or not, join it. A **referenced module** starts with a `module` declaration; it does not join the ledger, and is reached only through a record that refers to it, such as a shared account's `source` (see "Referenced modules").
+A **module** is the Raw model of one file. The ledger is initialized from one **root** module; the modules it includes, directly or not, join it. A **referenced module** starts with a `module` declaration and does not join the ledger (see "Referenced modules").
 
 **Logical paths** (the paths modules are loaded under)
 
@@ -24,7 +24,7 @@ A **module** is the Raw model of one file. The ledger is initialized from one **
 | Comparison | Case-sensitive, after Unicode NFC normalization |
 | Extension | Ledger files end in `.hueke`. This is a convention for platforms; Core does not check it |
 
-The platform keeps to these rules. Core only applies NFC normalization to the paths given to `load` and `init`, and checks nothing else.
+The platform keeps to these rules. Core only applies NFC normalization to the paths given to `load`, `init` and `resolvePath`, and to the paths it resolves, and checks nothing else.
 
 ## Behavior
 
@@ -39,16 +39,15 @@ A module includes another with `include <path>` (see [../dsl/records.md](../dsl/
 - A path that resolves to a module that was not loaded is `module.missing`, reported on the `include` line; that `include` is ignored and the rest loads.
 - Each module appears once in a ledger. Including a module that is already in it, including twice or in a cycle, is `module.duplicate`, reported on the `include` line; that `include` is ignored.
 - Loaded modules that the root does not reach are not part of the ledger, and get no diagnostics.
-- Core never looks for files. The platform asks which paths a module includes, loads them, and repeats until nothing new is found; then it initializes (see [ledger.md](ledger.md), "Loading and initialization").
+- How the platform finds and loads the modules is in [ledger.md](ledger.md), "Loading and initialization".
 
 ### Declarations in included modules
 
 Status: `implemented`
 
 - Only the root module's declarations take effect: `option`, `account-root`, `commodity`, `account` and `entity`. Where they stand in the root does not matter.
-- Records are not declarations: the transactions and Balances of every module join the ledger, and their anchors share one namespace with the root's (see [anchors.md](anchors.md), "Anchors").
 - Declarations in an included module, at any depth, are kept in its Raw model but never take effect, whether or not the root declares the same thing. They are never duplicates of the root's or of each other.
-- Each such declaration is `module.ignored-declaration` (warning), saying that only the root's declarations take effect.
+- Each such declaration is `module.ignored-declaration`, saying that only the root's declarations take effect.
 
 ### Referenced modules
 
@@ -57,20 +56,20 @@ Status: `implemented`
 A module whose first record is a `module` declaration is a separate ledger of a given kind. The only kind is `shared`, a group ledger (see [group-ledgers.md](group-ledgers.md)).
 
 - It is reached through a shared account's `source` in the root module, never through `include`. Its path resolves as an `include` path does (see "Paths").
-- Its declarations take effect only inside it, in a namespace of its own: settings, account roots, commodities, accounts, entities and anchors. Settings it does not write take the referring ledger's values. What it may hold is set by its kind.
+- Its declarations take effect only inside it, in a namespace of its own: settings, account roots, commodities, accounts, entities and anchors. Settings it does not write, or writes wrongly or more than once, take the referring ledger's values. What it may hold is set by its kind.
 - Its records reach the ledger only by conversion, through the mappings written on the record that refers to it.
 - It may not refer to other modules: `include` or a shared account in it is `module.forbidden-record`, so referenced modules never nest.
-- A referenced module without a `module` declaration as its first record, or with more than one, is `module.missing-declaration` (error), and it is not loaded.
-- An included module with a `module` declaration is `include.module-file` (error): the `include` is ignored.
+- A referenced module without a `module` declaration as its first record, or with more than one, is `module.missing-declaration`, and it is not loaded.
+- An included module with a `module` declaration is `include.module-file`: the `include` is ignored.
 - A root whose first record is a `module` declaration loads as that module on its own; for a group ledger, see [group-ledgers.md](group-ledgers.md), "A group ledger on its own". Any other `module` declaration in the root is `module.forbidden-record`: it is ignored.
-- Each module appears once in a ledger: a module both included and referred to, or referred to by two shared accounts, is `module.duplicate`, reported on the `include` line or on the later `source` line, and neither the `include` nor the `source` that names it takes effect.
+- Each module appears once in a ledger: a module both included and referred to, or referred to by two shared accounts, is `module.duplicate`, reported on the `include` line or on the later `source` line, and neither the `include` nor the `source` that names it takes effect. A `source` naming the root module is `module.duplicate` too.
 - A path that resolves to a module that was not loaded is `shared.unknown-module`, reported on the shared account's `source` line.
 
 ### Paths
 
 Status: `implemented`
 
-Paths are text only; Core does not know whether they are disk paths, vault paths or URLs. Logical paths are described under "Concepts".
+Paths are text only; Core does not know whether they are disk paths, vault paths or URLs.
 
 **Paths written in a ledger** (in `include`, and in a shared account's `source`)
 

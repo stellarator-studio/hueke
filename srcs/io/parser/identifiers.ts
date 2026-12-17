@@ -2,6 +2,7 @@
 // text breaks its rule; the caller reports it as parse.syntax,
 // or anchor.invalid-name for an anchor.
 
+import { COMMODITY_CODE, TRAILING_CODE } from "../../data/values/number.js";
 import { HuekeLexer as L } from "./generated/HuekeLexer.js";
 
 /** The keywords of Hueke.g4, with their token types. */
@@ -12,14 +13,13 @@ export const KEYWORDS: ReadonlyMap<string, number> = new Map(
 );
 
 const ROOT = /^\p{L}/u;
-const COMMODITY = /^\p{L}[\p{L}0-9_.-]*(?::[\p{L}0-9_.-]+)*$/u;
 const ENTITY = /^[\p{L}_][\p{L}0-9_-]*$/u;
 const ANCHOR = /^[\p{L}0-9_-]+$/u;
 const SCOPE = /^[a-z-]+$/;
 const ALIAS_BAD = /[\s0-9;",%#^@*×[\]{}=()+/]/u;
 
 export function accountError(name: string): string | undefined {
-  if (/[\s;",]/.test(name) || /^[%#^@]/.test(name)) return `"${name}" is not an account name`;
+  if (/[\s;",[\]{}]/.test(name) || /^[%#^@]/.test(name)) return `"${name}" is not an account name`;
   const segments = name.split(":");
   if (segments.some((s) => s === "")) return `"${name}" has an empty segment`;
   return rootError(segments[0] ?? "");
@@ -32,7 +32,7 @@ export function rootError(root: string): string | undefined {
 }
 
 export function commodityError(code: string): string | undefined {
-  if (!COMMODITY.test(code)) return `"${code}" is not a commodity code`;
+  if (!COMMODITY_CODE.test(code)) return `"${code}" is not a commodity code`;
   const keyword = code.split(":").find((segment) => KEYWORDS.has(segment));
   return keyword === undefined ? undefined : keywordError(keyword);
 }
@@ -71,8 +71,6 @@ export function amountError(text: string): string | undefined {
   }
   return undefined;
 }
-
-const TRAILING_CODE = /\p{L}[\p{L}0-9_.-]*(?::[\p{L}0-9_.-]+)*$/u;
 
 export const entityError = (id: string): string | undefined =>
   ENTITY.test(id) ? undefined : `"${id}" is not an entity`;

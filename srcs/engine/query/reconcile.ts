@@ -1,12 +1,11 @@
-// The reconciliation view of an account without a statement cycle (docs/core/balance.md,
-// "Reconciliation view"): one view per commodity, from the latest Balance in that commodity
-// before `at` to `at`.
+// The reconciliation view of an account (docs/core/balance.md, "Reconciliation view"): one view
+// per commodity, from the latest Balance in that commodity before `at` to `at`.
 
 import type { Hueke } from "../hueke.js";
 import { compareText } from "../../data/model/order.js";
-import type { Amount, Id, Posting, TimeValue } from "../../data/model/types.js";
+import type { Amount, Id, Period, Posting, TimeValue } from "../../data/model/types.js";
 import { compareTime, matches, timeInput } from "../../data/time/time.js";
-import { add, decimal, neg, rational, ZERO } from "../../data/values/decimal.js";
+import { decimal, rational, sub, sum } from "../../data/values/decimal.js";
 import { query, type TimeInput } from "./query.js";
 
 export interface ReconcileView {
@@ -16,14 +15,29 @@ export interface ReconcileView {
   readonly opening: Amount;
   readonly postings: Id[]; // in effective order
   readonly closing: Amount;
-  readonly uncleared: Id[]; // up to `until`, earlier periods included
+  readonly uncleared: Id[]; // up to `until`, earlier periods included; up to `at` for a statement
   readonly asserted?: Amount;
   readonly difference?: Amount;
+  // Only for an account with a billing cycle (docs/core/balance.md, "Statements in the
+  // reconciliation view").
+  readonly period?: Period;
+  readonly due?: string; // a local date; absent when the billing cycle has no `due`
+  readonly checked?: boolean;
+  readonly progress?: StatementProgress; // absent before the closing date
+  readonly overdue?: boolean;
 }
 
+/** What has been paid of one statement (docs/core/cycles.md, "Statement status"). */
+export interface StatementProgress {
+  readonly original: Amount;
+  readonly repaid: Amount;
+  readonly remaining: Amount;
+  readonly settled: boolean;
+}
+
+/** For `reconcile` of the financial modules, which checks that the ledger is initialized. */
 export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): ReconcileView[] {
-  const { timezone, weekStart } = ledger.settings;
-  const at = timeInput(req.at, { timezone, weekStart });
+  const at = timeInput(req.at, ledger.settings);
   // Only Balances on exactly this account count, not those on its sub-accounts nor those with an
   // entity.
   const mine = ledger.balances.filter(
@@ -38,18 +52,20 @@ export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): R
   return [...commodities].sort(compareText).map((commodity) => {
     const own = postings.filter((p) => p.amount.commodity === commodity);
     const assertions = mine.filter((b) => b.amount.commodity === commodity);
+    // The latest Balance strictly before `at`, by local dates.
     const after = assertions
-      .filter((b) => b.effective.end < at.end && !matches(at, "until", b.effective))
+      .filter((b) => !matches(at, "until", b.effective))
       .sort((a, b) => compareTime(a.effective, b.effective))
       .at(-1)?.effective;
     const total = (ps: readonly Posting[]): Amount => ({
-      value: decimal(ps.reduce((sum, p) => add(sum, rational(p.amount.value)), ZERO)),
+      value: sum(ps.map((p) => p.amount.value)),
       commodity,
     });
     const before = (p: Posting): boolean =>
       after !== undefined && matches(p.effective, "until", after);
     const closing = total(own);
-    const asserted = assertions.find((b) => b.effective.end === at.end)?.amount;
+    // The first Balance, in source position, that sits at `until`.
+    const asserted = assertions.find((b) => b.effective.localEnd === at.localEnd)?.amount;
     return {
       account: req.account,
       commodity,
@@ -61,7 +77,7 @@ export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): R
       ...(asserted && {
         asserted,
         difference: {
-          value: decimal(add(rational(closing.value), neg(rational(asserted.value)))),
+          value: decimal(sub(rational(closing.value), rational(asserted.value))),
           commodity,
         },
       }),

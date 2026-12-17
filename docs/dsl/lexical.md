@@ -37,17 +37,16 @@ Each line has its leading whitespace removed and is split at the first `;` outsi
 | 6 | Property | First token is a property keyword, followed by whitespace or the end of the line | `precision 2`, `item` |
 | 7 | Posting | Anything else | `Expenses:Food  180 NTD` |
 
-- A date line whose time is followed by `balance` is a Balance assertion; any other date line is a transaction header.
+- A date line whose time is followed by `balance` is a Balance assertion; one followed by `price`, a price record; any other date line is a transaction header.
 - Keywords:
 
 | Kind | Keywords |
 | --- | --- |
 | Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`; reserved: `schedule`, `installment` |
-| In date lines | `balance`, `pad` |
-| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`; reserved: `type`, `statement`, `from`, `every`, `count`, `until`, `follows`, `skip`, `due`, `override`, `principal`, `method`, `periodic-rate`, `first-period`, `absorb`, `fee` |
+| In date lines | `balance`, `pad`, `price` |
+| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override`; reserved: `type`, `follows`, `skip`, `principal`, `method`, `periodic-rate`, `first-period`, `absorb`, `fee` |
 
-- An account root cannot be a keyword; otherwise a one-segment account would read as a declaration or property.
-- A commodity code or alias cannot be a keyword either, nor can any segment of a code, reserved ones included, so that keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
+- Keywords, reserved ones included, cannot be account roots, commodity codes or segments of them, or aliases (see "Identifiers"), so that a one-segment account never reads as a declaration or property, and keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
 
 ### Ownership
 
@@ -60,21 +59,23 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 | Transaction header | Metadata, `share`, `into`, postings |
 | Posting | Metadata, breakdown lines, `split`, `paid-by`. Until the next posting |
 | `balance` | Metadata |
+| `price` | Metadata |
 | `commodity` | `display-name`, `item`, `precision`, `format`, `alias`, metadata |
-| `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `source`, `self`, `map`, metadata; reserved: `statement` |
+| `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `statement`, `source`, `self`, `map`, metadata |
+| `statement` | `from`, `every`, `count`, `until`, `due`, `override`. Until a property it does not accept |
 | `entity` | `display-name`, metadata; reserved: `type` |
 | `rule` | `active`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, metadata, template lines; reserved: `follows`, `every` |
 | Template line | Metadata, breakdown lines. Until the next template line |
 | `module` | `share`, metadata |
 | `option`, `account-root`, `include` | Nothing |
 
-- A transaction's whole-line metadata must stand before its first posting, or at the end of the header line; after a posting, it belongs to that posting.
-- Metadata after a breakdown line, at its end or on its own line after it, still belongs to the posting, but is `parse.metadata-after-breakdown` (warning): a posting's metadata should stand before its breakdown lines.
+- Which record metadata and comments belong to is in "Comments and metadata".
+- Metadata after a breakdown line, at its end or on its own line after it, still belongs to the posting, but is `parse.metadata-after-breakdown`: a posting's metadata should stand before its breakdown lines.
 - Reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - A line with no record to belong to is `parse.orphan-line`. A line before the first block, or metadata in a block that accepts none, is skipped. A breakdown line before its block's first posting drops the block.
 - A property the record does not accept is `parse.unexpected-property`, and so is a posting line under a Balance or under `option`, `account-root`, `include`, `commodity`, `account`, `entity` or `module`. A property after the first posting, or after a rule's first template line, is also `parse.unexpected-property`; so is `split` or `paid-by` under a template line. The block is not loaded.
-- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; among reserved properties, `from`, `every` and `override` on a schedule or an installment. On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
-- A rule's properties come before its template lines, and its first property is `active` or `cap-group`; a segment property before the first `active` is `parse.syntax`.
+- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; `from`, `every` and `override` under `statement`, and on a schedule or an installment (reserved). On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
+- A rule's properties come before its template lines, and its first property is `active` or `cap-group`; a segment property before the first `active` is `parse.syntax` [specified].
 
 ### Whitespace
 
@@ -131,7 +132,7 @@ Metadata on its own line may continue on the lines right after it:
 
 | Where | Belongs to |
 | --- | --- |
-| At the end of a header, posting, `balance` or declaration line | That line's record |
+| At the end of a header, posting, `balance`, `price` or declaration line | That line's record |
 | At the end of a property line | The record the property belongs to |
 | At the end of a breakdown line | The posting the breakdown belongs to (see "Ownership") |
 | On its own line, before a transaction's first posting | The transaction (or the block's record) |
@@ -166,7 +167,7 @@ Status: `implemented`
 
 Status: `implemented`
 
-- A string is enclosed in double quotes and does not span lines. Inside, only `\"` and `\\` are escapes. A string not closed on its line is `parse.unterminated-string`.
+- A string is enclosed in double quotes and does not span lines. Inside, only `\"` and `\\` are escapes. A string not closed on its line is `parse.unterminated-string`, and so is one with a backslash before any other character, such as `"C:\path"`.
 - Descriptions are always quoted.
 - **Property and metadata values** run from after the keyword or key to the end of the line (before any trailer), trimmed: in `alias NT$ prefix` the value is `NT$ prefix`. A value that contains `;` or needs leading or trailing spaces is quoted as a whole. A value that starts and ends with `"` is read as a string, with its escapes: `;; title: "\"Dune\""` has the value `"Dune"`.
 - This "to the end of the line" rule applies only to properties, metadata and `option`. Date lines, postings and the other declarations, such as `include`, are read token by token (see [records.md](records.md)).
@@ -184,7 +185,8 @@ Status: `implemented`
 | `-` | At the start of a line, not joined to a digit or a word: a breakdown (see "Line classes"). Joined to a number: a minus sign. Inside an identifier: an ordinary character |
 | `%`, `#`, `^`, `@` | Symbols only outside quotes and at the start of a token; `10%` and `AB-1#2` are not affected |
 | `:` | Inside an account name or a commodity code: a segment separator. In `#scope:`, `%scope:`, `^scope:` and `@role:`: a separator; in `shared:<name>:<anchor>`, also between the group ledger's name and its anchor. In `;; key:`: ends the key |
-| `[` | A lone token after a posting's amount: the posting's time. Joined to a point: its zone. Brackets pair up, so `[2026-06-02T09:00[Asia/Tokyo]]` is unambiguous |
+| `[` | A lone token after a posting's amount: the posting's time. Joined to a point: its zone. Brackets pair up, so `[2026-06-02T09:00[Asia/Tokyo]]` is unambiguous; spaces may stand inside the outer pair |
+| `->` | An arrow only when followed by whitespace; `->X` is one word |
 | `=` | Inside the time of a transaction header or a Balance assertion; in a breakdown, before the total |
 
 ### Error recovery

@@ -31,7 +31,7 @@ export function sourceOf(value: string): SourceValue | undefined {
   if (value.startsWith('"')) {
     const quoted = /^"((?:[^"\\]|\\.)*)"/.exec(value);
     if (!quoted) return undefined;
-    path = (quoted[1] ?? "").replace(/\\(["\\])/g, "$1");
+    path = unquote(quoted[0]);
     rest = value.slice(quoted[0].length);
     if (rest !== "" && !/^\s/.test(rest)) return undefined;
   } else {
@@ -43,6 +43,11 @@ export function sourceOf(value: string): SourceValue | undefined {
   const m = /^as\s+(\^?)(\S+)$/.exec(rest);
   if (!m?.[2]) return undefined;
   return { path, as: m[2], ...(m[1] === "^" && { primary: true as const }) };
+}
+
+/** The text of a quoted string, with its escapes `\\"` and `\\\\` read. */
+export function unquote(quoted: string): string {
+  return quoted.slice(1, -1).replace(/\\(["\\])/g, "$1");
 }
 
 /** A shared account's `map` value: what it maps, from and to, as written. */
@@ -94,7 +99,7 @@ export function referencedSources(
   const paths: SourcePath[] = [];
   const errors: Diagnostic[] = [];
   for (const item of module.items) {
-    if (item.kind === "transaction" || item.kind === "balance") continue;
+    if (item.kind === "transaction" || item.kind === "balance" || item.kind === "price") continue;
     const line = sourceLine(item);
     const found =
       item.kind === "include" ? includedPath(path, item) : line && sourcePath(path, line);

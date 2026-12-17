@@ -30,6 +30,22 @@ describe("currency exchange", () => {
   });
 });
 
+describe("a total price", () => {
+  it("is kept as written and is the weight", () => {
+    const h = ledger(`
+2026-10-12 * "Ramen in Tokyo"
+    Expenses:Food   1200 JPY @@ 260 NTD
+    Assets:Cash
+`);
+    expect(codes(h)).toEqual([]);
+    const [food, cash] = query(h).postings();
+    expect(food?.amount).toEqual({ value: "1200", commodity: "JPY" });
+    expect(food?.price).toEqual({ value: "260", commodity: "NTD" });
+    // The omitted amount is the negated weight.
+    expect(cash?.amount).toEqual({ value: "-260", commodity: "NTD" });
+  });
+});
+
 describe("prices and costs written with a sign", () => {
   it.each([
     ["@ -32.10 NTD", "price"],
@@ -209,9 +225,15 @@ commodity GOLD
     Bank:HKDAccount    -15,00 HKD
 `);
     expect(codes(h)).toEqual(["parse.invalid-number"]);
+    expect(h.transactions.map((t) => t.description)).toEqual(["Rent in Hong Kong", "Bought gold"]);
     expect(balanceOf(h, "Expenses:Housing", "2026-10-13", "HKD")).toBe("1500");
     expect(balanceOf(h, "Assets:Gold", "2026-10-13", "GOLD")).toBe("1.25");
     expect(balanceOf(h, "Bank:KRWAccount", "2026-10-13", "KRW")).toBe("-3250000");
+  });
+  it("leading zeros", () => {
+    const h = ledger(`2026-10-12 * "Lunch"\n    Expenses:Food  007 NTD\n    Assets:Cash\n`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceOf(h, "Expenses:Food", "2026-10-12")).toBe("7");
   });
   it("a comma as the decimal mark", () => {
     const h = ledger(`

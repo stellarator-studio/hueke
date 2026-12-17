@@ -87,7 +87,7 @@ export function sum(values: Iterable<Decimal>): Decimal {
   return decimal(total);
 }
 
-// The public value arithmetic (docs/core/values.md, "Arithmetic"): Decimal strings in and
+// The public value arithmetic (docs/core/values.md, "API"): Decimal strings in and
 // out, for a presentation that works figures out of values the API returned.
 
 const VALUE = /^-?\d+(\.\d+)?$|^-?\d+\/\d*[1-9]\d*$/;

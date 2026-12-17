@@ -8,40 +8,13 @@ import { balanceCommand } from "./commands/balance.js";
 import { checkCommand, problems } from "./commands/check.js";
 import { groupCommand } from "./commands/group.js";
 import { obligationsCommand } from "./commands/obligations.js";
-import type { Command, Options } from "./commands/command.js";
+import { periodsCommand } from "./commands/periods.js";
+import { COMMON, OPTIONS, type Command, type Options } from "./commands/command.js";
 import { queryCommand } from "./commands/query.js";
 import { reconcileCommand } from "./commands/reconcile.js";
 import { registerCommand } from "./commands/register.js";
 import { UsageError, type CliIO } from "./io.js";
 import type { Format } from "./output.js";
-
-export type { CliIO } from "./io.js";
-
-const OPTIONS = {
-  root: { type: "string" },
-  file: { type: "string" },
-  strict: { type: "boolean" },
-  format: { type: "string" },
-  at: { type: "string" },
-  period: { type: "string" },
-  overlaps: { type: "string" },
-  covers: { type: "string" },
-  axis: { type: "string" },
-  status: { type: "string" },
-  involves: { type: "string" },
-  planned: { type: "boolean" },
-  cancelled: { type: "boolean" },
-  id: { type: "string" },
-  who: { type: "string" },
-  tag: { type: "string" },
-  primary: { type: "string" },
-  breakdown: { type: "string" },
-  all: { type: "boolean" },
-  name: { type: "boolean" },
-  depth: { type: "string" },
-  balance: { type: "boolean" },
-  help: { type: "boolean", short: "h" },
-} as const;
 
 const COMMANDS: Readonly<Record<string, Command>> = {
   check: checkCommand,
@@ -50,10 +23,10 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   register: registerCommand,
   reconcile: reconcileCommand,
   obligations: obligationsCommand,
+  periods: periodsCommand,
   group: groupCommand,
 };
 
-const COMMON = ["root", "file", "strict", "format", "help"];
 const FORMATS: readonly Format[] = ["table", "csv"];
 
 const USAGE = `Usage: hueke <command> [arguments] --file <path> [options]
@@ -66,10 +39,13 @@ Commands:
   reconcile <account> --at <time>
                               the reconciliation view of one account
   obligations [account...]    the progress of obligations
+  periods <anchor> --at <time>
+                              the periods of a cycle, with each statement's status
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
 
-Run "hueke <command> --help" for its options. See docs/cli.md.
+Run "hueke <command> --help" for its options.
+See https://github.com/stellarator-studio/hueke/blob/main/docs/cli.md.
 `;
 
 /** Runs one command; returns the exit status. */
@@ -101,7 +77,7 @@ export function run(args: readonly string[], io: CliIO): number {
       return 0;
     }
     for (const option of Object.keys(values))
-      if (!COMMON.includes(option) && !command.options.includes(option))
+      if (!COMMON.has(option) && !command.options.includes(option))
         throw new UsageError(`--${option} does not apply to ${name}`);
     const format = (values.format ?? "table") as Format;
     if (!FORMATS.includes(format)) throw new UsageError(`unknown format "${format}"`);

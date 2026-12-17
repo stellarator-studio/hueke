@@ -3,7 +3,7 @@
 
 import { Temporal } from "temporal-polyfill";
 import type { Precision, TimeValue, Weekday } from "./types.js";
-import { POINT, timeTextError } from "./text.js";
+import { daysInMonth, POINT, timeTextError } from "./text.js";
 
 export interface TimeContext {
   readonly timezone: string;
@@ -24,7 +24,7 @@ export class TimeError extends Error {
   }
 }
 
-const WEEKDAYS: readonly Weekday[] = [
+export const WEEKDAYS: readonly Weekday[] = [
   "monday",
   "tuesday",
   "wednesday",
@@ -78,9 +78,7 @@ export function parseTime(literal: string, context: TimeContext): TimeValue {
 function readTime(literal: string, context: TimeContext): TimeValue {
   const error = timeTextError(literal, false);
   if (error !== undefined) throw new TimeError("parse.invalid-time", error);
-  const parts = literal.split("..");
-  const [first, second] = parts;
-  if (first === undefined || parts.length > 2) throw new TimeError("parse.invalid-time", literal);
+  const [first = "", second] = literal.split("..");
   const a = parsePoint(first, context);
   const b = second === undefined ? a : parsePoint(second, context);
   if (b.end < a.start)
@@ -116,13 +114,17 @@ export function timeInput(t: TimeValue | string, context: TimeContext): TimeValu
   return value;
 }
 
-/** Whether `name` is an IANA time zone the runtime knows. */
+/**
+ * Whether `name` is an IANA time zone the runtime knows, written in its own case. Temporal also
+ * takes offsets such as `+08:00` and names in any case; neither is a zone here.
+ */
 export function isTimeZone(name: string): boolean {
   let known = zones.get(name);
   if (known === undefined) {
     try {
-      Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(name);
-      known = true;
+      known =
+        !/^[+-]/.test(name) &&
+        Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(name).timeZoneId === name;
     } catch {
       known = false;
     }
@@ -147,7 +149,7 @@ function dateText(year: number, month: number, day: number): string {
 }
 
 /** The local date `days` after one, as text; the date is valid. */
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   return dateOfDayNumber(dayNumberOf(date) + days);
 }
 
@@ -204,7 +206,7 @@ function dayIn(timezone: string, date: string): Day {
 function parsePoint(text: string, context: TimeContext): Point {
   const m = POINT.exec(text);
   if (!m?.[1]) throw new TimeError("parse.invalid-time", `"${text}" is not a time value`);
-  const [, year, week, month, day, hour, minute, offset, zone] = m;
+  const [, year, week, quarter, month, day, hour, minute, offset, zone] = m;
   const timezone = zone ?? context.timezone;
   if (!isTimeZone(timezone))
     throw new TimeError("parse.invalid-time", `unknown time zone "${timezone}"`);
@@ -219,13 +221,16 @@ function parsePoint(text: string, context: TimeContext): Point {
     const startDate = dateOfDayNumber(first + (n - 1) * 7);
     return dates("week", timezone, startDate, addDays(startDate, 6));
   }
+  if (quarter !== undefined) {
+    // The text has been checked, so the quarter is 1 to 4.
+    const first = (Number(quarter) - 1) * 3 + 1;
+    const last = dateText(y, first + 2, daysInMonth(y, first + 2));
+    return dates("quarter", timezone, dateText(y, first, 1), last);
+  }
   if (month === undefined) return dates("year", timezone, dateText(y, 1, 1), dateText(y, 12, 31));
   const mo = Number(month);
-  if (day === undefined) {
-    const first = dateText(y, mo, 1);
-    const next = mo === 12 ? dateText(y + 1, 1, 1) : dateText(y, mo + 1, 1);
-    return dates("month", timezone, first, addDays(next, -1));
-  }
+  if (day === undefined)
+    return dates("month", timezone, dateText(y, mo, 1), dateText(y, mo, daysInMonth(y, mo)));
   // The text has been checked, so the date exists.
   const date = dateText(y, mo, Number(day));
   if (hour === undefined || minute === undefined) return dates("day", timezone, date, date);
@@ -250,21 +255,21 @@ function parsePoint(text: string, context: TimeContext): Point {
   const later = local.toZonedDateTime(timezone, { disambiguation: "later" });
   if (!earlier.toPlainDateTime().equals(local))
     throw new TimeError("time.nonexistent-local-time", `${text} does not exist in ${timezone}`);
-  // A written UTC offset picks the moment; it must be one the zone has at that local time.
-  const matching =
+  // Without an offset, a local time that occurs twice is ambiguous; a written UTC offset picks the
+  // moment, and must be one the zone has at that local time.
+  const chosen =
     offset === undefined
-      ? [earlier, later]
-      : [earlier, later].filter((z) => z.offsetNanoseconds === offsetNanoseconds(offset));
-  const [chosen] = matching;
-  if (chosen === undefined)
-    throw new TimeError(
-      "time.offset-mismatch",
-      `${text}: ${timezone} is not at ${offset ?? ""} at that time`,
-    );
-  if (chosen.epochNanoseconds !== later.epochNanoseconds && matching.length > 1)
+      ? earlier
+      : [earlier, later].find((z) => z.offsetNanoseconds === offsetNanoseconds(offset));
+  if (offset === undefined && earlier.epochNanoseconds !== later.epochNanoseconds)
     throw new TimeError(
       "time.ambiguous-local-time",
       `${text} happens twice in ${timezone}; write its UTC offset (${earlier.offset} or ${later.offset})`,
+    );
+  if (chosen === undefined)
+    throw new TimeError(
+      "time.offset-mismatch",
+      `${text}: ${timezone} is not at ${String(offset)} at that time`,
     );
   const instant = iso(chosen.toInstant());
   return {
@@ -305,9 +310,7 @@ export const isOneDay = (t: TimeValue): boolean =>
 
 /** A day number: days since 1970-01-01, which is 0. */
 function dayNumber(year: number, month: number, day: number): number {
-  const d = new Date(0);
-  d.setUTCFullYear(year, month - 1, day);
-  return Math.round(d.getTime() / 86_400_000);
+  return localMs(year, month, day, 0, 0) / 86_400_000;
 }
 
 /** The day number of a local date (`YYYY-MM-DD`, valid). */
@@ -331,16 +334,24 @@ export function isPlainDate(text: string): boolean {
   return year >= 1 && year <= 9998 && dateOfDayNumber(dayNumberOf(text)) === text;
 }
 
+/** The first day of the week holding a day, both as day numbers. */
+function firstOfWeek(day: number, weekStart: Weekday): number {
+  // Day 0, 1970-01-01, is a Thursday: 3 days after a Monday.
+  const weekday = (((day + 3) % 7) + 7) % 7; // 0 is Monday
+  return day - ((weekday - WEEKDAYS.indexOf(weekStart) + 7) % 7);
+}
+
+/** The first day of the week holding a local date. */
+export function weekStartOf(date: string, weekStart: Weekday): string {
+  return dateOfDayNumber(firstOfWeek(dayNumberOf(date), weekStart));
+}
+
 /**
  * Week 1 is the week that contains January 1, starting on `weekStart` (not ISO 8601): the day
  * number of its first day.
  */
-function weekOne(year: number, weekStart: Weekday): number {
-  const jan1 = dayNumber(year, 1, 1);
-  // Day 0, 1970-01-01, is a Thursday: 3 days after a Monday.
-  const weekday = (((jan1 + 3) % 7) + 7) % 7; // 0 is Monday
-  return jan1 - ((weekday - WEEKDAYS.indexOf(weekStart) + 7) % 7);
-}
+const weekOne = (year: number, weekStart: Weekday): number =>
+  firstOfWeek(dayNumber(year, 1, 1), weekStart);
 
 /** The week label ("2027-W01") of a local date. */
 export function weekLabel(date: string, weekStart: Weekday): string {
@@ -351,12 +362,24 @@ export function weekLabel(date: string, weekStart: Weekday): string {
   return `${String(year)}-W${String(n).padStart(2, "0")}`;
 }
 
+/** The number of days from `a` to `b`; negative when `b` is earlier. */
+export function daysBetween(a: string, b: string): number {
+  return dayNumberOf(b) - dayNumberOf(a);
+}
+
+/**
+ * The local date `months` months after `date`; a day the month does not have is its last day, so
+ * 2026-01-31 plus one month is 2026-02-28.
+ */
+export function addMonths(date: string, months: number): string {
+  const index = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months;
+  const year = Math.floor(index / 12);
+  const month = index - year * 12 + 1;
+  return dateText(year, month, Math.min(Number(date.slice(8)), daysInMonth(year, month)));
+}
+
 /** Each local date from `first` to `last`, inclusive. */
 export function* eachDate(first: string, last: string): Generator<string> {
-  if (first === last) {
-    yield first;
-    return;
-  }
   const end = dayNumberOf(last);
   for (let d = dayNumberOf(first); d <= end; d++) yield dateOfDayNumber(d);
 }

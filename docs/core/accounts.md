@@ -1,6 +1,6 @@
 # Accounts
 
-An **account** is a named place that holds amounts, in any number of commodities. Account names form a hierarchy, and the first segment of a name, the **root**, decides the account's type. This document covers the hierarchy, account and root declarations, which commodities an account may hold and when it may be posted to, combined income and expense accounts, and accounts whose root is unknown. Obligation accounts are described in [obligations.md](obligations.md), shared accounts in [group-ledgers.md](group-ledgers.md). Declarations of accounts and commodities alike, strict mode and duplicates, are described in [ledger.md](ledger.md); only the root module's declarations take effect (see [modules.md](modules.md), "Declarations in included modules").
+An **account** is a named place that holds amounts, in any number of commodities. Account names form a hierarchy, and the first segment of a name, the **root**, decides the account's type. This document covers the hierarchy, account and root declarations, which commodities an account may hold and when it may be posted to, combined income and expense accounts, and accounts whose root is unknown. Obligation accounts are described in [obligations.md](obligations.md), shared accounts in [group-ledgers.md](group-ledgers.md), billing cycles in [cycles.md](cycles.md). Declarations of accounts and commodities alike, strict mode and duplicates, are described in [ledger.md](ledger.md); only the root module's declarations take effect (see [modules.md](modules.md), "Declarations in included modules").
 
 ## Features
 
@@ -41,9 +41,10 @@ An **account** is a named place that holds amounts, in any number of commodities
 | `primaryCommodity` | The default commodity for display, if declared. |
 | `obligation` | `receivable` or `payable`, declared or inherited from an obligation account (see [obligations.md](obligations.md)); absent otherwise. |
 | `padAccount` | The default counter-account of a pad on this account, declared or inherited from an obligation account; absent otherwise. |
-| `allowed` | The commodities the account may hold, if declared; any commodity otherwise. |
-| `denied` | The commodities the account may not hold, if declared. |
-| `active` | When the account may be posted to: `from`, `until`, or both, if declared (see "Active periods"). |
+| `allowed` | The commodities the account may hold, if declared; any commodity otherwise. [specified] |
+| `denied` | The commodities the account may not hold, if declared. [specified] |
+| `active` | When the account may be posted to: `from`, `until`, or both, if declared (see "Active periods"). [specified] |
+| `statement` | The account's billing cycle, if declared (see [cycles.md](cycles.md), "Billing cycles"). |
 | `shared` | For a shared account, its group ledger, self and mappings (see [group-ledgers.md](group-ledgers.md), "Concepts"); absent otherwise. |
 | `meta` | Metadata written under the declaration. |
 
@@ -64,7 +65,7 @@ Status: `implemented`
 - An account is declared with `account <name>`, optionally followed by `%anchor` (see "Account anchors and display names").
 - `primary <commodity>` sets `primaryCommodity`.
 - Metadata lines under the declaration go to the account's `meta`, apart from any posting's metadata.
-- `display-name`, `obligation`, `pad-account`, `allow`, `deny` and `active` are described below; `source`, `self` and `map`, which only a shared account takes, in [group-ledgers.md](group-ledgers.md), "Shared accounts". `statement` is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- `display-name`, `obligation`, `pad-account`, `allow`, `deny` and `active` are described below; `source`, `self` and `map`, which only a shared account takes, in [group-ledgers.md](group-ledgers.md), "Shared accounts". `statement`, a billing cycle, in [cycles.md](cycles.md), "Billing cycles".
 
 ### Account anchors and display names
 
@@ -79,17 +80,17 @@ Status: `implemented`
 Status: `implemented`
 
 - `obligation receivable` or `obligation payable` makes the account an obligation account, whatever its type; its direct sub-accounts are obligations (see [obligations.md](obligations.md), "Obligation accounts").
-- `pad-account <account>` sets `padAccount`: the counter-account of a pad on this account that names none, before the ledger's `pad-account` (see [balance.md](balance.md), "`pad` assertions"). It is kept as written and not checked when read.
-- An obligation's sub-accounts inherit both from the obligation account (see [obligations.md](obligations.md), "Obligation accounts"). Other sub-accounts inherit neither: a pad on `Bank:Checking` does not use the `pad-account` of `Bank`.
+- `pad-account <account>` sets `padAccount`: the counter-account of a pad on this account that names none (see [balance.md](balance.md), "`pad` assertions"). It is kept as written and not checked when read.
+- Sub-accounts of an obligation account inherit as [obligations.md](obligations.md), "Obligation accounts", says. Other sub-accounts inherit neither: a pad on `Bank:Checking` does not use the `pad-account` of `Bank`.
 
 ### Allowed commodities
 
 Status: `specified`
 
 - `allow <commodity>, …` lists the only commodities the account may hold; `deny <commodity>, …` lists commodities it may not hold. Either may be written alone.
-- A posting on the account in a commodity that `deny` lists, or that `allow` does not list, is `posting.commodity-not-allowed` (error). It counts as written.
+- A posting on the account in a commodity that `deny` lists, or that `allow` does not list, is `posting.commodity-not-allowed`. It counts as written.
 - Every posting is checked: generated ones too (pads, splits, rules, conversions), and those of `planned` and `cancelled` transactions. Only the posting's amount is checked, not its price or cost. Balance assertions are not checked.
-- A commodity listed in both `allow` and `deny`, or a `primary` commodity that is not allowed, is `account.commodity-conflict` (error). The whole declaration is not loaded, so the account behaves as if it were never declared.
+- A commodity listed in both `allow` and `deny`, or a `primary` commodity that is not allowed, is `account.commodity-conflict`. The whole declaration is not loaded, so the account behaves as if it were never declared.
 - Sub-accounts do not inherit either list.
 
 ### Active periods
@@ -98,9 +99,9 @@ Status: `specified`
 
 `active` limits when an account may be posted to, so that a record dated before the account was opened, or after it was closed, stands out.
 
-- It is written as an interval with one or both ends, `2026-03-01..2026-10-15`, `2026-01..` or `..2025-12`, or as one time value, `active 2026`, meaning that time's whole span. Both ends are included: `..2025-12` includes all of December. Dates and months compare by local date (see [time.md](time.md), "Comparing times").
+- It is written as an interval with one or both ends, or as one time value, meaning that time's whole span (see [../dsl/records.md](../dsl/records.md), "Account restrictions"). Both ends are included: `..2025-12` includes all of December. Dates and months compare by local date (see [time.md](time.md), "Comparing times").
 - Each posting's effective time is compared, its own or inherited (see [time.md](time.md), "Time axes"); an income or expense posting uses its transaction's. The accounting time is not looked at, so a 2025 tax paid in 2026 is fine as long as it is paid while the account is active.
-- A posting outside the period is `account.inactive` (error). It counts as written.
+- A posting outside the period is `account.inactive`. It counts as written.
 - Generated postings are checked too, and those of `planned` and `cancelled` transactions.
 - Balance assertions are not limited: a closed account can still be asserted to be zero.
 - Sub-accounts do not inherit it.
@@ -113,7 +114,7 @@ Status: `implemented`
 - Other roots, such as `Bank`, are declared with `account-root <name> <type>`, where type is `asset`, `liability`, `equity`, `income`, `expense` or `shared`. Several roots may share a type.
 - A declaration may also change the type of a built-in root; the root is then no longer `builtin`.
 - The type is never declared on the account itself.
-- An `account-root` with a missing part, an extra word, or a type that is neither one of these nor reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax") is `parse.syntax`, and the declaration is ignored.
+- An `account-root` with a missing part, an extra word, or a type that is not one of these is `parse.syntax`, and the declaration is ignored.
 
 ### Combined income and expense
 
@@ -123,16 +124,16 @@ With the ledger setting `income-expense on` (see [settings.md](settings.md)), in
 
 - Accounts stay where they are written, under their own roots, with their own types `income` and `expense`. There is no combined account type, and no rule that depends on type changes.
 - Every root of type `income` or `expense` is shown under one **merged root**, named `IncomeExpenses` unless the setting gives another name. The name after the root stays: `Income:Food` and `Expenses:Food` are both shown as `IncomeExpenses:Food`, and `Income:Salary`, with no expense counterpart, as `IncomeExpenses:Salary`.
-- The merge applies only to the account tree of `balance` and `register` (see [query.md](query.md), "Account tree") and to account filters: `accounts("IncomeExpenses:Food")` matches the postings of `Income:Food` and `Expenses:Food`. The original names still work in filters, and the rows still show the merged names: `accounts("Expenses:Food")` gives the row `IncomeExpenses:Food`. The ledger's `accounts` and each posting's `account` keep the names as written.
+- The merge applies only to the account tree of `balance` and `register` (see [query.md](query.md), "Account tree") and to account filters: `accounts("IncomeExpenses:Food")` matches the postings of `Income:Food` and `Expenses:Food`. The original names still work in filters, and the rows still show the merged names: `accounts("Expenses:Food")` gives the row `IncomeExpenses:Food`.
 - The merged root's name must not equal an account root, built-in or declared, nor the first segment of any account the ledger declares or uses, such as `Flow` in an undeclared `Flow:Food` or in an account `Flow`. Such a name is `option.invalid-root`, and the setting takes no effect.
 
 ### Untyped accounts
 
 Status: `implemented`
 
-Unless strict mode covers accounts (see [ledger.md](ledger.md), "Declarations and strict mode"), any account can be used without a declaration, including one whose root is unknown (`Spending:Food` when `Spending` is not a root).
+Any account can be used without a declaration (see [ledger.md](ledger.md), "Declarations and strict mode"), including one whose root is unknown (`Spending:Food` when `Spending` is not a root).
 
-- Such an account has no type, and `name.unknown-root` (info) is reported once per account. When strict mode covers accounts, `name.unknown-root` is not reported; strict mode reports the account instead (see [ledger.md](ledger.md), "Declarations and strict mode").
+- Such an account has no type, and `name.unknown-root` is reported once per account that a record uses. When strict mode covers accounts, strict mode reports the account instead.
 - Rules that depend on type do not apply to it. In particular, its postings may have their own effective time. Otherwise it behaves like any other account: it can be posted to, queried, totalled and asserted.
 - To give it a type, declare its root with `account-root` or use a known root.
 

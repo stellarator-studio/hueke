@@ -10,6 +10,7 @@ import type {
   Amount,
   Commodity,
   GroupLedger,
+  GroupRow,
   GroupShare,
   Id,
   LedgerSettings,
@@ -37,19 +38,25 @@ import {
   ZERO,
   type Rational,
 } from "../../data/values/decimal.js";
-import { NumberError, parseNumber } from "../../data/values/number.js";
+import {
+  NumberError,
+  parseNumber,
+  type NumberFormat,
+  type ParsedNumber,
+} from "../../data/values/number.js";
+import { compareTime, isOneDayOrMoment } from "../../data/time/time.js";
+import type { TimeValue } from "../../data/time/types.js";
 import { inAccount, isPnl } from "../../data/model/account.js";
-import { duplicateAnchors, resolveTags, type SharedNames } from "./anchors.js";
+import { definesAnchor, duplicateAnchors, resolveTags, type SharedNames } from "./anchors.js";
 import {
   collectDeclarations,
-  inheritCommodity,
-  makeCommodity,
+  settledCommodity,
   type Declarations,
   type Where,
 } from "./declarations.js";
 import type { Referenced } from "./modules.js";
 import { buildRecords, type RecordContext } from "./records.js";
-import { weightOf, withinHalfUnit } from "./shared.js";
+import { addTo, amountsOf, weightOf, withinHalfUnit } from "./shared.js";
 
 /** What reading a group transaction's postings needs. */
 interface Sharing {
@@ -60,10 +67,8 @@ interface Sharing {
   readonly declared: Declarations;
 }
 
-/** A group ledger, read. */
+/** A group ledger, read. Its name in this ledger is `shared.as`. */
 export interface Group extends Sharing {
-  /** Its name in this ledger, the shared account's `as`. */
-  readonly name: string;
   readonly description?: string;
   /** Always known when a shared account refers to it. */
   readonly self: Id;
@@ -110,11 +115,9 @@ export function readGroups(
       );
     }
     if (zeroShares(shares, ref.path, ref.declaration, out)) converts = false;
-    const name = shared.as;
-    const transactions = groupTransactions(ref, declared, out);
+    const transactions = groupTransactions(ref, declared, where, out);
     groups.push({
       path: ref.path,
-      name,
       ...(ref.declaration.description !== undefined && {
         description: ref.declaration.description,
       }),
@@ -132,16 +135,16 @@ export function readGroups(
   const byName = new Map<string, Group>();
   const conflicted = new Set<Group>();
   for (const g of groups) {
-    const first = byName.get(g.name);
+    const first = byName.get(g.shared.as);
     if (!first) {
-      byName.set(g.name, g);
+      byName.set(g.shared.as, g);
       continue;
     }
     conflicted.add(first).add(g);
     out.push(
       diagnostic(
         "module.name-conflict",
-        `${g.account}: ${first.account} already names a group ledger ${g.name}; neither converts`,
+        `${g.account}: ${first.account} already names a group ledger ${g.shared.as}; neither converts`,
         root,
         accounts.get(g.account)?.span,
       ),
@@ -162,7 +165,7 @@ function sharesOf(
     if (line.kind !== "property" || line.key !== "share") continue;
     const [entity = "", ratio = ""] = line.value.split(/\s+/);
     try {
-      shares.push({ entity: entity.slice(1), ratio: parseNumber(ratio, declared.settings).value });
+      shares.push({ entity: entity.slice(1), ratio: ratioOf(ratio, declared.settings).value });
     } catch (e) {
       if (!(e instanceof NumberError)) throw e;
       out.push(diagnostic("parse.invalid-number", e.message, path, line.span));
@@ -171,24 +174,23 @@ function sharesOf(
   return shares;
 }
 
+/** A ratio: a number, never an expression (docs/dsl/records.md, "Splits"). */
+function ratioOf(text: string, format: NumberFormat): ParsedNumber {
+  if (text.startsWith("("))
+    throw new NumberError(`"${text}": a ratio is a number, not an expression`);
+  return parseNumber(text, format);
+}
+
 /** Whether the default ratios add up to zero, which is reported. */
 function zeroShares(
   shares: readonly GroupShare[],
   path: SourcePath,
   declaration: DeclarationData,
   out: Diagnostic[],
-  converts = true,
 ): boolean {
   if (!shares.every((s) => isZero(rational(s.ratio)))) return false;
   out.push(
-    diagnostic(
-      "split.zero-ratio",
-      converts
-        ? `the shares of ${path} add up to zero; none of its transactions converts`
-        : `the shares of ${path} add up to zero`,
-      path,
-      declaration.span,
-    ),
+    diagnostic("split.zero-ratio", `the shares of ${path} add up to zero`, path, declaration.span),
   );
   return true;
 }
@@ -206,7 +208,7 @@ export function checkStandalone(
   out: Diagnostic[],
 ): void {
   const shares = sharesOf(declaration, path, declared, out);
-  zeroShares(shares, path, declaration, out, false);
+  zeroShares(shares, path, declaration, out);
   const group: Sharing = { path, shares, declared };
   for (const t of transactions)
     readPostings(group, t, (code, message, span = t.span) => {
@@ -218,9 +220,9 @@ export function checkStandalone(
 function groupTransactions(
   ref: Referenced,
   declared: Declarations,
+  where: Where,
   out: Diagnostic[],
 ): { list: Transaction[]; commodities: Map<Id, Commodity> } {
-  const where: Where = (source) => source;
   const duplicated = duplicateAnchors(ref.items, declared.accounts, where, out);
   // A group ledger refers to no group ledgers: `%shared:<name>` in it defines nothing.
   const defines = (a: AnchorRef): boolean => a.scope === undefined && !duplicated.has(anchorKey(a));
@@ -228,10 +230,9 @@ function groupTransactions(
   const decimals = new Map<Posting, number>();
   const ctx: RecordContext = {
     source: ref.path,
-    settings: declared.settings,
     format: declared.settings,
     aliases: declared.aliases,
-    time: { timezone: declared.settings.timezone, weekStart: declared.settings.weekStart },
+    time: declared.settings,
     roots: declared.roots,
     accounts: declared.accounts,
     defines,
@@ -242,28 +243,18 @@ function groupTransactions(
   // A group ledger holds no Balances (docs/core/group-ledgers.md): its items have none.
   const list = buildRecords(ref.items, () => ctx).transactions;
   // Precisions as in the ledger: declared, else inferred from the group ledger's own amounts.
-  const commodities = new Map(
-    [...declared.commodities].map(([id, c]) => [
-      id,
-      c.precisionWritten ? c : { ...c, precision: usedDecimals.get(id) ?? 0 },
-    ]),
-  );
+  const settle = (id: Id): Commodity =>
+    settledCommodity(id, declared.commodities, usedDecimals.get(id));
+  const commodities = new Map([...declared.commodities.keys()].map((id) => [id, settle(id)]));
   for (const t of list)
     for (const p of t.postings)
       for (const id of [p.amount.commodity, p.price?.commodity, p.cost?.commodity])
-        if (id !== undefined && id !== "" && !commodities.has(id)) {
-          // Undeclared: inherited from the commodities above it, else inferred.
-          const c = inheritCommodity(makeCommodity(id), declared.commodities);
-          commodities.set(
-            id,
-            c.precisionWritten ? c : { ...c, precision: usedDecimals.get(id) ?? 0 },
-          );
-        }
+        if (id !== undefined && id !== "" && !commodities.has(id)) commodities.set(id, settle(id));
   return { list: resolveTags(list, declared.accounts.values(), decimals, out), commodities };
 }
 
 /** The ID a group transaction converts to: `shared:<name>:<its ID>`. */
-const convertedId = (g: Group, t: Transaction): Id => `shared:${g.name}:${t.id}`;
+const convertedId = (g: Group, t: Transaction): Id => `shared:${g.shared.as}:${t.id}`;
 
 /**
  * What `shared` anchors and tags may name: the names of every group ledger, converting or not, and
@@ -273,22 +264,91 @@ export function sharedNames(groups: readonly Group[]): SharedNames {
   const ids = new Set<Id>();
   for (const g of groups)
     if (g.converts)
-      for (const t of g.transactions)
-        if (t.origin?.anchor && t.id === anchorKey(t.origin.anchor)) ids.add(convertedId(g, t));
-  return { groups: new Set(groups.map((g) => g.name)), transactions: ids };
+      for (const t of g.transactions) if (definesAnchor(t)) ids.add(convertedId(g, t));
+  return { groups: new Set(groups.map((g) => g.shared.as)), transactions: ids };
 }
 
-/** The group ledgers that convert, as the ledger lists them. */
-export function groupLedgers(groups: readonly Group[]): GroupLedger[] {
+/**
+ * The group ledgers that convert, as the ledger lists them, with their group tables.
+ * `converted` holds the IDs of the converted transactions.
+ */
+export function groupLedgers(groups: readonly Group[], converted: ReadonlySet<Id>): GroupLedger[] {
   return groups
     .filter((g) => g.converts)
-    .map((g) => ({
-      path: g.path,
-      name: g.name,
-      ...(g.description !== undefined && { description: g.description }),
-      shares: g.shares,
-      account: g.account,
-    }));
+    .map((g) => {
+      const rows = g.transactions.map((t) => groupRow(g, t, converted));
+      const members = [...new Set(g.shares.map((s) => mapEntity(g, s.entity)))];
+      return {
+        path: g.path,
+        name: g.shared.as,
+        ...(g.description !== undefined && { description: g.description }),
+        shares: g.shares,
+        account: g.account,
+        rows,
+        positions: members.map((entity) => ({
+          entity,
+          amounts: amounts(
+            rows.flatMap((r) => r.positions?.find((m) => m.entity === entity)?.amounts ?? []),
+          ),
+        })),
+        spending: amounts(rows.flatMap((r) => r.spending)),
+      };
+    });
+}
+
+/**
+ * A group transaction's row in the group table (docs/core/group-ledgers.md, "Group table"): its
+ * spending as written, and each member's position from it, by weights.
+ */
+function groupRow(g: Group, t: Transaction, converted: ReadonlySet<Id>): GroupRow {
+  const members = new Set(g.shares.map((s) => s.entity));
+  const quiet: Report = () => undefined; // conversion has reported them
+  const spending: Amount[] = [];
+  // Members that `entityMap` maps to one entity count as one.
+  const positions = new Map<Id, Amount[]>([...members].map((m) => [mapEntity(g, m), []]));
+  let failed = false;
+  const owe = (member: Id, weight: Amount): void => {
+    const w = mapAmount(g, weight);
+    positions
+      .get(mapEntity(g, member))
+      ?.push({ value: decimal(neg(rational(w.value))), commodity: w.commodity });
+  };
+  for (const p of t.postings) {
+    if (isPnl(g.declared.roots, p.account)) {
+      spending.push(mapAmount(g, p.amount));
+      for (const m of members) {
+        const fraction = shareOf({ ...g, self: m }, t, p, members, quiet);
+        if (fraction === undefined) failed = true;
+        else if (!isZero(fraction)) owe(m, weightOf(scaled(p, fraction)));
+      }
+      continue;
+    }
+    const entities = (p.refs.length > 0 ? p.refs : t.refs).map((r) => r.entity);
+    const [entity] = entities;
+    if (entity === undefined || entities.length > 1 || !members.has(entity)) failed = true;
+    else owe(entity, weightOf(p));
+  }
+  const id = convertedId(g, t);
+  return {
+    id: t.id,
+    ...(converted.has(id) && { converted: id }),
+    effective: t.effective,
+    ...(t.description !== undefined && { description: t.description }),
+    ...(t.span && { span: t.span }),
+    spending: amounts(spending),
+    ...(!failed && {
+      positions: [...positions]
+        .map(([entity, list]) => ({ entity, amounts: amounts(list) }))
+        .filter((m) => m.amounts.length > 0),
+    }),
+  };
+}
+
+/** Amounts added up per commodity, by commodity code, leaving out those adding up to zero. */
+function amounts(list: readonly Amount[]): Amount[] {
+  const totals = new Map<Id, Rational>();
+  for (const a of list) addTo(totals, a);
+  return amountsOf(totals).filter((a) => !isZero(rational(a.value)));
 }
 
 /**
@@ -305,8 +365,7 @@ export function convertGroups(
 ): Transaction[] {
   const defined = new Set<Id>();
   for (const t of transactions)
-    if (t.origin?.anchor?.scope === "shared" && t.id === anchorKey(t.origin.anchor))
-      defined.add(t.id);
+    if (t.origin?.anchor?.scope === "shared" && definesAnchor(t)) defined.add(t.id);
   const payments = new Map<Id, Transaction[]>();
   for (const t of transactions)
     for (const tag of t.tags)
@@ -329,8 +388,9 @@ export function convertGroups(
 
 const SYSTEM_SHARED: Tag = { scope: "system", ref: { name: "shared" } };
 
-/** A posting of the converted transaction, before its ID. */
+/** A posting of the converted transaction, before its ID: a share, or the owner's money. */
 interface Line {
+  readonly money: boolean;
   readonly from: Posting;
   readonly account: Id;
   readonly amount: Amount;
@@ -350,16 +410,15 @@ function readPostings(
   g: Sharing,
   t: Transaction,
   report: Report,
-): { shares: Line[]; money: Line[]; failed: boolean } {
+): { lines: Line[]; failed: boolean } {
   const members = new Set(g.shares.map((s) => s.entity));
-  const shares: Line[] = [];
-  const money: Line[] = [];
+  const lines: Line[] = [];
   let failed = false;
   for (const p of t.postings) {
     if (isPnl(g.declared.roots, p.account)) {
       const fraction = shareOf(g, t, p, members, report);
       if (fraction === undefined) failed = true;
-      else if (!isZero(fraction)) shares.push(scaled(p, fraction));
+      else if (!isZero(fraction)) lines.push(scaled(p, fraction));
       continue;
     }
     const entities = (p.refs.length > 0 ? p.refs : t.refs).map((r) => r.entity);
@@ -375,7 +434,8 @@ function readPostings(
       report("shared.unknown-member", `${t.id}: @${entity} is not a member of the group`, p.span);
       failed = true;
     } else if (entity === g.self)
-      money.push({
+      lines.push({
+        money: true,
         from: p,
         account: p.account,
         amount: p.amount,
@@ -383,7 +443,7 @@ function readPostings(
         ...(p.cost && { cost: p.cost }),
       });
   }
-  return { shares, money, failed };
+  return { lines, failed };
 }
 
 /**
@@ -401,7 +461,8 @@ function convert(
   const report: Report = (code, message, span = t.span) => {
     out.push(diagnostic(code, message, g.path, span));
   };
-  const { shares, money, failed } = readPostings(g, t, report);
+  const { lines: all, failed } = readPostings(g, t, report);
+  const money = all.filter((l) => l.money);
   // Actual payments are checked whether or not anything converts; their amounts only when the
   // owner's money is known.
   const id = convertedId(g, t);
@@ -417,9 +478,8 @@ function convert(
           extra.span,
         ),
       );
-  const lines = (replaced ? shares : [...shares, ...money]).sort(
-    (a, b) => t.postings.indexOf(a.from) - t.postings.indexOf(b.from),
-  );
+  // Replaced money does not convert.
+  const lines = replaced ? all.filter((l) => !l.money) : all;
   if (failed || lines.length === 0) return undefined;
 
   // Every account that converts must be mapped; replaced money does not convert.
@@ -438,11 +498,11 @@ function convert(
 
   // The group's own tag (docs/core/group-ledgers.md, "Group tags"): a primary tag with `as ^`,
   // which turns T's own primary tag into a plain tag, otherwise a tag.
-  const groupKey = `shared:${g.name}`;
+  const groupKey = `shared:${g.shared.as}`;
   const groupTarget = defined.has(groupKey) ? groupKey : undefined;
   const groupTag: Tag = {
     scope: "shared",
-    ref: { scope: "shared", name: g.name },
+    ref: { scope: "shared", name: g.shared.as },
     ...(groupTarget !== undefined && { target: groupTarget }),
   };
   const primary = g.shared.primary === true;
@@ -464,44 +524,46 @@ function convert(
     breakdown: [],
     ...fields,
   });
+  // An actual payment moves the converted transaction to when the money was paid.
+  const times = replaced && paymentTimes(g, t, replaced);
+  const effective = times ? times.effective : t.effective;
   const postings: Posting[] = mappedLines.map(({ line: l, account }, i) =>
     posting(i + 1, {
+      ...(l.from.span && { span: l.from.span }),
       account,
       amount: mapAmount(g, l.amount),
       ...(l.price && { price: mapAmount(g, l.price) }),
       ...(l.cost && { cost: mapAmount(g, l.cost) }),
-      effective: l.from.effective,
+      effective: times ? effective : l.from.effective,
       tags: [...l.from.tags.filter((tag) => !t.tags.includes(tag)).map(plain), ...tags],
       refs: mapRefs(g, l.from.refs),
       meta: l.from.meta,
       breakdown: l.from.breakdown,
     }),
   );
-  // The shared account balances the rest, per commodity.
-  const rest = new Map<Id, Rational>();
-  for (const p of postings) {
-    const w = weightOf(p);
-    rest.set(w.commodity, sub(rest.get(w.commodity) ?? ZERO, rational(w.value)));
-  }
-  for (const [commodity, value] of [...rest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-    if (!isZero(value))
-      postings.push(
-        posting(postings.length + 1, {
-          account: g.account,
-          amount: { value: decimal(value), commodity },
-          effective: t.effective,
-          tags,
-          refs: [],
-          meta: {},
-        }),
-      );
-  if (postings.length === 0) return undefined;
+  // The shared account balances the rest, per commodity; a posting's time is one day or moment, so
+  // when T's is a period, the latest of the postings it balances.
+  let balanceTime = effective;
+  if (!isOneDayOrMoment(balanceTime))
+    for (const [i, p] of postings.entries())
+      if (i === 0 || compareTime(p.effective, balanceTime) > 0) balanceTime = p.effective;
+  for (const { value, commodity } of amounts(postings.map(weightOf)))
+    postings.push(
+      posting(postings.length + 1, {
+        account: g.account,
+        amount: { value: decimal(neg(rational(value))), commodity },
+        effective: times?.shared.get(commodity) ?? balanceTime,
+        tags,
+        refs: [],
+        meta: {},
+      }),
+    );
 
   return {
     id,
     source: g.path,
     ...(t.span && { span: t.span }),
-    effective: t.effective,
+    effective,
     accounting: t.accounting,
     ...(t.description !== undefined && { description: t.description }),
     occurrence: t.occurrence,
@@ -515,6 +577,32 @@ function convert(
     ...(replaced && { payment: replaced.id }),
     postings,
   };
+}
+
+/**
+ * The times of a converted transaction whose money an actual payment replaces
+ * (docs/core/group-ledgers.md, "Actual payments"): per commodity, the latest effective time of the
+ * payment's postings on the shared account and under it; and its effective time, the payment's,
+ * or when that is a period the latest of those, else the group transaction's.
+ */
+function paymentTimes(
+  g: Group,
+  t: Transaction,
+  payment: Transaction,
+): { effective: TimeValue; shared: ReadonlyMap<Id, TimeValue> } {
+  const shared = new Map<Id, TimeValue>();
+  let latest: TimeValue | undefined;
+  for (const p of payment.postings) {
+    if (!inAccount(p.account, g.account)) continue;
+    const at = shared.get(p.amount.commodity);
+    if (at === undefined || compareTime(p.effective, at) > 0)
+      shared.set(p.amount.commodity, p.effective);
+    if (latest === undefined || compareTime(p.effective, latest) > 0) latest = p.effective;
+  }
+  const effective = isOneDayOrMoment(payment.effective)
+    ? payment.effective
+    : (latest ?? t.effective);
+  return { effective, shared };
 }
 
 /** A tag of the group ledger in the owner's ledger: it names nothing there. */
@@ -590,10 +678,10 @@ function splitShare(
   let ownRatio = ZERO;
   try {
     for (const m of line.members) {
+      // A member's amount may be an expression; a ratio may not.
+      const read = m.times ? ratioOf : parseNumber;
       const weight =
-        m.weight === undefined
-          ? undefined
-          : rational(parseNumber(m.weight, g.declared.settings).value);
+        m.weight === undefined ? undefined : rational(read(m.weight, g.declared.settings).value);
       const isAmount = weight !== undefined && !m.times;
       if (isAmount) {
         amounts = add(amounts, weight);
@@ -633,6 +721,7 @@ function scaled(p: Posting, fraction: Rational): Line {
     commodity: a.commodity,
   });
   return {
+    money: false,
     from: p,
     account: p.account,
     amount: times(p.amount),
@@ -656,8 +745,10 @@ function mapAmount(g: Group, a: Amount): Amount {
   return { value: a.value, commodity: g.shared.commodityMap[a.commodity] ?? a.commodity };
 }
 
+const mapEntity = (g: Group, entity: Id): Id => g.shared.entityMap[entity] ?? entity;
+
 function mapRefs(g: Group, refs: readonly Reference[]): Reference[] {
-  return refs.map((r) => ({ role: r.role, entity: g.shared.entityMap[r.entity] ?? r.entity }));
+  return refs.map((r) => ({ role: r.role, entity: mapEntity(g, r.entity) }));
 }
 
 /**
@@ -678,16 +769,11 @@ function checkPayment(
   const priced = new Map<Id, number>();
   for (const l of money) {
     const a = mapAmount(g, weightOf(l));
-    owner.set(a.commodity, add(owner.get(a.commodity) ?? ZERO, rational(a.value)));
+    addTo(owner, a);
     if (l.price || l.cost) priced.set(a.commodity, (priced.get(a.commodity) ?? 0) + 1);
   }
   const paid = new Map<Id, Rational>();
-  for (const p of payment.postings)
-    if (inAccount(p.account, g.account))
-      paid.set(
-        p.amount.commodity,
-        add(paid.get(p.amount.commodity) ?? ZERO, rational(p.amount.value)),
-      );
+  for (const p of payment.postings) if (inAccount(p.account, g.account)) addTo(paid, p.amount);
   const commodities = [...new Set([...owner.keys(), ...paid.keys()])];
   const off = commodities.filter(
     (c) =>

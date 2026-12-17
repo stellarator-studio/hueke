@@ -167,6 +167,15 @@ export interface BalanceData extends Line {
   readonly lines: readonly NoteLine[];
 }
 
+/** `<time> price <commodity> <amount>`: one unit of `commodity` is worth `amount`. */
+export interface PriceRecordData extends Line {
+  readonly kind: "price";
+  readonly time: string;
+  readonly commodity: string; // a code or an alias, as written
+  readonly amount: string; // the unit price
+  readonly lines: readonly NoteLine[];
+}
+
 export type DeclarationKind =
   | "option"
   | "account-root"
@@ -190,7 +199,7 @@ export interface DeclarationData extends Line {
   readonly postings: readonly PostingData[]; // template postings
 }
 
-export type ItemData = TransactionData | BalanceData | DeclarationData;
+export type ItemData = TransactionData | BalanceData | PriceRecordData | DeclarationData;
 
 // ---------- Module ----------
 

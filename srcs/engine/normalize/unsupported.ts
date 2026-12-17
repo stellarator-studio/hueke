@@ -1,20 +1,18 @@
 // Normalization step 1: syntax the parser reads but Core does not implement yet
 // (docs/core/diagnostics.md, "Unsupported syntax"). Each such record is reported as
 // syntax.unsupported and dropped, so a ledger never computes as if the line were not there.
-// An entry goes when its feature is built.
 
 import { UNSUPPORTED_SCOPES } from "../../data/raw/anchor.js";
 import type { ItemData, PostingData, TagData } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 
-const DECLARATIONS = new Set(["schedule", "installment", "rule"]);
+const UNSUPPORTED_DECLARATIONS = new Set(["schedule", "installment", "rule"]);
 const PROPERTIES = new Set([
   "entity type",
   "account active",
   "account allow",
   "account deny",
-  "account statement",
   "transaction share",
   "transaction into",
 ]);
@@ -22,36 +20,72 @@ const PROPERTIES = new Set([
 /**
  * The items Core supports, and the transactions it does not, marked dropped; reports every
  * unsupported item. Other unsupported items are left out. With `group` set, for a group ledger,
- * a posting's split is not reported: conversion reads it (docs/core/group-ledgers.md, "Group
- * ledgers").
+ * a posting's split and paid-by are not reported: conversion reads them
+ * (docs/core/group-ledgers.md, "Group ledgers").
  */
 export function supported(
   items: readonly ItemData[],
   source: SourcePath,
   out: Diagnostic[],
   group = false,
+  billing: ReadonlySet<string> = new Set(),
 ): { item: ItemData; dropped?: true }[] {
   return items.flatMap((item) => {
-    const what = unsupported(item, group);
+    const what = unsupported(item, group, billing);
     if (what === undefined) return [{ item }];
     out.push(diagnostic("syntax.unsupported", `${what} is not supported yet`, source, item.span));
     return item.kind === "transaction" ? [{ item, dropped: true as const }] : [];
   });
 }
 
-function unsupported(item: ItemData, group: boolean): string | undefined {
-  if (item.kind === "balance") return undefined;
+/** Whether a record of the ledger, not of a group ledger, holds no unsupported syntax. */
+export const isSupported = (item: ItemData): boolean =>
+  unsupported(item, false, new Set()) === undefined;
+
+/**
+ * The anchors of the billing cycles a module declares: those of its account declarations that take
+ * effect and write `statement` (docs/core/cycles.md, "Billing cycles"). A period may follow these
+ * anchors.
+ */
+export function billingAnchors(items: readonly ItemData[]): Set<string> {
+  const anchors = new Set<string>();
+  // Only an account's first declaration takes effect (docs/core/ledger.md, "Duplicate
+  // declarations"), so a later one names no billing cycle.
+  const declared = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "account") continue;
+    const [id = ""] = item.args;
+    if (declared.has(id)) continue;
+    declared.add(id);
+    if (
+      item.anchor !== undefined &&
+      item.anchor.scope === undefined &&
+      item.lines.some((l) => l.kind === "property" && l.key === "statement")
+    )
+      anchors.add(item.anchor.name);
+  }
+  return anchors;
+}
+
+function unsupported(
+  item: ItemData,
+  group: boolean,
+  billing: ReadonlySet<string>,
+): string | undefined {
+  if (item.kind === "balance" || item.kind === "price") return undefined;
   if (item.kind === "transaction") {
     for (const line of item.lines)
       if (line.kind === "property" && PROPERTIES.has(`transaction ${line.key}`)) return line.key;
-    if (item.anchor?.period !== undefined) return "a period after an anchor";
+    const anchor = item.anchor;
+    if (anchor?.period !== undefined && (anchor.scope !== undefined || !billing.has(anchor.name)))
+      return "a period after an anchor that names no billing cycle";
     for (const p of item.postings) {
       const what = posting(p, group);
       if (what !== undefined) return what;
     }
     return tags(item.tags);
   }
-  if (DECLARATIONS.has(item.kind)) return item.kind;
+  if (UNSUPPORTED_DECLARATIONS.has(item.kind)) return item.kind;
   for (const line of item.lines)
     if (line.kind === "property" && PROPERTIES.has(`${item.kind} ${line.key}`))
       return `${item.kind} ${line.key}`;
@@ -68,7 +102,8 @@ function posting(p: PostingData, group: boolean): string | undefined {
 function tags(list: readonly TagData[]): string | undefined {
   for (const t of list) {
     if (t.scope !== undefined && UNSUPPORTED_SCOPES.has(t.scope)) return `the tag scope ${t.scope}`;
-    if (t.ref.period !== undefined) return "a period after an anchor";
+    if (t.ref.period !== undefined && t.scope !== "statement")
+      return "a period in a tag other than statement";
   }
   return undefined;
 }

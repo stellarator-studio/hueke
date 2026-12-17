@@ -6,12 +6,7 @@ import type { AnchorRef } from "./model.js";
  * Tag scopes the parser reads but Core does not implement yet (docs/core/diagnostics.md,
  * "Unsupported syntax"): a tag with one of them is unsupported syntax.
  */
-export const UNSUPPORTED_SCOPES: ReadonlySet<string> = new Set([
-  "installment",
-  "statement",
-  "fulfills",
-  "rule",
-]);
+export const UNSUPPORTED_SCOPES: ReadonlySet<string> = new Set(["installment", "fulfills", "rule"]);
 
 /**
  * `[shared:][<module>:]<name>[/<period>]`, e.g. "lunch", "esun-card/2026-10", "shared:trip",

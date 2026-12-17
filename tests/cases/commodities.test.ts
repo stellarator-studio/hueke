@@ -1,6 +1,6 @@
 // docs/core/commodities.md
 import { describe, expect, it } from "vitest";
-import { balance, check, formatText, query, valueText } from "../../srcs/index.js";
+import { balance, check, formatText, Hueke, query, valueText } from "../../srcs/index.js";
 import { balanceOf, codes, diagnostics, ledger, rows } from "./ledger.js";
 
 describe("commodities without precision", () => {
@@ -189,6 +189,15 @@ describe("items", () => {
     expect(check(h)[0]?.severity).toBe("error");
     expect(balanceOf(h, "Assets:Equipment", "2026-10-12", "camera-01")).toBe("0.5");
   });
+  it("checks a fractional item amount once, not the amount filled in", () => {
+    const h = ledger(`
+2026-10-12 * "Moved half a camera"
+    Assets:Equipment       0.5 camera-01
+    Assets:Storage
+`);
+    expect(diagnostics(h, "item.fractional")).toHaveLength(1);
+    expect(balanceOf(h, "Assets:Storage", "2026-10-12", "camera-01")).toBe("-0.5");
+  });
 });
 
 describe("aliases", () => {
@@ -249,6 +258,17 @@ commodity NTD
     expect(balanceOf(h, "Expenses:Food", "2026-10-12")).toBe("180");
     expect(balanceOf(h, "Expenses:Food", "2026-10-12", "TWD")).toBe("0");
   });
+  it("an alias equal to a declared code is reported on every declaration that writes it", () => {
+    const h = ledger("commodity TWD\n    alias NTD suffix\ncommodity HKD\n    alias NTD suffix\n");
+    const declared = (code: string) =>
+      h.data.get("main.hueke")?.items.find((i) => i.kind === "commodity" && i.args[0] === code)
+        ?.span?.start;
+    expect(codes(h)).toEqual(["commodity.alias-conflict", "commodity.alias-conflict"]);
+    expect(diagnostics(h, "commodity.alias-conflict").map((d) => d.span?.start)).toEqual([
+      declared("TWD"),
+      declared("HKD"),
+    ]);
+  });
   it("an alias equal to its own commodity's code is a conflict", () => {
     const h = ledger("commodity TWD\n    alias TWD suffix\n");
     expect(codes(h)).toEqual(["commodity.alias-conflict"]);
@@ -264,6 +284,11 @@ commodity TWD
 `);
     expect(codes(h, true)).toEqual([]);
     expect(balanceOf(h, "Expenses:Food", "2026-10-12", "TWD")).toBe("180");
+  });
+  it("a code with a digit that is not ASCII is parse.invalid-number", () => {
+    const h = ledger(`2026-10-12 * "Lunch"\n    Expenses:Food  5 A\u0663\n    Assets:Cash\n`);
+    expect(codes(h)).toEqual(["parse.invalid-number"]);
+    expect(h.transactions).toEqual([]);
   });
   it("without the conflict", () => {
     const h = ledger(`${ALIASES}${ALIASED}`);
@@ -575,6 +600,8 @@ describe("formats", () => {
     ["{amount} {amount}", "{amount} is written twice"],
     ["{qty} shares", "{qty} is not a placeholder"],
     ["shares", "there is no {amount}"],
+    ["{amount} {", "a { without its pair"],
+    ["{amount} }", "a } without its pair"],
   ])("format %s is parse.syntax: %s, and the declaration is not loaded", (template) => {
     const h = ledger(`commodity TWSE\n    precision 0\n    format ${template}\n`);
     expect(codes(h)).toEqual(["parse.syntax"]);
@@ -641,6 +668,12 @@ commodity EUR
     const value = valueText(h);
     expect(value({ value: "1234", commodity: "NOPE" })).toBe("1,234");
     expect(value({ value: "1234.5", commodity: "NOPE" })).toBe("1,234.5");
+  });
+
+  it("works before init, with the default marks and precision 0", () => {
+    const value = valueText(new Hueke());
+    expect(value({ value: "1234.5", commodity: "USD" })).toBe("1,234.5");
+    expect(value({ value: "-1234567", commodity: "NTD" })).toBe("-1,234,567");
   });
 
   it("puts the minus sign before the whole formatted text", () => {

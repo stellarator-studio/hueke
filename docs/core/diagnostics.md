@@ -1,6 +1,6 @@
 # Diagnostics
 
-A **diagnostic** reports one problem in a ledger. Validation never throws: every problem is a diagnostic with a fixed code and severity, returned by `check`. This document lists every code, when it is reported and what happens to the faulty record, and the syntax that is read but not supported yet.
+A **diagnostic** reports one problem in a ledger. Every problem is a diagnostic with a fixed code and severity, returned by `check`. This document lists every code, when it is reported and what happens to the faulty record, and the syntax that is read but not supported yet.
 
 ## Features
 
@@ -37,9 +37,11 @@ Status: `implemented`
   - **record not loaded**: only that record is dropped; an error in a posting drops the whole transaction;
   - **skipped**: only the faulty part is dropped;
   - **computed as written**: the record counts as written, and the diagnostic only marks the problem.
-- What happens when one thing is written twice is decided per kind: settings in [settings.md](settings.md), "Errors in settings"; declarations in [ledger.md](ledger.md), "Duplicate declarations". Declarations in included modules never take effect (see [modules.md](modules.md), "Declarations in included modules").
+- What happens when one thing is written twice is decided per kind: settings in [settings.md](settings.md), "Errors in settings"; declarations in [ledger.md](ledger.md), "Duplicate declarations".
 
 ### Codes
+
+Status: per code, in the last column.
 
 | Code | Severity | When | On error | Status |
 | --- | --- | --- | --- | --- |
@@ -47,11 +49,11 @@ Status: `implemented`
 | `parse.orphan-line` | error | A child line with nothing to belong to: any line before the first block, metadata in a block that accepts none, or a breakdown line before its block's first posting (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Line skipped; for a breakdown line, block not loaded | `implemented` |
 | `parse.unexpected-property` | error | A property keyword that does not belong to the record, such as `precision` on an account or an item commodity, or a posting line under a Balance or a declaration that takes none (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
 | `parse.duplicate-property` | error | A property that may not repeat written twice in one record (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
-| `parse.token-order` | error | Tokens out of their fixed order, or a once-only part written twice, other than `^` | Block not loaded | `implemented` |
+| `parse.token-order` | error | A part after a header's time or after a posting's amount out of its order, or a once-only one written twice, other than `^` (see [../dsl/records.md](../dsl/records.md), "Concepts") | Block not loaded | `implemented` |
 | `txn.multiple-primary-tag` | error | A transaction header has more than one `^`, found by the parser (see [anchors.md](anchors.md), "Primary tags") | Block not loaded | `implemented` |
 | `parse.unterminated-string` | error | A string that is not closed | Block not loaded | `implemented` |
 | `parse.invalid-time` | error | A time wrong from its text alone (`2026-13`, `W54`, `T25:00`, a time with seconds), an unknown time zone, or an interval that ends before it starts | Block not loaded | `implemented` |
-| `parse.invalid-number` | error | A number or amount that does not fit the ledger's marks, an alias on the wrong side, or an expression that cannot be read or divides by zero (see [values.md](values.md)); in a breakdown, `breakdown.invalid-figure` instead | Record not loaded | `implemented` |
+| `parse.invalid-number` | error | A number or amount that does not fit the ledger's marks, an alias on the wrong side, or an expression that cannot be read or divides by zero (see [values.md](values.md)); in a breakdown, `breakdown.invalid-figure` instead | Record not loaded; in a group ledger's `share` or split, see [group-ledgers.md](group-ledgers.md), "Group ledgers" | `implemented` |
 | `parse.metadata-after-breakdown` | warning | Metadata after a breakdown line, at its end or on its own line (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Computed as written: it belongs to the posting | `implemented` |
 | `option.unknown` | error | Unknown setting name | Line ignored | `implemented` |
 | `option.duplicate` | error | Setting written more than once in the root module | All writings ignored; default used (see [settings.md](settings.md), "Errors in settings") | `implemented` |
@@ -80,11 +82,11 @@ Status: `implemented`
 | `tag.self-reference` | error | A tag names the record it is written on | Skipped: the tag is dropped | `implemented` |
 | `txn.cleared-not-occurred` | error | A planned or cancelled transaction has a cleared posting | Loaded with status `none` | `implemented` |
 | `txn.unbalanced` | error | Postings do not balance | Computed as written | `implemented` |
-| `txn.amount-not-inferable` | error | More than one omitted amount, or the other weights are in several commodities | Transaction not loaded | `implemented` |
+| `txn.amount-not-inferable` | error | More than one omitted amount, or the other weights are in several commodities or there are none | Transaction not loaded | `implemented` |
 | `posting.pnl-effective` | error | An income or expense posting has its own effective time | Computed; the posting uses the transaction's time | `implemented` |
 | `posting.invalid-effective` | error | The effective time a posting uses, its own or its transaction's, is not one day or one moment; the message says which | Transaction not loaded | `implemented` |
 | `posting.excess-precision` | warning | More decimal places than the declared precision, written or inherited | Computed as written | `implemented` |
-| `obligation.missing-entity` | error | No posting of an obligation names anyone; reported once per obligation (see [obligations.md](obligations.md), "Entities of an obligation") | Computed as written | `implemented` |
+| `obligation.missing-entity` | error | An obligation has no entities; reported once per obligation (see [obligations.md](obligations.md), "Entities of an obligation") | Computed as written | `implemented` |
 | `obligation.root-posting` | error | A posting is on an obligation account itself, not on an obligation | Computed as written; it belongs to no obligation | `implemented` |
 | `obligation.nested` | error | A posting, an `account` declaration or a Balance is on an account inside an obligation, or an account inside an obligation account declares `obligation` (see [obligations.md](obligations.md), "Obligation accounts") | Computed as written; a posting there belongs to no obligation, and the inner `obligation` takes no effect | `implemented` |
 | `obligation.unlinked-commodity` | warning | One obligation has several commodities, and none of its postings has a price or a cost (see [obligations.md](obligations.md), "Progress") | Computed as written | `implemented` |
@@ -92,8 +94,8 @@ Status: `implemented`
 | `posting.commodity-not-allowed` | error | A posting's commodity is denied by its account, or not among those it allows (see [accounts.md](accounts.md), "Allowed commodities") | Computed as written | `specified` |
 | `account.commodity-conflict` | error | An account both allows and denies one commodity, or its `primary` commodity is not allowed | The whole declaration is not loaded | `specified` |
 | `account.inactive` | error | A posting's effective time is outside its account's `active` period (see [accounts.md](accounts.md), "Active periods") | Computed as written | `specified` |
-| `split.exceeds` | error | A split's member amounts add up to more than the posting (see [generators.md](generators.md), "Splits") | The split is not expanded; the posting counts as written | `implemented` |
-| `split.zero-ratio` | error | The ratios of a split, a split table or a group ledger's default shares add up to zero while an amount remains to share | The split is not expanded; for a group ledger's default shares, none of its transactions converts | `implemented` |
+| `split.exceeds` | error | A split's member amounts add up to more than the posting (see [generators.md](generators.md), "Splits") | In a group ledger, the posting is shared by the module's ratios (see [group-ledgers.md](group-ledgers.md), "Group ledgers"); elsewhere the split is not expanded and the posting counts as written [specified] | `implemented` |
+| `split.zero-ratio` | error | The ratios of a split, a split table [specified] or a group ledger's default shares add up to zero while an amount remains to share | For a group ledger's default shares, none of its transactions converts; for a split in a group ledger, the posting is shared by the module's ratios; elsewhere the split is not expanded [specified] | `implemented` |
 | `split.missing-account` | error | A split or `paid-by` has no obligation: none written, and no table gives one (see [generators.md](generators.md), "Split tables") | The split is not expanded | `specified` |
 | `split.not-obligation` | error | A split's or `paid-by`'s `->` is not an obligation, or is one of the wrong direction | The split is not expanded | `specified` |
 | `split.unknown-table` | error | `split <anchor>` names no transaction with a split table | The split is not expanded | `specified` |
@@ -120,9 +122,20 @@ Status: `implemented`
 | `balance.pad-needs-amount` | error | A pad on an obligation account, an obligation, an account inside one, or a shared account does not write its padding (see [balance.md](balance.md), "Obligations in Balance assertions", "Shared accounts in Balance assertions") | No record generated | `implemented` |
 | `balance.obligation-entity` | error | A Balance on an obligation account or inside one has an entity, other than a pad on one obligation (see [balance.md](balance.md), "Obligations in Balance assertions") | Record not loaded | `implemented` |
 | `balance.ambiguous` | error | A pad on an obligation account itself, not on one obligation | No record generated | `implemented` |
+| `cycle.incomplete` | error | A cycle has no `from`, or a segment has no `every` (see [cycles.md](cycles.md), "Cycles") | Skipped: the record has no cycle and no periods | `implemented` |
+| `cycle.empty-segment` | warning | A segment has no period left, because a later segment replaces all of it or the cycle ends before it (see [cycles.md](cycles.md), "Segments") | Computed as written | `implemented` |
+| `cycle.unknown-period` | error | An override, a closing transaction or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `implemented` |
+| `cycle.override-conflict` | warning | A closing transaction and an `override close` both give one period's closing date (see [cycles.md](cycles.md), "Overrides") | Computed with the transaction's date | `implemented` |
+| `cycle.period-accounting-time` | error | A transaction that defines a period writes an accounting time (see [cycles.md](cycles.md), "Closing transactions") | Computed with the period's own accounting time, its month | `implemented` |
+| `statement.missing-anchor` | error | An account with `statement` has no anchor (see [cycles.md](cycles.md), "Billing cycles") | Skipped: the account loads without a billing cycle | `implemented` |
+| `statement.close-out-of-range` | error | A closing transaction is dated before the previous period's actual closing date, or after the next period's nominal closing date (see [cycles.md](cycles.md), "Closing transactions") | The transaction loads and fulfils the period; its date is not the closing date | `implemented` |
+| `price.invalid-time` | error | A price record's time is not one day or one moment (see [valuation.md](valuation.md), "Price records") | Record not loaded | `implemented` |
+| `price.not-positive` | error | A price record's unit price is zero or negative | Record not loaded | `implemented` |
+| `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
+| `price.duplicate` | warning | Two price records of one pair, in either direction, at the same time; reported on the later one | The later one is used | `implemented` |
 | `module.missing` | error | The root, or a module named by `include`, was not loaded | Root: the ledger is empty. `include`: ignored | `implemented` |
 | `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
-| `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, or referred to twice (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |
+| `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, referred to twice, or is the root and referred to (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |
 | `module.missing-declaration` | error | A referenced module does not start with exactly one `module` declaration | The module is not loaded | `implemented` |
 | `include.module-file` | error | An included module has a `module` declaration | The `include` is ignored | `implemented` |
 | `module.forbidden-record` | error | A record its module's kind does not allow, such as a Balance in a group ledger; a module referring to other modules; a `module` declaration in the root other than its first record | Record not loaded | `implemented` |
@@ -144,10 +157,7 @@ Status: `implemented`
 
 Status: `implemented`
 
-Some API calls reject what they are given by throwing an error whose message names a code. These are misuses of the API, never problems of the ledger.
-
-- A time given to the API that a ledger would reject throws with the code the ledger would report, such as `parse.invalid-time` or one of the `time.*` codes (see [time.md](time.md), "Times given to the API").
-- These codes are never reported by `check`, because what they reject is valid in a ledger:
+Some API calls reject what they are given by throwing an error whose message names a code. These are misuses of the API, never problems of the ledger. A time that a ledger would reject throws with the ledger's code (see [time.md](time.md), "Times given to the API"). These codes are never reported by `check`:
 
 | Code | Thrown when |
 | --- | --- |
@@ -164,7 +174,7 @@ Some views return diagnostics with their result, about that result only. They de
 | --- | --- | --- | --- |
 | `valuation.missing-price` | warning | No price path leads from a commodity to the quote (see [valuation.md](valuation.md), "Prices from the ledger") | That commodity is not valued |
 | `valuation.incomplete-cost` | warning | A posting's cost is not in the quote, or cannot be known, and is not converted (see [valuation.md](valuation.md), "Cost and gains") | Cost and average cost are absent until the quantity returns to zero |
-| `valuation.negative-position` | warning | The quantity held is below zero | No cost or gain while it is |
+| `valuation.negative-position` | warning | The quantity held is below zero (see [valuation.md](valuation.md), "Cost and gains") | No cost or gain while it is |
 
 ### Unsupported syntax
 
@@ -174,14 +184,13 @@ The parser reads the whole language. Syntax whose feature is not supported yet i
 
 | Syntax | Not loaded |
 | --- | --- |
-| A tag with the scope `installment`, `statement` or `fulfills`, on a transaction or one of its postings | The transaction |
-| A period after an anchor: on a header's `%anchor`, or on a tag (`#x/2026-10`, `#statement:card/n3`) | The transaction |
-| An `account` with `statement` | The whole declaration |
+| A tag with the scope `installment` or `fulfills`, on a transaction or one of its postings | The transaction |
+| A period after an anchor: on a header's `%anchor` that is not a billing cycle's anchor (`%rent/2026-11`), or on a tag other than `statement` (`#x/2026-10`) | The transaction |
 | An `entity` with `type` | The whole declaration |
 | `schedule`, `installment` | The declaration |
 | A `rule` with `follows` or `every`; with `per <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
 
-`include` is supported (see [modules.md](modules.md)). This list is `specified`: until they are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`. In a group ledger, a posting's `split` and `paid-by` are read by conversion (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
+Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
 
 ## Examples
 

@@ -30,6 +30,7 @@ import {
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 import type { HuekeOptions } from "../hueke.js";
+import { billingCycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
 /** A declaration with its module. */
@@ -48,8 +49,8 @@ export interface Declarations {
   readonly accounts: Map<Id, Account>;
   readonly entities: Map<Id, Entity>;
   readonly aliases: AliasTable;
-  /** The module of each declared commodity, account and entity, for their diagnostics. */
-  readonly sources: Map<Commodity | Account | Entity, SourcePath>;
+  /** The module of each declared account, for its diagnostics. */
+  readonly accountSources: Map<Id, SourcePath>;
   /** Where `option income-expense` is written, when it took effect. */
   readonly incomeExpenseAt?: { readonly source: SourcePath; readonly span?: SourceSpan };
 }
@@ -88,7 +89,12 @@ export function collectDeclarations(
   };
   const declarations: Sourced[] = [];
   for (const { item, source } of items) {
-    if (item.kind === "transaction" || item.kind === "balance" || !DECLARATIONS.has(item.kind))
+    if (
+      item.kind === "transaction" ||
+      item.kind === "balance" ||
+      item.kind === "price" ||
+      !DECLARATIONS.has(item.kind)
+    )
       continue;
     if (source === root) declarations.push({ d: item, source });
     else
@@ -100,12 +106,30 @@ export function collectDeclarations(
   }
   const kind = (k: DeclarationData["kind"]): Sourced[] =>
     declarations.filter((x) => x.d.kind === k);
-  const duplicate = (what: string, first: Sourced, at: Sourced): void => {
-    report(
-      "declaration.duplicate",
-      `${what} is declared again; the first declaration (${where(first.source, first.d.span)}) is used`,
-      at,
-    );
+  /**
+   * Reads the first declaration of each name of a kind, in order, and returns them by name; a later
+   * one of the same name is reported.
+   */
+  const firsts = (
+    k: DeclarationData["kind"],
+    read: (name: string, at: Sourced) => void,
+  ): Map<string, Sourced> => {
+    const declared = new Map<string, Sourced>();
+    for (const at of kind(k)) {
+      const [name = ""] = at.d.args;
+      const first = declared.get(name);
+      if (first) {
+        report(
+          "declaration.duplicate",
+          `${k} ${name} is declared again; the first declaration (${where(first.source, first.d.span)}) is used`,
+          at,
+        );
+        continue;
+      }
+      declared.set(name, at);
+      read(name, at);
+    }
+    return declared;
   };
 
   // ---- Roots first: the merged root of option income-expense must not name a root ----
@@ -113,17 +137,10 @@ export function collectDeclarations(
   const roots = new Map<string, AccountRoot>(
     BUILTIN_ROOTS.map(([name, type]) => [name, { name, type, builtin: true }]),
   );
-  const rootDeclared = new Map<string, Sourced>();
-  for (const at of kind("account-root")) {
-    const [name = "", type = ""] = at.d.args;
-    const first = rootDeclared.get(name);
-    if (first) {
-      duplicate(`account-root ${name}`, first, at);
-      continue;
-    }
-    rootDeclared.set(name, at);
+  firsts("account-root", (name, at) => {
+    const [, type = ""] = at.d.args;
     roots.set(name, { name, type: type as AccountType, builtin: false });
-  }
+  });
 
   // ---- Options ----
   const byName = new Map<SettingName, Sourced[]>();
@@ -145,7 +162,8 @@ export function collectDeclarations(
     if (!list) return undefined;
     const [first, ...rest] = list;
     if (!first) return undefined;
-    // Conflicting writings are all dropped: the result does not depend on their order.
+    // A setting written more than once is dropped, every writing of it, so the result does not
+    // depend on their order.
     for (const d of rest) report("option.duplicate", `option ${name} is written more than once`, d);
     if (rest.length > 0) return undefined;
     const text = first.d.args[1] ?? "";
@@ -163,14 +181,13 @@ export function collectDeclarations(
       out.push(diagnostic("option.missing-timezone", "no default time zone: using UTC", root));
   }
 
-  // Undefined when not written, not valid, or written twice.
   let decimalMark = read("decimal-mark")?.value;
   let groupMark = read("group-mark")?.value;
   if (decimalMark !== undefined && decimalMark === groupMark) {
     const at = byName.get("decimal-mark")?.[0];
     if (at) report("option.invalid-number-format", "decimal-mark and group-mark are the same", at);
-    decimalMark = ".";
-    groupMark = ",";
+    decimalMark = inherited?.decimalMark ?? ".";
+    groupMark = inherited?.groupMark ?? ",";
   }
   // When only one mark takes effect, the other's default gives way to it.
   if (inherited && decimalMark === undefined && groupMark === undefined) {
@@ -198,15 +215,21 @@ export function collectDeclarations(
   if (options.strict) strict = ["account", "commodity", "entity"];
 
   // `on [<name>]`: income and expense roots are shown under one merged root (docs/core/accounts.md).
+  // The name must not be an account root; whether accounts in use take it is checked once they
+  // are known.
   const ie = read("income-expense");
-  let incomeExpenseRoot: string | undefined;
+  // An inherited merged root gives way to an account root of the same name.
+  let incomeExpenseRoot =
+    inherited?.incomeExpenseRoot !== undefined && !roots.has(inherited.incomeExpenseRoot)
+      ? inherited.incomeExpenseRoot
+      : undefined;
   if (ie) {
     if (roots.has(ie.value))
       report("option.invalid-root", `${ie.value} is already an account root`, ie.at);
     else incomeExpenseRoot = ie.value;
   }
 
-  const padAccount = read("pad-account")?.value;
+  const padAccount = read("pad-account")?.value ?? inherited?.padAccount;
   const settings: LedgerSettings = {
     timezone: timezone ?? "UTC",
     ...(padAccount !== undefined && { padAccount }),
@@ -217,7 +240,7 @@ export function collectDeclarations(
     groupMark,
   };
 
-  const sources = new Map<Commodity | Account | Entity, SourcePath>();
+  const accountSources = new Map<Id, SourcePath>();
   const property = (d: DeclarationData, key: string): string | undefined => {
     const line = d.lines.find((l) => l.kind === "property" && l.key === key);
     return line?.kind === "property" ? line.value : undefined;
@@ -226,16 +249,8 @@ export function collectDeclarations(
   // ---- Commodities and aliases ----
   // The parser has checked each precision and alias line.
   const commodities = new Map<Id, Commodity>();
-  const commodityDeclared = new Map<Id, Sourced>();
   const aliasEntries: (AliasEntry & { at: Sourced })[] = [];
-  for (const at of kind("commodity")) {
-    const [id = ""] = at.d.args;
-    const first = commodityDeclared.get(id);
-    if (first) {
-      duplicate(`commodity ${id}`, first, at);
-      continue;
-    }
-    commodityDeclared.set(id, at);
+  const commodityDeclared = firsts("commodity", (id, at) => {
     let item = false;
     let precision: number | undefined;
     const aliases: CommodityAlias[] = [];
@@ -265,18 +280,15 @@ export function collectDeclarations(
         meta: metaFrom(at.d.lines, at.d.trailer),
       }),
     );
-  }
+  });
   // Commodities above come first, so each takes what they have already inherited.
-  const commoditiesByDepth = [...commodities.values()].sort(
-    (a, b) => a.id.split(":").length - b.id.split(":").length,
-  );
   const own = new Map(commodities);
-  for (const c of commoditiesByDepth) commodities.set(c.id, inheritCommodity(c, commodities));
+  for (const c of byDepth(commodities.values()))
+    commodities.set(c.id, inheritCommodity(c, commodities));
   for (const [id, at] of commodityDeclared) {
     const c = commodities.get(id);
     const written = own.get(id);
     if (!c || !written) continue;
-    sources.set(c, at.source);
     if (c.item && !written.item && written.precisionWritten)
       report(
         "commodity.item-precision",
@@ -285,27 +297,24 @@ export function collectDeclarations(
       );
   }
   // A conflicting alias is not loaded for any declaration; amounts read as if it were not declared.
+  // One equal to a code is reported on every declaration that writes it; one written by several
+  // declarations, on each after the first.
   const { table: aliasTable, conflicts } = aliasTableOf(aliasEntries, (t) => commodities.has(t));
-  for (const [first, ...others] of conflicts)
-    for (const o of others.length > 0 ? others : first ? [first] : [])
+  for (const group of conflicts) {
+    const isCode = group[0] !== undefined && commodities.has(group[0].text);
+    for (const o of isCode ? group : group.slice(1))
       report("commodity.alias-conflict", `alias "${o.text}" of ${o.owner} is already used`, o.at);
+  }
 
   // ---- Accounts ----
   const accounts = new Map<Id, Account>();
-  const accountDeclared = new Map<Id, Sourced>();
-  for (const at of kind("account")) {
-    const [id = ""] = at.d.args;
-    const first = accountDeclared.get(id);
-    if (first) {
-      duplicate(`account ${id}`, first, at);
-      continue;
-    }
-    accountDeclared.set(id, at);
+  const accountDeclared = firsts("account", (id, at) => {
     const primary = property(at.d, "primary");
     const displayName = property(at.d, "display-name");
     const obligation = property(at.d, "obligation") as ObligationKind | undefined;
     const padAccount = property(at.d, "pad-account");
     const shared = sharedOf(at, rootType(roots, id) === "shared", report);
+    const statement = statementOf(at, settings.weekStart, out);
     const account = makeAccount(id, roots, {
       ...(at.d.span && { span: at.d.span }),
       ...(at.d.anchor && { anchor: at.d.anchor.name }),
@@ -314,19 +323,17 @@ export function collectDeclarations(
       ...(obligation !== undefined && { obligation }),
       ...(padAccount !== undefined && { padAccount }),
       ...(shared && { shared }),
+      ...(statement && { statement }),
       meta: metaFrom(at.d.lines, at.d.trailer),
     });
     accounts.set(id, account);
-    sources.set(account, at.source);
-  }
+    accountSources.set(id, at.source);
+  });
 
   // An `obligation` inside an obligation account takes no effect; outer accounts come first.
-  const byDepth = [...accounts.values()]
-    .filter((a) => a.obligation !== undefined)
-    .sort((a, b) => a.id.split(":").length - b.id.split(":").length);
   const effective = new Map<Id, Account>();
   const nested = new Set<Id>();
-  for (const a of byDepth) {
+  for (const a of byDepth([...accounts.values()].filter((a) => a.obligation !== undefined))) {
     const place = obligationPlaceIn(a.id, effective);
     if (place === undefined) {
       effective.set(a.id, a);
@@ -353,22 +360,13 @@ export function collectDeclarations(
   }
   for (const [id, a] of accounts) {
     if (effective.has(id)) continue;
-    const rest: { -readonly [K in keyof Account]?: Account[K] } = { ...a };
-    delete rest.obligation;
-    accounts.set(id, inherit(rest as Account, effective));
+    const { obligation, ...rest } = a;
+    accounts.set(id, inherit(rest, effective));
   }
 
   // ---- Entities ----
   const entities = new Map<Id, Entity>();
-  const entityDeclared = new Map<Id, Sourced>();
-  for (const at of kind("entity")) {
-    const [id = ""] = at.d.args;
-    const first = entityDeclared.get(id);
-    if (first) {
-      duplicate(`entity ${id}`, first, at);
-      continue;
-    }
-    entityDeclared.set(id, at);
+  firsts("entity", (id, at) => {
     const displayName = property(at.d, "display-name");
     const entity: Entity = {
       id,
@@ -377,8 +375,7 @@ export function collectDeclarations(
       meta: metaFrom(at.d.lines, at.d.trailer),
     };
     entities.set(id, entity);
-    sources.set(entity, at.source);
-  }
+  });
 
   return {
     settings,
@@ -387,12 +384,35 @@ export function collectDeclarations(
     accounts,
     entities,
     aliases: aliasTable,
-    sources,
-    ...(incomeExpenseRoot !== undefined &&
-      ie && {
+    accountSources,
+    ...(ie &&
+      incomeExpenseRoot === ie.value && {
         incomeExpenseAt: { source: ie.at.source, ...(ie.at.d.span && { span: ie.at.d.span }) },
       }),
   };
+}
+
+/**
+ * An account's billing cycle (docs/core/cycles.md, "Billing cycles"): undefined without
+ * `statement`, without an anchor (`statement.missing-anchor`), or when the cycle is incomplete.
+ */
+function statementOf(
+  at: Sourced,
+  weekStart: LedgerSettings["weekStart"],
+  out: Diagnostic[],
+): Account["statement"] {
+  const line = at.d.lines.find((l) => l.kind === "property" && l.key === "statement");
+  if (line?.kind !== "property") return undefined;
+  const report = (code: Parameters<typeof diagnostic>[0], message: string, span?: SourceSpan) =>
+    out.push(diagnostic(code, message, at.source, span ?? at.d.span));
+  if (at.d.anchor === undefined || at.d.anchor.scope !== undefined) {
+    report(
+      "statement.missing-anchor",
+      `${at.d.args[0] ?? ""} has a statement but no anchor; it has no billing cycle`,
+    );
+    return undefined;
+  }
+  return billingCycleOf(line.children ?? [], line.span, weekStart, report);
 }
 
 const SHARED_PROPERTIES = new Set(["source", "self", "map"]);
@@ -455,7 +475,7 @@ function sharedOf(
 
 /**
  * An account inside an obligation account takes its `obligation`, and its `pad-account` unless it
- * declares one. `obligations` holds the obligation accounts.
+ * declares one. `obligations` holds the accounts that may be obligation accounts.
  */
 export function inherit(account: Account, obligations: ReadonlyMap<Id, Account>): Account {
   const place = obligationPlaceIn(account.id, obligations);
@@ -471,10 +491,10 @@ export function inherit(account: Account, obligations: ReadonlyMap<Id, Account>)
 
 /** A commodity with its parent; the other fields are as for one used without a declaration. */
 export function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity {
-  const colon = id.lastIndexOf(":");
+  const parent = parentOf(id);
   return {
     id,
-    ...(colon > 0 && { parent: id.slice(0, colon) }),
+    ...(parent !== undefined && { parent }),
     item: false,
     precision: 0,
     precisionWritten: false,
@@ -482,6 +502,20 @@ export function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity
     meta: {},
     ...extra,
   };
+}
+
+/**
+ * A commodity as the ledger settles it: as declared, or created as used without a declaration,
+ * inheriting from the declared commodities above it; a precision neither declared nor inherited is
+ * inferred from `decimals`, the most decimal places among its loaded amounts.
+ */
+export function settledCommodity(
+  id: Id,
+  declared: ReadonlyMap<Id, Commodity>,
+  decimals: number | undefined,
+): Commodity {
+  const c = declared.get(id) ?? inheritCommodity(makeCommodity(id), declared);
+  return c.precisionWritten ? c : { ...c, precision: decimals ?? 0 };
 }
 
 /**
@@ -506,17 +540,22 @@ function parentOf(id: Id): Id | undefined {
   return colon > 0 ? id.slice(0, colon) : undefined;
 }
 
+/** Commodities or accounts, those with fewer segments first. */
+function byDepth<T extends { readonly id: Id }>(items: Iterable<T>): T[] {
+  return [...items].sort((a, b) => a.id.split(":").length - b.id.split(":").length);
+}
+
 export function makeAccount(
   id: Id,
   roots: ReadonlyMap<string, AccountRoot>,
   extra: Partial<Account> = {},
 ): Account {
-  const colon = id.lastIndexOf(":");
+  const parent = parentOf(id);
   const type = rootType(roots, id);
   return {
     id,
     ...(type && { type }),
-    ...(colon > 0 && { parent: id.slice(0, colon) }),
+    ...(parent !== undefined && { parent }),
     meta: {},
     ...extra,
   };

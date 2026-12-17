@@ -5,8 +5,8 @@ import { obligationPlaceIn } from "../../data/model/account.js";
 import type { Account, Id, Posting, TimeValue, Transaction } from "../../data/model/types.js";
 import { compareTime, matches } from "../../data/time/time.js";
 import { abs, add, rational, sub, ZERO, type Rational } from "../../data/values/decimal.js";
-import { initialized, sourceOrder, type Hueke } from "../hueke.js";
-import { directionOf, withinHalfUnit } from "../normalize/shared.js";
+import { accountsById, initialized, sourceOrder, type Hueke } from "../hueke.js";
+import { balanceTolerance, directionOf, withinHalfUnit } from "../normalize/shared.js";
 
 /** One obligation in one commodity. */
 interface Progress {
@@ -43,7 +43,6 @@ function obligationPostings(ledger: Hueke, accounts: ReadonlyMap<Id, Account>): 
       found.push({ p, t, obligation: place.obligation, root: place.root });
     }
   }
-  // The sort is stable: within a transaction, postings keep their written order.
   found.sort((a, b) => compareTime(a.p.effective, b.p.effective) || order(a.t) - order(b.t));
   // A ledger that has not been initialized yet may still change.
   if (initialized(ledger)) kept.set(ledger, found);
@@ -55,7 +54,7 @@ function obligationPostings(ledger: Hueke, accounts: ReadonlyMap<Id, Account>): 
  * `at`; without `at`, every posting.
  */
 export function progress(ledger: Hueke, at?: TimeValue): Map<Id, Map<Id, Progress>> {
-  const accounts = new Map(ledger.accounts.map((a) => [a.id, a]));
+  const accounts = accountsById(ledger);
   const result = new Map<Id, Map<Id, Progress & { readonly postings: Posting[] }>>();
   for (const { p, obligation, root } of obligationPostings(ledger, accounts)) {
     if (at && !matches(p.effective, "until", at)) continue;
@@ -87,7 +86,7 @@ export function progress(ledger: Hueke, at?: TimeValue): Map<Id, Map<Id, Progres
 /** Whether the remainder is zero within the tolerance of Balance assertions. */
 export function isSettled(ledger: Hueke, commodity: Id, p: Progress): boolean {
   const precision = ledger.commodities.find((c) => c.id === commodity)?.precision ?? 0;
-  return withinHalfUnit(sub(p.original, p.repaid), precision);
+  return withinHalfUnit(sub(p.original, p.repaid), precision, balanceTolerance(p.postings));
 }
 
 /** The obligations settled in every commodity they have, at `at`. */

@@ -7,8 +7,6 @@ import type { AccountTreeRow, Amount, Diagnostic, Transaction } from "../../srcs
 /** The shared declarations of the use cases. */
 export const SHARED = `option timezone Asia/Taipei
 
-; Rule: declaration properties take no colon; metadata is written ";; key: value"
-
 account-root Bank asset
 
 commodity NTD

@@ -1,7 +1,7 @@
 // docs/core/group-ledgers.md
 import { describe, expect, it } from "vitest";
-import { balance, query } from "../../srcs/index.js";
-import type { Hueke, Transaction } from "../../srcs/index.js";
+import { balance, Hueke, pairedPostings, parse, query } from "../../srcs/index.js";
+import type { GroupLedger, Posting, Transaction } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, modules, rows } from "./ledger.js";
 
 const GROUP = `module shared "Tokyo trip"
@@ -152,6 +152,13 @@ describe("the example", () => {
           { entity: "BOB", ratio: "1" },
         ],
         account: "Shared:tokyo-trip",
+        rows: expect.any(Array) as unknown,
+        positions: [
+          { entity: "SUBANG", amounts: [{ value: "-10/3", commodity: "NTD" }] },
+          { entity: "AMY", amounts: [{ value: "-10/3", commodity: "NTD" }] },
+          { entity: "BOB", amounts: [{ value: "20/3", commodity: "NTD" }] },
+        ],
+        spending: [{ value: "13600", commodity: "NTD" }],
       },
     ]);
   });
@@ -326,6 +333,19 @@ describe("actual payments", () => {
     const h = trip(`${OPEN}${PAID.replace("#shared:tokyo-trip:hotel", tag)}`);
     expect(codes(h)).toContain("tag.wrong-target");
   });
+  it("cannot name a transaction of a group ledger that does not convert", () => {
+    const h = trip(`${OPEN.replace("self @SUBANG", "self @CAROL")}${PAID}`);
+    expect(codes(h)).toEqual(["shared.unknown-module", "tag.wrong-target"]);
+    expect(h.transactions.find((t) => t.description === "Hotel")?.tags).toEqual([]);
+  });
+  it("is not checked for its amounts when its group transaction has a member money without a member", () => {
+    const group = GROUP.replace(
+      "Pay:Card          -10000 NTD @SUBANG",
+      "Pay:Card          -10000 NTD",
+    );
+    const h = trip(`${OPEN}${PAID.replaceAll("10000 NTD", "9000 NTD")}`, group);
+    expect(codes(h)).toEqual(["shared.missing-member"]);
+  });
   it("stands on a transaction header only", () => {
     const h = trip(
       `${OPEN}\n2026-10-18 * "Hotel"\n    Shared:tokyo-trip  10000 NTD  #shared:tokyo-trip:hotel\n    Liabilities:Card\n`,
@@ -352,12 +372,24 @@ account-root Other shared
       Array(4).fill("trips/tokyo.hueke"),
     );
   });
+  it("rejects a price record", () => {
+    const h = trip(OPEN, `${GROUP}\n2026-10-15 price JPY 0.21 NTD\n`);
+    expect(codes(h)).toEqual(["module.forbidden-record"]);
+    expect(h.prices).toEqual([]);
+  });
   it("must start with exactly one module declaration", () => {
     const late = trip(OPEN, `option timezone UTC\n${GROUP}`);
     expect(codes(late)).toEqual(["module.missing-declaration"]);
     expect(converted(late)).toEqual([]);
     const twice = trip(OPEN, `${GROUP}\nmodule shared "Other"\n`);
     expect(codes(twice)).toEqual(["module.missing-declaration"]);
+  });
+  it("reports a merged root that is already an account root, in the group ledger", () => {
+    const h = trip(OPEN, `${GROUP}\noption income-expense on Expenses\n`);
+    expect(codes(h)).toEqual(["option.invalid-root"]);
+    expect(diagnostics(h, "option.invalid-root").map((d) => d.source)).toEqual([
+      "trips/tokyo.hueke",
+    ]);
   });
   it("takes the ledger's settings it does not write", () => {
     const h = trip(OPEN, GROUP.replace("option timezone Asia/Taipei\n", ""));
@@ -421,12 +453,30 @@ account-root Other shared
     ["amounts beyond the posting", "split @AMY 4000 @SUBANG", "split.exceeds"],
     ["ratios of zero", "split @AMY *0 @SUBANG *0", "split.zero-ratio"],
     ["self", "split self @AMY", "shared.invalid-split"],
+    ["a ratio written as an expression", "split @SUBANG @AMY *(2)", "parse.invalid-number"],
   ])("falls back to the default ratios on %s", (_, split, code) => {
     const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", split));
     expect(codes(h)).toEqual([code]);
     expect(converted(h)[1]).toBe(
       "shared:tokyo-trip:dinner: Expenses:Travel:Food 1000, Assets:Cash -3000, Shared:tokyo-trip 2000",
     );
+  });
+  it("shares the amount filled in for a posting whose amount is omitted", () => {
+    const h = trip(OPEN, GROUP.replace("Expenses:Food   3000 NTD", "Expenses:Food"));
+    expect(codes(h)).toEqual([]);
+    expect(converted(h)[1]).toBe(
+      "shared:tokyo-trip:dinner: Expenses:Travel:Food 1500, Assets:Cash -3000, Shared:tokyo-trip 1500",
+    );
+  });
+  it("leaves out a member whose ratio is written as an expression", () => {
+    const h = trip(OPEN, GROUP.replace("share @AMY 1", "share @AMY (1/3)"));
+    expect(diagnostics(h, "parse.invalid-number").map((d) => d.source)).toEqual([
+      "trips/tokyo.hueke",
+    ]);
+    expect(h.groups[0]?.shares.map((m) => m.entity)).toEqual(["SUBANG", "BOB"]);
+    // AMY's payment for the taxi now names someone not a member.
+    expect(codes(h)).toContain("shared.unknown-member");
+    expect(h.transactions.map((t) => t.id)).not.toContain("shared:tokyo-trip:taxi");
   });
   it("does not convert a split naming someone not a member", () => {
     const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", "split @SUBANG @CAROL"));
@@ -483,6 +533,11 @@ describe("shared accounts", () => {
   it("reports source, self and map on other accounts", () => {
     const h = trip(`${OPEN}\naccount Assets:Wallet\n    self @SUBANG\n    map A -> B\n`);
     expect(codes(h)).toEqual(["shared.wrong-account"]);
+  });
+  it("reports source on another account", () => {
+    const h = trip(`${OPEN}\naccount Assets:Wallet\n    source trips/tokyo.hueke as wallet\n`);
+    expect(codes(h)).toEqual(["shared.wrong-account"]);
+    expect(h.accounts.find((a) => a.id === "Assets:Wallet")?.shared).toBeUndefined();
   });
   it("needs a loaded group ledger", () => {
     const h = modules({ "main.hueke": OPEN });
@@ -611,6 +666,28 @@ describe("shared accounts", () => {
       .find((t) => t.id === "shared:tokyo-trip:hotel")
       ?.postings.find((p) => p.account === "Liabilities:Card");
     expect(card?.effective.localDate).toBe("2026-10-25");
+  });
+  it("balances on the shared account by commodity code, comparing code points", () => {
+    const h = trip(
+      OPEN,
+      `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @AMY
+    Pay:Cash        -30 B @AMY
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const gifts = h.transactions.find((t) => t.id === "shared:tokyo-trip:gifts");
+    expect(
+      gifts?.postings.map((p) => `${p.account} ${p.amount.value} ${p.amount.commodity}`),
+    ).toEqual([
+      "Expenses:Travel:Gifts 10 a",
+      "Expenses:Travel:Gifts 10 B",
+      "Shared:tokyo-trip -10 B",
+      "Shared:tokyo-trip -10 a",
+    ]);
   });
 });
 
@@ -943,5 +1020,922 @@ account-root Other shared
     expect(codes(h)).toEqual([code]);
     expect(sources(h, code)).toEqual([PATH]);
     expect(postings(h.transactions)[2]).toBe("taxi: Expenses:Transport 600, Pay:Cash -600");
+  });
+});
+
+describe("times of an actual payment", () => {
+  const of = (h: Hueke, id: string): Transaction | undefined =>
+    h.transactions.find((t) => t.id === id);
+  const HOTEL = "shared:tokyo-trip:hotel";
+  /** The actual payment for the hotel, with its date and its posting on the shared account. */
+  const paid = (date: string, shared = "Shared:tokyo-trip    10000 NTD"): string => `
+${date} * "Hotel" #shared:tokyo-trip:hotel
+    ${shared}
+    Liabilities:Card    -10000 NTD [2026-10-20]
+`;
+  /** Each posting of a transaction as "account localDate". */
+  const dates = (t: Transaction | undefined): string[] =>
+    (t?.postings ?? []).map((p) => `${p.account} ${p.effective.localDate}`);
+
+  it("moves the converted transaction to the payment's date, keeping its accounting time", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25")}`);
+    expect(codes(h)).toEqual([]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.effective.localDate).toBe("2026-10-25");
+    expect(hotel?.accounting.localDate).toBe("2026-10-18");
+    expect(dates(hotel)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-25",
+      "Shared:tokyo-trip 2026-10-25",
+    ]);
+  });
+  it("changes the position when the payment is made, and the accounting axis not at all", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25")}`);
+    expect(balanceOf(h, "Shared:tokyo-trip", "2026-10-24")).toBe("1300");
+    expect(balanceOf(h, "Shared:tokyo-trip", "2026-10-25")).toBe("23900/3");
+    expect(
+      rows(balance(h, query(h).accounts("Expenses:Travel").within("2026-10").axis("accounting"))),
+    ).toEqual([
+      "Expenses:Travel:Food 1500 NTD",
+      "Expenses:Travel:Lodging 10000/3 NTD",
+      "Expenses:Travel:Transport 200 NTD",
+    ]);
+    expect(
+      rows(
+        balance(
+          h,
+          query(h).accounts("Expenses:Travel:Lodging").within("2026-10-18").axis("accounting"),
+        ),
+      ),
+    ).toEqual(["Expenses:Travel:Lodging 10000/3 NTD"]);
+  });
+  it("orders the converted transaction by its new effective time", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25")}`);
+    expect(converted(h).map((line) => line.split(":")[2])).toEqual([
+      "dinner",
+      "taxi",
+      "hotel",
+      "pay-amy",
+      "pay-bob",
+    ]);
+    const ids = h.transactions.map((t) => t.id);
+    expect(ids.indexOf(HOTEL)).toBeGreaterThan(ids.indexOf("shared:tokyo-trip:taxi"));
+    expect(ids.indexOf(HOTEL)).toBeLessThan(ids.indexOf("shared:tokyo-trip:pay-amy"));
+  });
+  it("takes for the shared account the time of the payment's posting there", () => {
+    const h = trip(`${OPEN}${paid("2026-10-18", "Shared:tokyo-trip  10000 NTD [2026-10-22]")}`);
+    expect(codes(h)).toEqual([]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.effective.localDate).toBe("2026-10-18");
+    expect(dates(hotel)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-18",
+      "Shared:tokyo-trip 2026-10-22",
+    ]);
+  });
+  it("takes the latest of the payment's postings on the shared account and under it", () => {
+    const h = trip(
+      `${OPEN}${paid(
+        "2026-10-18",
+        "Shared:tokyo-trip  4000 NTD [2026-10-23]\n    Shared:tokyo-trip:card  6000 NTD [2026-10-26]\n    Shared:tokyo-trip  0 NTD [2026-10-21]",
+      )}`,
+    );
+    expect(codes(h)).toEqual([]);
+    expect(dates(of(h, HOTEL))).toEqual([
+      "Expenses:Travel:Lodging 2026-10-18",
+      "Shared:tokyo-trip 2026-10-26",
+    ]);
+  });
+  it("takes, for a payment dated with a period, the latest of its postings on the shared account", () => {
+    const h = trip(`${OPEN}${paid("2026-10", "Shared:tokyo-trip  10000 NTD [2026-10-22]")}`);
+    expect(codes(h)).toEqual([]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.effective.localDate).toBe("2026-10-22");
+    expect(hotel?.effective.precision).toBe("day");
+    expect(hotel?.accounting.localDate).toBe("2026-10-18");
+    expect(dates(hotel)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-22",
+      "Shared:tokyo-trip 2026-10-22",
+    ]);
+  });
+  it("keeps the group transaction's time for a payment dated with a period and nothing on the shared account", () => {
+    const h = trip(
+      `${OPEN}\n2026-10 * "Hotel" #shared:tokyo-trip:hotel\n    Assets:Cash   10000 NTD [2026-10-22]\n    Liabilities:Card  -10000 NTD [2026-10-20]\n`,
+    );
+    expect(codes(h)).toEqual(["shared.payment-mismatch"]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.effective.literal).toBe("2026-10-18");
+    expect(hotel?.effective.start).toBe("2026-10-17T16:00Z");
+    expect(dates(hotel)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-18",
+      "Shared:tokyo-trip 2026-10-18",
+    ]);
+  });
+  it("takes in each commodity the time of the payment's postings in it", () => {
+    const group = `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @SUBANG
+    Pay:Cash        -30 B @SUBANG
+`;
+    const payment = `
+2026-10-22 * "Gifts" #shared:tokyo-trip:gifts
+    Shared:tokyo-trip   30 a [2026-10-23]
+    Shared:tokyo-trip   30 B [2026-10-24]
+    Assets:Cash        -30 a
+    Assets:Cash        -30 B
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual([]);
+    const gifts = of(h, "shared:tokyo-trip:gifts");
+    expect(gifts?.effective.localDate).toBe("2026-10-22");
+    expect(gifts?.accounting.localDate).toBe("2026-10-21");
+    expect(
+      gifts?.postings.map((p) => `${p.account} ${p.amount.commodity} ${p.effective.localDate}`),
+    ).toEqual([
+      "Expenses:Travel:Gifts a 2026-10-22",
+      "Expenses:Travel:Gifts B 2026-10-22",
+      "Shared:tokyo-trip B 2026-10-24",
+      "Shared:tokyo-trip a 2026-10-23",
+    ]);
+  });
+  it("gives the converted effective time to a commodity the payment has nothing in, even when it does not match", () => {
+    const group = `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @SUBANG
+    Pay:Cash        -30 B @SUBANG
+`;
+    const payment = `
+2026-10-22 * "Gifts" #shared:tokyo-trip:gifts
+    Shared:tokyo-trip   30 a [2026-10-23]
+    Assets:Cash        -30 a
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual(["shared.payment-mismatch"]);
+    const gifts = of(h, "shared:tokyo-trip:gifts");
+    expect(gifts?.payment).toBe("~1");
+    expect(
+      gifts?.postings
+        .filter((p) => p.account === "Shared:tokyo-trip")
+        .map((p) => `${p.amount.commodity} ${p.effective.localDate}`),
+    ).toEqual(["B 2026-10-22", "a 2026-10-23"]);
+  });
+  it("still takes the time of a payment that does not match", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25").replaceAll("10000 NTD", "9000 NTD")}`);
+    expect(codes(h)).toEqual(["shared.payment-mismatch"]);
+    expect(of(h, HOTEL)?.effective.localDate).toBe("2026-10-25");
+  });
+  it("takes no time from a payment after the first", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25")}${paid("2026-10-27")}`);
+    expect(codes(h)).toEqual(["shared.multiple-replacement"]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.effective.localDate).toBe("2026-10-25");
+    expect(dates(hotel)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-25",
+      "Shared:tokyo-trip 2026-10-25",
+    ]);
+  });
+  it("keeps the group transaction's times without a payment", () => {
+    const h = trip(`${OPEN}${paid("2026-10-25")}`);
+    const dinner = of(h, "shared:tokyo-trip:dinner");
+    expect(dinner?.effective.localDate).toBe("2026-10-19");
+    expect(dinner?.accounting.localDate).toBe("2026-10-19");
+    expect(dates(dinner)).toEqual([
+      "Expenses:Travel:Food 2026-10-19",
+      "Assets:Cash 2026-10-19",
+      "Shared:tokyo-trip 2026-10-19",
+    ]);
+  });
+  it("keeps the accounting time the group transaction writes, in the group ledger's zone", () => {
+    const group = GROUP.replace("option timezone Asia/Taipei", "option timezone UTC").replace(
+      '2026-10-18 * %hotel "Hotel"',
+      '2026-10-18=2026-10 * %hotel "Hotel"',
+    );
+    const h = trip(`${OPEN}${paid("2026-10-25")}`, group);
+    expect(codes(h)).toEqual([]);
+    const hotel = of(h, HOTEL);
+    expect(hotel?.accounting.literal).toBe("2026-10");
+    expect(hotel?.accounting.timezone).toBe("UTC");
+    expect(hotel?.accounting.start).toBe("2026-10-01T00:00Z");
+    expect(hotel?.effective.timezone).toBe("Asia/Taipei");
+    expect(hotel?.effective.start).toBe("2026-10-24T16:00Z");
+  });
+  it("keeps the group transaction's effective time as the accounting time, in the group ledger's zone", () => {
+    const group = GROUP.replace("option timezone Asia/Taipei", "option timezone UTC");
+    const hotel = of(trip(`${OPEN}${paid("2026-10-25")}`, group), HOTEL);
+    expect(hotel?.accounting.timezone).toBe("UTC");
+    expect(hotel?.accounting.start).toBe("2026-10-18T00:00Z");
+    expect(hotel?.effective.timezone).toBe("Asia/Taipei");
+    expect(hotel?.effective.localDate).toBe("2026-10-25");
+  });
+});
+
+describe("pairs as one", () => {
+  const PAID = `
+2026-10-18 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Liabilities:Card    -10000 NTD [2026-10-20]
+`;
+  const onShared = (h: Hueke): Posting[] => query(h).accounts("Shared:tokyo-trip").postings();
+  const shown = (ps: readonly Posting[]): string[] =>
+    ps.map((p) => `${p.transaction} ${p.id} ${p.account} ${p.amount.value} ${p.amount.commodity}`);
+
+  it("reads the hotel and its payment as one posting", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    expect(codes(h)).toEqual([]);
+    const paired = pairedPostings(h, onShared(h));
+    expect(shown(paired)).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+      "shared:tokyo-trip:dinner shared:tokyo-trip:dinner.3 Shared:tokyo-trip 1500 NTD",
+      "shared:tokyo-trip:taxi shared:tokyo-trip:taxi.2 Shared:tokyo-trip -200 NTD",
+      "shared:tokyo-trip:pay-amy shared:tokyo-trip:pay-amy.2 Shared:tokyo-trip -4430 NTD",
+      "shared:tokyo-trip:pay-bob shared:tokyo-trip:pay-bob.2 Shared:tokyo-trip -3540 NTD",
+      "~balance.1 ~balance.1.1 Shared:tokyo-trip 10/3 NTD",
+    ]);
+    expect(paired[0]?.effective.localDate).toBe("2026-10-18");
+    // The pair stays two transactions in the ledger.
+    expect(shown(onShared(h))).toContain("~1 ~1.1 Shared:tokyo-trip 10000 NTD");
+  });
+  it("keeps every other posting as it is, in its order", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    const paired = pairedPostings(h, list);
+    const others = list.filter(
+      (p) => !p.id.startsWith("shared:tokyo-trip:hotel") && p.id !== "~1.1",
+    );
+    expect(paired.slice(1)).toHaveLength(others.length);
+    paired.slice(1).forEach((p, i) => {
+      expect(p).toBe(others[i]);
+    });
+  });
+  it("gives the latest time of the postings it adds up", () => {
+    const h = trip(
+      `${OPEN}${PAID.replace("Shared:tokyo-trip    10000 NTD", "Shared:tokyo-trip  10000 NTD [2026-10-22]")}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const pair = pairedPostings(h, onShared(h)).find((p) => p.transaction.endsWith(":hotel"));
+    expect(pair?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(pair?.effective.localDate).toBe("2026-10-22");
+  });
+  it("gives a posting even when the pair adds up to zero", () => {
+    const group = GROUP.replace(
+      "    Pay:Cash       -3000 NTD @SUBANG\n",
+      "    Pay:Cash       -1500 NTD @SUBANG\n    Pay:Cash       -1500 NTD @AMY\n",
+    );
+    const payment = `
+2026-10-19 * "Dinner" #shared:tokyo-trip:dinner
+    Shared:tokyo-trip   1500 NTD
+    Assets:Cash
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual([]);
+    const dinner = pairedPostings(h, onShared(h)).filter((p) => p.transaction.includes("dinner"));
+    expect(shown(dinner)).toEqual([
+      "shared:tokyo-trip:dinner shared:tokyo-trip:dinner.2 Shared:tokyo-trip 0 NTD",
+    ]);
+  });
+  it("does not add up postings under the shared account", () => {
+    const h = trip(
+      `${OPEN}${PAID.replace("Shared:tokyo-trip    10000", "Shared:tokyo-trip:card  10000")}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const list = onShared(h);
+    const card = list.find((p) => p.account === "Shared:tokyo-trip:card");
+    const paired = pairedPostings(h, list);
+    expect(card).toBeDefined();
+    expect(paired).toContain(card);
+    expect(paired).toHaveLength(list.length);
+    // The pair's posting on the shared account itself holds only the converted posting.
+    expect(shown(paired.filter((p) => p.transaction === "shared:tokyo-trip:hotel"))).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip -10000/3 NTD",
+    ]);
+    expect(card?.transaction).toBe("~1");
+  });
+  it("stands once, where the first of the pair's postings stands in the list", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    const payment = list.find((p) => p.id === "~1.1");
+    const own = list.find((p) => p.id === "shared:tokyo-trip:hotel.2");
+    const rest = list.filter((p) => p !== payment && p !== own);
+    if (!payment || !own) throw new Error("the pair's postings are missing");
+    const paired = pairedPostings(h, [rest[0] as Posting, payment, ...rest.slice(1), own]);
+    expect(paired).toHaveLength(rest.length + 1);
+    expect(paired[0]).toBe(rest[0]);
+    expect(shown(paired.slice(1, 2))).toEqual([
+      "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+    ]);
+    expect(paired.slice(2)).toEqual(rest.slice(1));
+  });
+  it("adds up the pair's postings when the list holds only one of them", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    for (const id of ["~1.1", "shared:tokyo-trip:hotel.2"]) {
+      const one = list.filter((p) => p.id === id);
+      expect(shown(pairedPostings(h, one))).toEqual([
+        "shared:tokyo-trip:hotel shared:tokyo-trip:hotel.2 Shared:tokyo-trip 20000/3 NTD",
+      ]);
+    }
+  });
+  it("gives one posting per commodity", () => {
+    const group = `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   30 B
+    Pay:Cash        -30 a @SUBANG
+    Pay:Cash        -30 B @SUBANG
+`;
+    const payment = `
+2026-10-21 * "Gifts" #shared:tokyo-trip:gifts
+    Shared:tokyo-trip   30 a
+    Shared:tokyo-trip   30 B
+    Assets:Cash        -30 a
+    Assets:Cash        -30 B
+`;
+    const h = trip(`${OPEN}${payment}`, group);
+    expect(codes(h)).toEqual([]);
+    const gifts = pairedPostings(h, onShared(h)).filter((p) => p.transaction.includes("gifts"));
+    expect(shown(gifts).sort()).toEqual([
+      "shared:tokyo-trip:gifts shared:tokyo-trip:gifts.3 Shared:tokyo-trip 20 B",
+      "shared:tokyo-trip:gifts shared:tokyo-trip:gifts.4 Shared:tokyo-trip 20 a",
+    ]);
+  });
+  it("gives the same posting each time", () => {
+    const h = trip(`${MAIN}${PAID}`);
+    const list = onShared(h);
+    expect(pairedPostings(h, list)[0]).toBe(pairedPostings(h, list)[0]);
+  });
+  it("changes nothing without a pair", () => {
+    const h = trip(MAIN);
+    const list = onShared(h);
+    const paired = pairedPostings(h, list);
+    expect(paired).toEqual(list);
+    paired.forEach((p, i) => {
+      expect(p).toBe(list[i]);
+    });
+  });
+  it("throws before initialization", () => {
+    const h = new Hueke();
+    h.load("main.hueke", parse("main.hueke", MAIN));
+    expect(() => pairedPostings(h, [])).toThrow();
+  });
+});
+
+describe("spans of converted postings", () => {
+  const PATH = "trips/tokyo.hueke";
+  it("gives a converted posting its group posting's span, and no origin", () => {
+    const h = trip(MAIN);
+    const alone = modules({ [PATH]: GROUP }, PATH);
+    const hotel = h.transactions.find((t) => t.id === "shared:tokyo-trip:hotel");
+    const written = alone.transactions.find((t) => t.id === "hotel");
+    const [lodging, card] = hotel?.postings ?? [];
+    expect(lodging?.span).toEqual(written?.postings[0]?.span);
+    expect(card?.span).toEqual(written?.postings[1]?.span);
+    expect(GROUP.slice(lodging?.span?.start, lodging?.span?.end)).toMatch(/^Expenses:Lodging/);
+    expect(GROUP.slice(card?.span?.start, card?.span?.end)).toMatch(/^Pay:Card/);
+    expect(lodging).not.toHaveProperty("origin");
+    expect(card).not.toHaveProperty("origin");
+  });
+  it("gives the shared account's postings no span", () => {
+    const h = trip(MAIN);
+    const shared = h.transactions
+      .filter((t) => t.id.startsWith("shared:tokyo-trip:"))
+      .flatMap((t) => t.postings)
+      .filter((p) => p.account === "Shared:tokyo-trip");
+    expect(shared).toHaveLength(5);
+    for (const p of shared) {
+      expect(p).not.toHaveProperty("span");
+      expect(p).not.toHaveProperty("origin");
+    }
+  });
+});
+
+describe("group table", () => {
+  const NTD = (value: string) => [{ value, commodity: "NTD" }];
+  const table = (h: Hueke): GroupLedger => {
+    const [g] = h.groups;
+    if (!g) throw new Error("no group ledger");
+    return g;
+  };
+  /** Each row without its effective time and span. */
+  const plainRows = (g: GroupLedger) =>
+    g.rows.map((r) => {
+      const { effective: _e, span: _s, ...rest } = r;
+      return rest;
+    });
+
+  it("gives the example's rows", () => {
+    const g = table(trip(MAIN));
+    expect(plainRows(g)).toStrictEqual([
+      {
+        id: "hotel",
+        converted: "shared:tokyo-trip:hotel",
+        description: "Hotel",
+        spending: NTD("10000"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("20000/3") },
+          { entity: "AMY", amounts: NTD("-10000/3") },
+          { entity: "BOB", amounts: NTD("-10000/3") },
+        ],
+      },
+      {
+        id: "dinner",
+        converted: "shared:tokyo-trip:dinner",
+        description: "Dinner, BOB was not there",
+        spending: NTD("3000"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("1500") },
+          { entity: "AMY", amounts: NTD("-1500") },
+        ],
+      },
+      {
+        id: "taxi",
+        converted: "shared:tokyo-trip:taxi",
+        description: "Taxi",
+        spending: NTD("600"),
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-200") },
+          { entity: "AMY", amounts: NTD("400") },
+          { entity: "BOB", amounts: NTD("-200") },
+        ],
+      },
+      {
+        id: "pay-amy",
+        converted: "shared:tokyo-trip:pay-amy",
+        description: "AMY pays SUBANG",
+        spending: [],
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-4430") },
+          { entity: "AMY", amounts: NTD("4430") },
+        ],
+      },
+      {
+        id: "pay-bob",
+        converted: "shared:tokyo-trip:pay-bob",
+        description: "BOB pays SUBANG",
+        spending: [],
+        positions: [
+          { entity: "SUBANG", amounts: NTD("-3540") },
+          { entity: "BOB", amounts: NTD("3540") },
+        ],
+      },
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-10/3") },
+      { entity: "AMY", amounts: NTD("-10/3") },
+      { entity: "BOB", amounts: NTD("20/3") },
+    ]);
+    expect(g.spending).toStrictEqual(NTD("13600"));
+  });
+  it("gives each row its group transaction's time and place in the group ledger", () => {
+    const g = table(trip(MAIN));
+    expect(g.rows.map((r) => r.effective.localDate)).toEqual([
+      "2026-10-18",
+      "2026-10-19",
+      "2026-10-20",
+      "2026-10-30",
+      "2026-10-30",
+    ]);
+    const [hotel] = g.rows;
+    expect(GROUP.slice(hotel?.span?.start, hotel?.span?.end)).toMatch(/^2026-10-18 \* %hotel/);
+  });
+  it("gives the owner's amounts as the converted postings on the shared account", () => {
+    const h = trip(MAIN);
+    const g = table(h);
+    for (const r of g.rows) {
+      const t = h.transactions.find((x) => x.id === r.converted);
+      const own = t?.postings.filter((p) => p.account === "Shared:tokyo-trip") ?? [];
+      expect(r.positions?.find((m) => m.entity === "SUBANG")?.amounts).toEqual(
+        own.map((p) => p.amount),
+      );
+    }
+  });
+  it("is not changed by actual payments", () => {
+    const paid = `
+2026-10-25 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Liabilities:Card    -10000 NTD
+`;
+    expect(trip(`${MAIN}${paid}`).groups).toStrictEqual(trip(MAIN).groups);
+  });
+  it("keeps a row's positions when it does not convert for an unmapped account", () => {
+    const h = trip(OPEN.replace("    map Pay:Transfer -> Bank:Checking\n", ""));
+    const g = table(h);
+    const payAmy = g.rows.find((r) => r.id === "pay-amy");
+    expect(payAmy).not.toHaveProperty("converted");
+    expect(payAmy?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-4430") },
+      { entity: "AMY", amounts: NTD("4430") },
+    ]);
+    expect(g.positions).toStrictEqual(table(trip(MAIN)).positions);
+  });
+  it("keeps a row where the owner has nothing, without converting it", () => {
+    const g = table(
+      trip(
+        OPEN,
+        GROUP.replace(
+          "Expenses:Transport   600 NTD",
+          "Expenses:Transport   600 NTD\n        split @AMY @BOB",
+        ),
+      ),
+    );
+    const taxi = g.rows.find((r) => r.id === "taxi");
+    expect(taxi).not.toHaveProperty("converted");
+    expect(taxi?.positions).toStrictEqual([
+      { entity: "AMY", amounts: NTD("300") },
+      { entity: "BOB", amounts: NTD("-300") },
+    ]);
+  });
+  it.each([
+    [
+      "member money without a member",
+      "Pay:Cash            -600 NTD @AMY",
+      "Pay:Cash            -600 NTD",
+    ],
+    [
+      "member money of someone not a member",
+      "Pay:Cash            -600 NTD @AMY",
+      "Pay:Cash            -600 NTD @CAROL",
+    ],
+    [
+      "a split naming someone not a member",
+      "Expenses:Transport   600 NTD",
+      "Expenses:Transport   600 NTD\n        split @SUBANG @CAROL",
+    ],
+  ])("gives no positions for %s, but still counts the spending", (_, from, to) => {
+    const g = table(trip(OPEN, GROUP.replace(from, to)));
+    const taxi = g.rows.find((r) => r.id === "taxi");
+    expect(taxi).not.toHaveProperty("positions");
+    expect(taxi).not.toHaveProperty("converted");
+    expect(taxi?.spending).toStrictEqual(NTD("600"));
+    expect(g.spending).toStrictEqual(NTD("13600"));
+    // The group's positions without the taxi's.
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("590/3") },
+      { entity: "AMY", amounts: NTD("-1210/3") },
+      { entity: "BOB", amounts: NTD("620/3") },
+    ]);
+  });
+  it("counts a price in its commodity in positions, and the amount's commodity in spending", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-21 * %museum "Museum"
+    Expenses:Fun   9000 JPY @@ 1992 NTD
+    Pay:Cash      -1992 NTD @AMY
+`,
+      ),
+    );
+    const museum = g.rows.find((r) => r.id === "museum");
+    expect(museum?.spending).toStrictEqual([{ value: "9000", commodity: "JPY" }]);
+    expect(museum?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-664") },
+      { entity: "AMY", amounts: NTD("1328") },
+      { entity: "BOB", amounts: NTD("-664") },
+    ]);
+    expect(g.spending).toStrictEqual([
+      { value: "9000", commodity: "JPY" },
+      { value: "13600", commodity: "NTD" },
+    ]);
+  });
+  it("counts income as negative spending", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-22 * %refund "Refund"
+    Income:Refund   -300 NTD
+    Pay:Cash         300 NTD @AMY
+`,
+      ),
+    );
+    const refund = g.rows.find((r) => r.id === "refund");
+    expect(refund?.spending).toStrictEqual(NTD("-300"));
+    expect(refund?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("100") },
+      { entity: "AMY", amounts: NTD("-200") },
+      { entity: "BOB", amounts: NTD("100") },
+    ]);
+    expect(g.spending).toStrictEqual(NTD("13300"));
+  });
+  it("maps commodities and members", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @SUBANG -> @ME\n    map commodity NTD -> TWD\n",
+      ),
+    );
+    const g = table(h);
+    const TWD = (value: string) => [{ value, commodity: "TWD" }];
+    expect(g.rows[0]?.spending).toStrictEqual(TWD("10000"));
+    expect(g.rows[0]?.positions).toStrictEqual([
+      { entity: "ME", amounts: TWD("20000/3") },
+      { entity: "AMY", amounts: TWD("-10000/3") },
+      { entity: "BOB", amounts: TWD("-10000/3") },
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "ME", amounts: TWD("-10/3") },
+      { entity: "AMY", amounts: TWD("-10/3") },
+      { entity: "BOB", amounts: TWD("20/3") },
+    ]);
+    expect(g.spending).toStrictEqual(TWD("13600"));
+    // The shares keep the group ledger's members.
+    expect(g.shares.map((s) => s.entity)).toEqual(["SUBANG", "AMY", "BOB"]);
+  });
+  it("lists a member with nothing in the group's positions only", () => {
+    const g = table(
+      trip(OPEN, GROUP.replace("    share @BOB 1\n", "    share @BOB 1\n    share @CAROL 0\n")),
+    );
+    expect(g.rows.every((r) => r.positions?.every((m) => m.entity !== "CAROL"))).toBe(true);
+    expect(g.positions.map((m) => m.entity)).toEqual(["SUBANG", "AMY", "BOB", "CAROL"]);
+    expect(g.positions[3]).toStrictEqual({ entity: "CAROL", amounts: [] });
+  });
+  it("leaves out commodities that add up to zero", () => {
+    const g = table(
+      trip(
+        OPEN,
+        `${GROUP}
+2026-10-23 * %even "Each paid their own"
+    Expenses:Food   300 NTD
+    Expenses:Food   300 NTD
+    Expenses:Food  -300 NTD
+    Pay:Cash       -100 NTD @SUBANG
+    Pay:Cash       -100 NTD @AMY
+    Pay:Cash       -100 NTD @BOB
+`,
+      ),
+    );
+    const even = g.rows.find((r) => r.id === "even");
+    expect(even?.spending).toStrictEqual(NTD("300"));
+    expect(even?.positions).toStrictEqual([]);
+    const zero = table(
+      trip(
+        OPEN,
+        `${GROUP}\n2026-10-23 * %nothing "Nothing"\n    Expenses:Food   300 NTD\n    Expenses:Food  -300 NTD\n`,
+      ),
+    ).rows.find((r) => r.id === "nothing");
+    expect(zero?.spending).toStrictEqual([]);
+  });
+  it("gives an unbalanced group transaction positions that do not add up to zero", () => {
+    const h = trip(OPEN, GROUP.replace("Pay:Card          -10000 NTD", "Pay:Card -9000 NTD"));
+    expect(codes(h)).toContain("txn.unbalanced");
+    const hotel = table(h).rows.find((r) => r.id === "hotel");
+    expect(hotel?.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("17000/3") },
+      { entity: "AMY", amounts: NTD("-10000/3") },
+      { entity: "BOB", amounts: NTD("-10000/3") },
+    ]);
+  });
+  it("leaves out fields that have no value", () => {
+    const h = trip(
+      OPEN,
+      `${GROUP.replace('module shared "Tokyo trip"', "module shared")}
+2026-10-23 * %snack
+    Expenses:Food   30 NTD
+    Pay:Cash       -30 NTD @AMY
+`,
+    );
+    const g = table(h);
+    expect(Object.keys(g).sort()).toEqual(
+      ["account", "name", "path", "positions", "rows", "shares", "spending"].sort(),
+    );
+    const snack = g.rows.find((r) => r.id === "snack");
+    expect(Object.keys(snack ?? {}).sort()).toEqual(
+      ["converted", "effective", "id", "positions", "span", "spending"].sort(),
+    );
+    const noShare = table(
+      trip(
+        OPEN,
+        `${GROUP}\n2026-10-23 * %bob\n    Expenses:Food   30 NTD\n        split @BOB\n    Pay:Cash  -30 NTD @BOB\n`,
+      ),
+    ).rows.find((r) => r.id === "bob");
+    expect(Object.keys(noShare ?? {}).sort()).toEqual(
+      ["effective", "id", "positions", "span", "spending"].sort(),
+    );
+    expect(noShare?.positions).toStrictEqual([]);
+  });
+});
+
+describe("the shared account's time in a conversion", () => {
+  const sharedDate = (t: Transaction | undefined): string | undefined =>
+    t?.postings.find((p) => p.account === "Shared:tokyo-trip")?.effective.localDate;
+  /** The group ledger with AMY's payment dated with a period, each posting writing its own day. */
+  const monthly = (subang: string, amy: string): string =>
+    GROUP.replace('2026-10-30 * %pay-amy "AMY pays SUBANG"', '2026-10 * %pay-amy "AMY pays SUBANG"')
+      .replace("Pay:Transfer    4430 NTD @SUBANG", `Pay:Transfer    4430 NTD [${subang}] @SUBANG`)
+      .replace("Pay:Transfer   -4430 NTD @AMY", `Pay:Transfer   -4430 NTD [${amy}] @AMY`);
+
+  it("takes, for a group transaction dated with a period, the latest of the converted postings", () => {
+    const h = trip(OPEN, monthly("2026-10-30", "2026-10-28"));
+    expect(codes(h)).toEqual([]);
+    const pay = h.transactions.find((t) => t.id === "shared:tokyo-trip:pay-amy");
+    expect(pay?.effective.literal).toBe("2026-10");
+    expect(
+      pay?.postings.map((p) => `${p.account} ${p.effective.literal} ${p.effective.localDate}`),
+    ).toEqual(["Bank:Checking 2026-10-30 2026-10-30", "Shared:tokyo-trip 2026-10-30 2026-10-30"]);
+  });
+  it("does not take the time of another member's money", () => {
+    const h = trip(OPEN, monthly("2026-10-28", "2026-10-30"));
+    expect(codes(h)).toEqual([]);
+    const pay = h.transactions.find((t) => t.id === "shared:tokyo-trip:pay-amy");
+    expect(pay?.effective.literal).toBe("2026-10");
+    expect(sharedDate(pay)).toBe("2026-10-28");
+    expect(pay?.postings.find((p) => p.account === "Shared:tokyo-trip")?.effective.literal).toBe(
+      "2026-10-28",
+    );
+  });
+  it("takes the group transaction's day, even when the owner's money has a later one", () => {
+    const h = trip(
+      OPEN,
+      GROUP.replace(
+        "Pay:Card          -10000 NTD @SUBANG",
+        "Pay:Card  -10000 NTD [2026-10-25] @SUBANG",
+      ),
+    );
+    expect(codes(h)).toEqual([]);
+    const hotel = h.transactions.find((t) => t.id === "shared:tokyo-trip:hotel");
+    expect(hotel?.effective.localDate).toBe("2026-10-18");
+    expect(hotel?.postings.map((p) => `${p.account} ${p.effective.localDate}`)).toEqual([
+      "Expenses:Travel:Lodging 2026-10-18",
+      "Liabilities:Card 2026-10-25",
+      "Shared:tokyo-trip 2026-10-18",
+    ]);
+  });
+});
+
+describe("pairs as one, in a commodity of the payment alone", () => {
+  const onShared = (h: Hueke): Posting[] => query(h).accounts("Shared:tokyo-trip").postings();
+  /** An actual payment for the hotel that also pays 5 USD, which the hotel does not ask for. */
+  const PAID = `
+2026-10-18 * "Hotel" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip    10000 NTD
+    Shared:tokyo-trip    5 USD
+    Liabilities:Card    -10000 NTD
+    Assets:Cash         -5 USD
+`;
+
+  it("gives the payment's posting and fields, in the converted transaction", () => {
+    const h = trip(`${OPEN}${PAID}`);
+    expect(codes(h)).toEqual(["shared.payment-mismatch"]);
+    const hotel = h.transactions.find((t) => t.id === "shared:tokyo-trip:hotel");
+    expect(
+      hotel?.postings.filter((p) => p.account === "Shared:tokyo-trip").map((p) => p.amount),
+    ).toEqual([{ value: "-10000/3", commodity: "NTD" }]);
+    const paired = pairedPostings(h, onShared(h)).filter(
+      (p) => p.transaction === "shared:tokyo-trip:hotel",
+    );
+    const usd = paired.find((p) => p.amount.commodity === "USD");
+    const written = h.transactions
+      .find((t) => t.id === "~1")
+      ?.postings.find((p) => p.amount.commodity === "USD" && p.account === "Shared:tokyo-trip");
+    expect(written?.status).toBe("cleared");
+    expect(usd?.id).toBe(written?.id);
+    expect(usd?.id).toBe("~1.2");
+    expect(usd?.transaction).toBe("shared:tokyo-trip:hotel");
+    expect(usd?.account).toBe("Shared:tokyo-trip");
+    expect(usd?.amount).toEqual({ value: "5", commodity: "USD" });
+    expect(usd?.status).toBe("cleared");
+    expect(usd?.effective.localDate).toBe("2026-10-18");
+    const ntd = paired.find((p) => p.amount.commodity === "NTD");
+    expect(ntd?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(ntd?.amount.value).toBe("20000/3");
+  });
+  it("takes the converted posting's status when it comes first, though the payment is cleared", () => {
+    const h = trip(
+      `${OPEN}\n2026-10-18 * "Hotel" #shared:tokyo-trip:hotel\n    Shared:tokyo-trip    10000 NTD\n    Liabilities:Card    -10000 NTD\n`,
+    );
+    expect(codes(h)).toEqual([]);
+    const payment = h.transactions.find((t) => t.id === "~1");
+    expect(payment?.status).toBe("cleared");
+    expect(payment?.postings.every((p) => p.status === "cleared")).toBe(true);
+    const pair = pairedPostings(h, onShared(h)).find(
+      (p) => p.transaction === "shared:tokyo-trip:hotel",
+    );
+    expect(pair?.id).toBe("shared:tokyo-trip:hotel.2");
+    expect(pair?.status).toBe("none");
+  });
+});
+
+describe("members of the group table", () => {
+  const NTD = (value: string) => [{ value, commodity: "NTD" }];
+  const group = (h: Hueke): GroupLedger => {
+    const [g] = h.groups;
+    if (!g) throw new Error("no group ledger");
+    return g;
+  };
+
+  it("counts members mapped to one entity as one, in rows and in positions", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @AMY -> @FRIENDS\n    map @BOB -> @FRIENDS\n",
+      ),
+      `${GROUP}
+2026-10-31 * %amy-bob "AMY pays BOB"
+    Pay:Transfer    100 NTD @BOB
+    Pay:Transfer   -100 NTD @AMY
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const g = group(h);
+    expect(g.rows.map((r) => [r.id, r.positions])).toStrictEqual([
+      [
+        "hotel",
+        [
+          { entity: "SUBANG", amounts: NTD("20000/3") },
+          { entity: "FRIENDS", amounts: NTD("-20000/3") },
+        ],
+      ],
+      [
+        "dinner",
+        [
+          { entity: "SUBANG", amounts: NTD("1500") },
+          { entity: "FRIENDS", amounts: NTD("-1500") },
+        ],
+      ],
+      [
+        "taxi",
+        [
+          { entity: "SUBANG", amounts: NTD("-200") },
+          { entity: "FRIENDS", amounts: NTD("200") },
+        ],
+      ],
+      [
+        "pay-amy",
+        [
+          { entity: "SUBANG", amounts: NTD("-4430") },
+          { entity: "FRIENDS", amounts: NTD("4430") },
+        ],
+      ],
+      [
+        "pay-bob",
+        [
+          { entity: "SUBANG", amounts: NTD("-3540") },
+          { entity: "FRIENDS", amounts: NTD("3540") },
+        ],
+      ],
+      // AMY and BOB come to zero as one.
+      ["amy-bob", []],
+    ]);
+    expect(g.positions).toStrictEqual([
+      { entity: "SUBANG", amounts: NTD("-10/3") },
+      { entity: "FRIENDS", amounts: NTD("10/3") },
+    ]);
+  });
+  it("gives the owner's amounts as the converted postings on the shared account, in each commodity", () => {
+    const h = trip(
+      OPEN.replace(
+        "    self @SUBANG\n",
+        "    self @SUBANG\n    map @SUBANG -> @ME\n    map @AMY -> @FRIENDS\n",
+      ),
+      `${GROUP}
+2026-10-21 * %gifts "Gifts"
+    Expenses:Gifts   30 a
+    Expenses:Gifts   60 B
+        split @SUBANG @AMY
+    Pay:Cash        -30 a @AMY
+    Pay:Cash        -60 B @SUBANG
+`,
+    );
+    expect(codes(h)).toEqual([]);
+    const g = group(h);
+    expect(g.rows).toHaveLength(6);
+    for (const r of g.rows) {
+      const t = h.transactions.find((x) => x.id === r.converted);
+      const own = t?.postings.filter((p) => p.account === "Shared:tokyo-trip") ?? [];
+      expect(r.positions?.find((m) => m.entity === "ME")?.amounts ?? []).toEqual(
+        own.map((p) => p.amount),
+      );
+    }
+    expect(g.rows.find((r) => r.id === "gifts")?.positions?.[0]).toStrictEqual({
+      entity: "ME",
+      amounts: [
+        { value: "30", commodity: "B" },
+        { value: "-10", commodity: "a" },
+      ],
+    });
+  });
+});
+
+describe("order of the group table", () => {
+  it("gives the rows in written order, not by date", () => {
+    const taxi = `2026-10-20 * %taxi "Taxi"
+    Expenses:Transport   600 NTD
+    Pay:Cash            -600 NTD @AMY
+`;
+    const pay = `2026-10-30 * %pay-bob "BOB pays SUBANG"
+    Pay:Transfer    3540 NTD @SUBANG
+    Pay:Transfer   -3540 NTD @BOB
+`;
+    const group = GROUP.replace(`${taxi}\n`, "")
+      .replace(pay, "")
+      .replace('2026-10-18 * %hotel "Hotel"', `${pay}\n${taxi}\n2026-10-18 * %hotel "Hotel"`);
+    expect(group.indexOf("%pay-bob")).toBeLessThan(group.indexOf("%hotel"));
+    const h = trip(OPEN, group);
+    expect(codes(h)).toEqual([]);
+    const [g] = h.groups;
+    expect(g?.rows.map((r) => r.id)).toEqual(["pay-bob", "taxi", "hotel", "dinner", "pay-amy"]);
+    expect(g?.positions).toStrictEqual(trip(OPEN).groups[0]?.positions);
   });
 });

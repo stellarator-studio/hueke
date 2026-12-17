@@ -13,7 +13,7 @@ This document defines the canonical form in which Core writes ledger text, and w
 
 ## Concepts
 
-The **canonical form** is the one way Core writes ledger text. **Serialization** writes one Raw record in canonical form. **Formatting** would rewrite a whole module in canonical form for the platform to apply; Core never writes files.
+The **canonical form** is the one way Core writes ledger text. **Serialization** writes one Raw record in canonical form. **Formatting** would rewrite a whole module in canonical form.
 
 ## Behavior
 
@@ -27,19 +27,20 @@ Status: `implemented`
 | Postings | A lead (optional `* `, then the account), then the amount. Among a transaction's postings that have an amount, the numbers end in one column: the leftmost column at which every such line has at least two spaces between its lead and its number, so the tightest line has exactly two. The rest of the line follows with single spaces. A posting without an amount does not count toward the column |
 | Other separators | One space between tokens, also in properties such as `alias NT$ prefix` |
 | Token order | As in [records.md](records.md) |
-| Properties | Under a declaration, in a fixed order: `commodity`: `display-name`, `item`, `precision`, `format`, `alias`; `account`: `display-name`, `active` [specified], `obligation`, `pad-account`, `primary`, `allow`, `deny`, `source`, `self`, `map` [specified]; `entity`: `display-name`; `rule` [specified]: `cap-group`, then each segment in written order as `active`, `rate` or `fixed`, `cap`, `minimum`, `rounding`, then the template lines; `module` [specified]: `share`. Under a transaction [specified]: `share`, then `into`. A property that may repeat (`alias`, `map`, `share`, `cap`, `minimum`) keeps its written order. Metadata comes after the properties, in written order |
-| Splits [specified] | `split`, then members, `paid-by @<entity>`, `-> <obligation>`, with single spaces. A ratio is written `*` joined to its number: `split @AMY *2 @BOB`, `share @AMY 2` |
+| Properties | Under a declaration, in a fixed order: `commodity`: `display-name`, `item`, `precision`, `format`, `alias`; `account`: `display-name`, `active` [specified], `obligation`, `pad-account`, `primary`, `allow` [specified], `deny` [specified], `statement`, `source`, `self`, `map`; under `statement`: each segment in `from` order as `from`, `every`, then `count`, `until`, `due`, `override`; `entity`: `display-name`; `rule` [specified]: `cap-group`, then each segment in written order as `active`, `rate` or `fixed`, `cap`, `minimum`, `rounding`, then the template lines; `module`: `share`. Under a transaction [specified]: `share`, then `into`. A property that may repeat (`alias`, `map`, `share`, `cap`, `minimum`, `override`) keeps its written order. Metadata comes after the properties, in written order |
+| Splits | `split`, then members or a table, `paid-by @<entity>`, `-> <obligation>`, with single spaces; `paid-by` lines the same way. A ratio is written `*` joined to its number: `split @AMY *2 @BOB`, `share @AMY 2` |
 | Lists [specified] | `allow NTD, JPY`: `, ` between items; aliases written as codes |
+| Price records | `<time> price <commodity> <amount>`, with single spaces; the commodity as its code |
 | References | `@NAT`, never `@person:NAT`; another role is kept: `@payer:KEN`. On a Balance, the entity follows the account: `balance Bank:Checking @acme 52000 NTD` |
-| Tags | `#travel`, `^trip`, `%lunch`, never `#tag:travel`, `^tag:trip`, `%tag:lunch`; another scope is kept: `#refund:t_book`, `%shared:tokyo-trip`, `^shared:tokyo-trip`, `#shared:tokyo-trip`. `#rule:withhold-5`, `#shared:tokyo-trip:hotel` [specified]. A tag with a reserved scope or a period is unsupported syntax and has no canonical form (see below) |
+| Tags | `#travel`, `^trip`, `%lunch`, never `#tag:travel`, `^tag:trip`, `%tag:lunch`; another scope is kept: `#refund:t_book`, `%shared:tokyo-trip`, `^shared:tokyo-trip`, `#shared:tokyo-trip`. `#shared:tokyo-trip:hotel`; `#rule:withhold-5` [specified]. A period anchor is written with its label, never its number: `%card/2026-10`, `#statement:card/2026-10/2`, not `%card/n10` or `%card/2026-10/1`; a period the billing cycle does not have, such as one before its `from`, stays as written. A tag with a reserved scope, or another period, is unsupported syntax and has no canonical form (see below) |
 | Numbers | The ledger's decimal mark; the ledger's group mark between every three digits before the decimal mark (none with `group-mark none`); the decimal places as written. An expression is kept exactly as written |
 | Commodities | Always the code: `180 NTD`, never an alias |
 | Omitted amounts | Stay omitted |
-| Times | As written |
-| Breakdowns | `- <name>  <figures>`, two spaces after the name; one space between the quantity and its unit and around `*` and `=`; `*` for `×`: `- Bubble tea  3 cups * 40 NTD = 120 NTD`. A name is quoted only when it must be (see [records.md](records.md), "Breakdowns") |
+| Times | As written, once checked as the parser checks them |
+| Breakdowns | `- <name>  <figures>`, two spaces after the name; one space between the quantity and its unit and around `*` and `=`; `*` for `×`: `- Bubble tea  3 cups * 40 NTD = 120 NTD`. A name is quoted only when it must be (see [records.md](records.md), "Breakdowns"). A figure that cannot be read is written as written, trimmed |
 | Strings | As in [lexical.md](lexical.md), "Strings and values" |
-| Values | Quoted only when they must be: when they start with `"`, contain `;`, or have leading or trailing whitespace (see [lexical.md](lexical.md), "Strings and values"). An `include` path is quoted when it contains whitespace or any of `;` `"` `(` `)` `[` `]` `{` `}` |
-| Metadata and comments | `;; key: value` and `; text`; at the end of a line, preceded by two spaces. A metadata value with line breaks is written on its own line: the first line after the key (`""` when it is empty), each further line on a continuation line `;;` and four spaces, plus the line's own indentation (see [lexical.md](lexical.md), "Comments and metadata"). A line is quoted when it is empty, starts with `"`, contains `;`, ends with whitespace, or has whitespace other than spaces right after its indentation; when every further line is indented, the least indented one is quoted with its spaces, so the indentation reads back the same |
+| Values | Quoted only when they must be: when they start with `"`, contain `;`, or have leading or trailing whitespace (see [lexical.md](lexical.md), "Strings and values"). An `include` or `source` path is quoted as [records.md](records.md), "`include`", says Core writes it |
+| Metadata and comments | `;; key: value` and `; text`, or `;; key:` and `;` when empty; at the end of a line, preceded by two spaces. A metadata value with line breaks is written on its own line: the first line after the key (`""` when it is empty), each further line on a continuation line `;;` and four spaces, plus the line's own indentation (see [lexical.md](lexical.md), "Comments and metadata"). A line is quoted when it is empty, starts with `"`, contains `;`, ends with whitespace, or has whitespace other than spaces right after its indentation; when every further line is indented, the least indented one is quoted with its spaces, so the indentation reads back the same |
 | Blocks | One serialized record ends with one line break |
 | Blocks in a module | One blank line between blocks, and the file ends with one line break [draft] |
 
@@ -55,8 +56,8 @@ Status: `implemented`
 
 Status: `implemented`
 
-- Serialization needs the ledger's settings (decimal and group marks) and its commodities (to turn aliases back into codes). They take effect only from the root module (see [../core/modules.md](../core/modules.md), "Declarations in included modules"), which may not be the module being serialized, so serialization takes them from the initialized ledger, as resolved there, and does not read the directives itself.
-- A record holding syntax reported as `syntax.unsupported` has no canonical form; serializing it throws.
+- Serialization takes the decimal and group marks, the commodities, to turn aliases back into codes, and the accounts' billing cycles, to write period anchors with their labels, from the initialized ledger, as resolved there: they may come from another module than the one serialized.
+- Reserved syntax (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax"), a rule, `share` and `into` on a transaction, and `active`, `allow` and `deny` on an account have no canonical form; serializing a record that holds them throws. Splits and `paid-by` do have one, since a group ledger reads them.
 - **Fixed point.** Serializing a record, parsing the result and serializing again gives the same text.
 - **Same meaning.** Parsing the serialized text and loading it gives the same derived model as the original, apart from source positions.
 - **Same places.** Comments and metadata stand where "Comments and metadata in place" puts them.
@@ -72,7 +73,7 @@ Status: `draft`
 
 ## API
 
-- `serialize(ledger, record)` returns the canonical text of one Raw record, with its child lines and comments, ending with a line break. Only the ledger's `settings` and `commodities` are used. It throws when an amount, price, cost or time of the record cannot be read; when a breakdown line has no name; when the record holds unsupported syntax; or when metadata at the end of a line has a line break. A breakdown figure that cannot be read is written as written, trimmed.
+- `serialize(ledger, record)` returns the canonical text of one Raw record, with its child lines and comments, ending with a line break. It throws when the record has no canonical form (see "Serialization"); when an amount, price or cost of the record cannot be read, or a time is one the parser would reject; when a breakdown line has no name; or when metadata at the end of a line has a line break.
 - `format(ledger, path)` [draft] would return the changes that put the module at `path` in canonical form.
 
 ## Examples

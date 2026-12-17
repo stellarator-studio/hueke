@@ -15,6 +15,7 @@ import {
 } from "antlr4ng";
 import {
   BalanceTailContext,
+  PriceTailContext,
   BreakdownLineContext,
   DateLineContext,
   DeclLineContext,
@@ -48,7 +49,7 @@ import {
   scopeError,
 } from "./identifiers.js";
 import { diagnostic, type Code } from "../../data/source/diagnostics.js";
-import { mapOf, sourceOf } from "../../data/raw/include.js";
+import { mapOf, sourceOf, unquote } from "../../data/raw/include.js";
 import { timeTextError } from "../../data/time/text.js";
 import type {
   AnchorRef,
@@ -67,6 +68,7 @@ import type {
   PostingChild,
   PostingData,
   PriceData,
+  PriceRecordData,
   PropertyLine,
   SplitLine,
   SplitMemberData,
@@ -133,6 +135,7 @@ const RULE_SEGMENT = ["rate", "fixed", "rounding"];
 const TAKES_META = new Set<string>([
   "transaction",
   "balance",
+  "price",
   "commodity",
   "account",
   "entity",
@@ -240,12 +243,16 @@ interface Block {
   span: { start: number; end: number };
   lines: ItemChild[];
   postings?: PostingData[];
-  posting?: { data: PostingData; lines: PostingChild[]; span: { start: number; end: number } };
-  statement?: { children: ItemChild[]; span: { start: number; end: number } } | undefined;
+  posting?: { lines: PostingChild[]; span: { start: number; end: number } };
+  statement?: {
+    children: ItemChild[];
+    span: { start: number; end: number };
+    seen: Set<string>;
+    /** Whether the current segment has its `every`; undefined before the first `from`. */
+    every?: boolean;
+  };
   /** Keys seen in the record; for a rule, segment keys only since the last `active`. */
   seen: Set<string>;
-  hasItem: boolean;
-  hasPrecision: boolean;
 }
 
 class Builder {
@@ -295,15 +302,16 @@ class Builder {
    */
   private continuation(note: Token, noteAt: (line: number) => Token | undefined): Token[] {
     if (note.type !== P.META) return [];
-    const key = META_KEY.exec(this.text(note).trimEnd())?.[1];
-    if (key === undefined) return [];
+    // The text before the key: `;;` and the spaces after it.
+    const beforeKey = META_KEY.exec(this.text(note).trimEnd())?.[1];
+    if (beforeKey === undefined) return [];
     const more: Token[] = [];
     for (let line = note.line + 1; ; line++) {
       const next = noteAt(line);
       if (next?.type !== P.META) return more;
       const text = this.text(next);
       const lead = /^;;\s*/.exec(text)?.[0].length ?? 0;
-      if (text.slice(lead).trim() === "" || next.column + lead <= note.column + key.length)
+      if (text.slice(lead).trim() === "" || next.column + lead <= note.column + beforeKey.length)
         return more;
       more.push(next);
     }
@@ -319,10 +327,10 @@ class Builder {
     }
     if (errors) {
       // A header whose order is wrong reads as an extra token to the grammar; report the order.
-      if (ctx instanceof DateLineContext && !ctx.balanceTail()) {
+      if (ctx instanceof DateLineContext && !ctx.balanceTail() && !ctx.priceTail()) {
         try {
-          const toks = this.lineTokens(ctx);
-          this.header(toks.slice(this.afterTime(toks)), true);
+          const toks = this.lineTokensOf(ctx);
+          this.header(toks.slice(this.afterTime(toks)));
         } catch (e) {
           if (e instanceof BlockError && e.code === "parse.token-order") {
             this.fail(e.code, e.message, this.span(ctx));
@@ -384,10 +392,15 @@ class Builder {
         this.metadataAfterBreakdown(span);
       block.posting.lines.push(line);
       block.posting.span.end = span.end;
-    } else if (block.statement) {
+    } else if (block.statement && note.kind !== "meta") {
       block.statement.children.push(line);
       block.statement.span.end = span.end;
-    } else block.lines.push(line);
+    } else {
+      // `statement` takes no metadata: metadata after it is the account's, and ends it
+      // (docs/dsl/lexical.md, "Ownership").
+      delete block.statement;
+      block.lines.push(line);
+    }
     block.span.end = span.end;
   }
 
@@ -417,10 +430,15 @@ class Builder {
     let postings: PostingData[] | undefined;
     if (ctx instanceof DateLineContext) {
       const balance = ctx.balanceTail();
+      const price = ctx.priceTail();
       if (balance) {
         // A balance takes only notes; the parser never puts a property under it.
         const notes: NoteLine[] = [];
         item = this.balance(ctx, balance, span, trailer, notes);
+        lines = notes;
+      } else if (price) {
+        const notes: NoteLine[] = [];
+        item = this.priceRecord(ctx, price, span, trailer, notes);
         lines = notes;
       } else {
         postings = [];
@@ -437,8 +455,6 @@ class Builder {
       lines,
       ...(postings && { postings }),
       seen: new Set(),
-      hasItem: false,
-      hasPrecision: false,
     };
   }
 
@@ -457,12 +473,11 @@ class Builder {
     lines: ItemChild[],
     postings: PostingData[],
   ): TransactionData {
-    const toks = this.lineTokens(ctx);
+    const toks = this.lineTokensOf(ctx);
     const [first] = toks;
     if (!first) throw new BlockError("parse.syntax", "a date line needs a time");
-    const time = this.timeOf(ctx.timeSpec(), true);
-    const [effective, accounting] = time.split("=") as [string, string | undefined];
-    const { mark, anchor, tail } = this.header(toks.slice(this.afterTime(toks)), true);
+    const { time: effective, accounting } = this.dateTime(ctx);
+    const { mark, anchor, tail } = this.header(toks.slice(this.afterTime(toks)));
     return {
       kind: "transaction",
       span,
@@ -496,7 +511,7 @@ class Builder {
       kind: "balance",
       span,
       ...(trailer && { trailer }),
-      ...this.balanceTime(ctx),
+      ...this.dateTime(ctx),
       account: this.text(b.WORD().symbol),
       ...(entity && { entity: this.text(entity.symbol).slice(1) }),
       amount: this.amountText(this.ctxText(b.amount())),
@@ -511,9 +526,35 @@ class Builder {
     };
   }
 
-  /** A Balance's effective time, and the accounting time after `=` if any. */
-  private balanceTime(ctx: DateLineContext): { time: string; accounting?: string } {
-    const [time, accounting] = this.timeOf(ctx.timeSpec(), true).split("=") as [
+  private priceRecord(
+    ctx: DateLineContext,
+    p: PriceTailContext,
+    span: SourceSpan,
+    trailer: Note | undefined,
+    lines: NoteLine[],
+  ): PriceRecordData {
+    const { time, accounting } = this.dateTime(ctx);
+    if (accounting !== undefined)
+      throw new BlockError("parse.syntax", "a price record has one time, without `=`");
+    const [, commodityToken] = this.lineTokensOf(p);
+    if (!commodityToken) throw new BlockError("parse.syntax", "price needs a commodity");
+    const commodity = this.text(commodityToken);
+    // A code or an alias, written alone.
+    identifier(commodityError(commodity) && aliasError(commodity));
+    return {
+      kind: "price",
+      span,
+      ...(trailer && { trailer }),
+      time,
+      commodity,
+      amount: this.amountText(this.ctxText(p.amount())),
+      lines,
+    };
+  }
+
+  /** A date line's effective time, and the accounting time after `=` if any. */
+  private dateTime(ctx: DateLineContext): { time: string; accounting?: string } {
+    const [time, accounting] = this.timeOf(ctx.timeSpec()).split("=") as [
       string,
       string | undefined,
     ];
@@ -527,7 +568,7 @@ class Builder {
     lines: ItemChild[],
     postings: PostingData[],
   ): DeclarationData {
-    const toks = this.lineTokens(ctx);
+    const toks = this.lineTokensOf(ctx);
     const words = toks.slice(1);
     const base = { span, ...(trailer && { trailer }), lines, postings };
     const args = (kind: DeclarationKind, values: string[], extra: Partial<DeclarationData> = {}) =>
@@ -549,7 +590,7 @@ class Builder {
       )
         throw new BlockError(
           "parse.syntax",
-          `account-root needs a name and one of ${ROOT_TYPES.slice(0, -1).join(", ")}`,
+          `account-root needs a name and one of ${ROOT_TYPES.join(", ")}`,
         );
       identifier(rootError(name));
       return args("account-root", values);
@@ -585,11 +626,12 @@ class Builder {
         throw new BlockError("parse.syntax", "a definition needs %anchor");
       const kind = this.text(keyword) as DeclarationKind;
       const rest = toks.slice(2);
-      const bad = rest.find((t) => (HEADER_ORDER.get(t.type) ?? 9) <= 1);
+      // Marks and an anchor stand before the description; a definition has neither.
+      const bad = rest.find((t) => (HEADER_ORDER.get(t.type) ?? Infinity) <= 1);
       if (bad) throw new BlockError("parse.syntax", `${kind} cannot have "${this.text(bad)}"`);
       return args(kind, [], {
         anchor: definedAnchor(this.text(anchorToken), false),
-        tail: this.header(rest, false).tail,
+        tail: this.header(rest).tail,
       });
     }
     const m = ctx as ModuleDeclContext;
@@ -605,10 +647,11 @@ class Builder {
   }
 
   /** Reads header tokens (after the time, or after a definition's anchor). */
-  private header(
-    toks: Token[],
-    allowStatus: boolean,
-  ): { mark?: "*" | "!" | "#"; anchor?: AnchorRef; tail: HeaderTailData } {
+  private header(toks: Token[]): {
+    mark?: "*" | "!" | "#";
+    anchor?: AnchorRef;
+    tail: HeaderTailData;
+  } {
     const refs: string[] = [];
     const tags: TagData[] = [];
     let mark: "*" | "!" | "#" | undefined;
@@ -632,11 +675,10 @@ class Builder {
         case P.STAR:
         case P.BANG:
         case P.HASH:
-          if (!allowStatus) throw new BlockError("parse.syntax", `"${t}" cannot be here`);
           mark = t as "*" | "!" | "#";
           break;
         case P.ANCHOR:
-          anchor = definedAnchor(t, true, allowStatus);
+          anchor = definedAnchor(t, true, true);
           break;
         case P.STRING:
           description = unquote(t);
@@ -685,8 +727,8 @@ class Builder {
       const lines: PostingChild[] = [];
       const posting = this.posting(ctx, span, trailer, lines, TEMPLATE.has(block.kind));
       block.postings.push(posting);
-      block.posting = { data: posting, lines, span };
-      block.statement = undefined;
+      block.posting = { lines, span };
+      delete block.statement;
       extend(span.end);
       return;
     }
@@ -723,7 +765,7 @@ class Builder {
     }
 
     const prop = ctx as PropertyLineContext;
-    const toks = this.lineTokens(prop);
+    const toks = this.lineTokensOf(prop);
     const [keyToken] = toks;
     if (!keyToken) throw new BlockError("parse.syntax", "empty property");
     const key = this.text(keyToken);
@@ -735,6 +777,7 @@ class Builder {
       value: this.propertyValue(toks),
     };
     if (block.kind === "account" && block.statement && STATEMENT.includes(key)) {
+      statementProperty(block.statement, line);
       block.statement.children.push(line);
       block.statement.span.end = span.end;
       extend(span.end);
@@ -752,9 +795,7 @@ class Builder {
       throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
     block.seen.add(key);
     if (block.kind === "commodity") {
-      if (key === "item") block.hasItem = true;
-      if (key === "precision") block.hasPrecision = true;
-      if (block.hasItem && block.hasPrecision)
+      if (block.seen.has("item") && block.seen.has("precision"))
         throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
       if (key === "precision" && !/^\d+$/.test(line.value))
         throw new BlockError("parse.syntax", `precision must be a whole number: "${line.value}"`);
@@ -768,8 +809,7 @@ class Builder {
         identifier(aliasError(m[1]));
       }
       if (key === "format") {
-        const error = templateError(line.value);
-        if (error !== undefined) throw new BlockError("parse.syntax", error);
+        identifier(templateError(line.value));
       }
     }
     if (block.kind === "account" && key === "primary") identifier(commodityError(line.value));
@@ -807,11 +847,12 @@ class Builder {
       identifier(accountError(line.value));
     }
     if (key === "statement") {
+      if (line.value !== "") throw new BlockError("parse.syntax", "statement takes no value");
       const children: ItemChild[] = [];
       block.lines.push({ ...line, children });
-      block.statement = { children, span };
+      block.statement = { children, span, seen: new Set() };
     } else {
-      block.statement = undefined;
+      delete block.statement;
       block.lines.push(line);
     }
     extend(span.end);
@@ -824,7 +865,7 @@ class Builder {
     lines: PostingChild[],
     template: boolean,
   ): PostingData {
-    const toks = this.lineTokens(ctx);
+    const toks = this.lineTokensOf(ctx);
     let i = 0;
     const cleared = toks[0]?.type === P.STAR;
     if (cleared) i++;
@@ -939,7 +980,7 @@ class Builder {
   }
 
   private split(ctx: SplitLineContext, span: SourceSpan, trailer: Note | undefined): SplitLine {
-    const toks = this.lineTokens(ctx).slice(1);
+    const toks = this.lineTokensOf(ctx).slice(1);
     const members: SplitMemberData[] = [];
     let table: AnchorRef | undefined;
     let paidBy: string | undefined;
@@ -1001,7 +1042,7 @@ class Builder {
     if (trailer?.kind === "meta") this.metadataAfterBreakdown(span);
     // The name may contain single spaces; two or more spaces or a tab separate the figure.
     // A quoted name ends at its closing quote.
-    const toks = this.lineTokens(ctx);
+    const toks = this.lineTokensOf(ctx);
     const [dash, first] = toks;
     // Only a quoted name may follow `-` directly.
     if (dash && first && first.start === dash.stop + 1 && first.type !== P.STRING)
@@ -1052,7 +1093,7 @@ class Builder {
 
   // ---- Helpers ----
 
-  private timeOf(ctx: ParserRuleContext, allowAccounting: boolean): string {
+  private timeOf(ctx: ParserRuleContext): string {
     const text = this.ctxText(ctx);
     // A line starting with "-" and a digit, or with "(", is a date line too (docs/dsl/lexical.md).
     if (!/^\d/.test(text)) {
@@ -1063,7 +1104,7 @@ class Builder {
       );
     }
     if (/\s/.test(text)) throw new BlockError("parse.syntax", `"${text}" cannot contain spaces`);
-    const error = timeTextError(text, allowAccounting);
+    const error = timeTextError(text, true);
     if (error) throw new BlockError("parse.invalid-time", error);
     return text;
   }
@@ -1082,10 +1123,6 @@ class Builder {
   }
 
   /** Default-channel tokens of a context. */
-  private lineTokens(ctx: ParserRuleContext): Token[] {
-    return this.lineTokensOf(ctx);
-  }
-
   private lineTokensOf(ctx: ParserRuleContext): Token[] {
     const start = ctx.start;
     const stop = ctx.stop;
@@ -1147,10 +1184,6 @@ class Builder {
     const span = this.span(ctx);
     return note ? { start: span.start, end: note.stop + 1 } : span;
   }
-
-  private tokenSpan(token: Token): SourceSpan {
-    return { start: token.start, end: token.stop + 1 };
-  }
 }
 
 // ---------- Token text → Raw parts ----------
@@ -1203,14 +1236,15 @@ function anchorName(name: string): string {
   return name;
 }
 
-/** A label (`2026`, `2026-11`, `2026-11-05`, `2026-W45`, `2026-Q4`) or a period number (`n3`). */
+/** A label, a month and a place in it (`2026-11`, `2026-11/2`), or a period number (`n3`). */
 function period(text: string): string {
   if (text === "") throw new BlockError("parse.syntax", "an anchor's period cannot be empty");
-  if (/^n[1-9]\d*$/.test(text) || /^\d{4}-Q[1-4]$/.test(text)) return text;
-  if (!/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}))?$/.test(text))
+  if (/^n[1-9]\d*$/.test(text)) return text;
+  const month = /^(\d{4}-\d{2})(?:\/[1-9]\d*)?$/.exec(text)?.[1];
+  if (month === undefined)
     throw new BlockError("parse.syntax", `"${text}" is not a period label or a period number`);
-  // A label shaped like a time is checked as one: `2026-13` is an invalid time wherever it stands.
-  const error = timeTextError(text, false);
+  // The month is checked as a time: `2026-13` is an invalid time wherever it stands.
+  const error = timeTextError(month, false);
   if (error) throw new BlockError("parse.invalid-time", error);
   return text;
 }
@@ -1243,6 +1277,8 @@ function tag(text: string): TagData {
 /** `^x`, `^tag:x` or `^shared:<name>`. */
 function primary(text: string): TagData {
   const body = text.slice(1);
+  if (body.includes("/"))
+    throw new BlockError("parse.syntax", `"${text}": a primary tag has no period`);
   const colon = body.indexOf(":");
   if (colon < 0) return { ref: { name: anchorName(body) } };
   const scope = body.slice(0, colon);
@@ -1312,6 +1348,81 @@ function mapping(value: string): void {
   }
 }
 
-function unquote(s: string): string {
-  return s.slice(1, -1).replace(/\\(["\\])/g, "$1");
+// ---- Billing cycles (docs/dsl/records.md, "Billing cycles") ----
+
+const UNITS = /^([1-9]\d*) (day|week|month|quarter|year)s?$/;
+const DUE = /^(?:\+(\d+) days?|next-month ([1-9]|[12]\d|3[01]))$/;
+
+/** Checks one property under `statement`, in the order written. */
+function statementProperty(
+  statement: { seen: Set<string>; every?: boolean },
+  line: PropertyLine,
+): void {
+  const { key } = line;
+  // Tokens are separated by any run of spaces and tabs (docs/dsl/lexical.md, "Whitespace").
+  const value = tokensOf(line.value);
+  if (key === "follows" || key === "skip")
+    throw new BlockError("parse.unexpected-property", `statement does not take "${key}"`);
+  if (key === "from") {
+    statement.every = false;
+    date(value, "from");
+    return;
+  }
+  if (key === "every") {
+    if (statement.every !== false)
+      throw new BlockError(
+        "parse.syntax",
+        statement.every === undefined
+          ? "every comes after a from"
+          : "a segment has one every; start another with from",
+      );
+    statement.every = true;
+    if (!UNITS.test(value))
+      throw new BlockError("parse.syntax", `every takes a whole number and a unit: "${value}"`);
+    return;
+  }
+  if (key === "override") {
+    override(value);
+    return;
+  }
+  if (statement.seen.has(key))
+    throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
+  statement.seen.add(key);
+  if (key === "count" && !/^[1-9]\d*$/.test(value))
+    throw new BlockError("parse.syntax", `count takes a whole number from 1: "${value}"`);
+  if (key === "until") date(value, "until");
+  if (key === "due" && !DUE.test(value))
+    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
+}
+
+/** The tokens of a value, joined by single spaces. */
+function tokensOf(text: string): string {
+  return text.trim().split(/\s+/).join(" ");
+}
+
+/** A local date: `2026-01-25`. */
+function date(text: string, what: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text))
+    throw new BlockError("parse.syntax", `${what} takes a date: "${text}"`);
+  const error = timeTextError(text, false);
+  if (error) throw new BlockError("parse.invalid-time", error);
+}
+
+/** `override <selector> close <date>` or `override <selector> due <due>`. */
+function override(text: string): void {
+  const m = /^(\S+) (close|due) (.+)$/.exec(text);
+  if (!m?.[1] || !m[3])
+    throw new BlockError(
+      "parse.syntax",
+      `override takes periods, close or due, and a value: "${text}"`,
+    );
+  const ends = m[1].split("..");
+  if (ends.length > 2 || ends.some((e) => e === ""))
+    throw new BlockError("parse.syntax", `"${m[1]}" is not a period or a range of periods`);
+  const kinds = ends.map((e) => (period(e).startsWith("n") ? "n" : "label"));
+  if (kinds.length === 2 && kinds[0] !== kinds[1])
+    throw new BlockError("parse.syntax", `"${m[1]}" mixes a label and a period number`);
+  if (m[2] === "close") date(m[3], "close");
+  else if (!DUE.test(m[3]))
+    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${m[3]}"`);
 }

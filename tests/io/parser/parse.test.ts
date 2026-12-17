@@ -38,18 +38,22 @@ describe("parse: records", () => {
 
   it("takes a period label or n<number> after an anchor", () => {
     const [t] = transactions(
-      '2026-10-25 %card/2026-Q4 "Statement" #statement:card/2026-W45 #x/2026 #y/2026-10-05 #z/n12\n',
+      '2026-10-25 %card/2026-10 "Statement" #statement:card/2026-10/2 #x/2026-10/1 #y/2026-10/31 #z/n12\n',
     );
     expect([t?.anchor, ...(t?.tags ?? []).map((g) => g.ref)].map((r) => r?.period)).toEqual([
-      "2026-Q4",
-      "2026-W45",
-      "2026",
-      "2026-10-05",
+      "2026-10",
+      "2026-10/2",
+      "2026-10/1",
+      "2026-10/31",
       "n12",
     ]);
-    for (const bad of ["2026-13", "2026-02-30", "2026-W54"])
+    for (const bad of ["2026-13", "2026-13/2", "2026-00"])
       expect(codes(`2026-10-25 "Statement" #card/${bad}\n`)).toEqual(["parse.invalid-time"]);
-    for (const bad of ["", "2026-Q5", "n0", "n01", "t1", "2026:10", "n3/x"])
+    for (const bad of [
+      ...["", "n0", "n01", "t1", "2026:10", "n3/x", "n3/2"],
+      ...["2026", "2026-Q4", "2026-W10", "2026-11-05"],
+      ...["2026-11/0", "2026-11/01", "2026-11/", "2026-11/x", "2026-11/2/3"],
+    ])
       expect(codes(`2026-10-25 "Statement" #card/${bad}\n`)).toEqual(["parse.syntax"]);
     expect(codes('2026-10-25 "Old form" #shared:trip/t1\n')).toEqual(["parse.syntax"]);
   });
@@ -378,5 +382,183 @@ describe("parse: parenthesized amounts", () => {
   it("rejects parentheses, + and / in an alias", () => {
     for (const alias of ["N(T", "NT)", "+N", "N/T"])
       expect(codes(`commodity NTD\n    alias ${alias} prefix\n`)).toEqual(["parse.syntax"]);
+  });
+});
+
+describe("parse: billing cycles", () => {
+  const account = (lines: string, statement = "    statement\n") =>
+    `account Liabilities:CreditCard %card\n    primary NTD\n${statement}${lines
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => `        ${l}\n`)
+      .join("")}`;
+  const cycle = (lines: string) => codes(account(lines));
+
+  it("reads the lines under statement as its children", () => {
+    const { items, diagnostics } = parse(
+      "main.hueke",
+      account(
+        "from 2026-01-25\nevery 1 month\nfrom 2026-07-27\nevery 2 months\ncount 24\nuntil 2027-12-31\n" +
+          "due +16 days\noverride 2027-01 close 2027-02-02\noverride n1..n3 due next-month 5",
+      ),
+    );
+    expect(diagnostics).toEqual([]);
+    const statement = (items[0] as DeclarationData).lines[1];
+    expect(
+      statement?.kind === "property" &&
+        statement.children?.map((c) => (c.kind === "property" ? [c.key, c.value] : c.kind)),
+    ).toEqual([
+      ["from", "2026-01-25"],
+      ["every", "1 month"],
+      ["from", "2026-07-27"],
+      ["every", "2 months"],
+      ["count", "24"],
+      ["until", "2027-12-31"],
+      ["due", "+16 days"],
+      ["override", "2027-01 close 2027-02-02"],
+      ["override", "n1..n3 due next-month 5"],
+    ]);
+  });
+
+  it.each([
+    [
+      "each unit, singular or plural",
+      "from 2026-01-25\nevery 1 day\nfrom 2026-02-25\nevery 2 days",
+    ],
+    ["weeks", "from 2026-01-25\nevery 1 week\nfrom 2026-03-25\nevery 3 weeks"],
+    ["months", "from 2026-01-25\nevery 1 months"],
+    ["quarters", "from 2026-01-25\nevery 1 quarter\nfrom 2027-01-25\nevery 2 quarters"],
+    ["years", "from 2026-01-25\nevery 1 year\nfrom 2030-01-25\nevery 2 years"],
+    ["due +0 days", "from 2026-01-25\nevery 1 month\ndue +0 days"],
+    ["due +1 day", "from 2026-01-25\nevery 1 month\ndue +1 day"],
+    ["due next-month 1", "from 2026-01-25\nevery 1 month\ndue next-month 1"],
+    ["due next-month 31", "from 2026-01-25\nevery 1 month\ndue next-month 31"],
+    ["a cycle with no from", "due +16 days"],
+    ["a segment with no every", "from 2026-01-25\nevery 1 month\nfrom 2026-07-27"],
+    [
+      "override selectors",
+      "from 2026-01-25\nevery 1 month\noverride 2026-10 close 2026-10-27\noverride n10 due +3 days\n" +
+        "override 2026-01..2026-03 due next-month 10\noverride n1..n3 close 2026-01-26\n" +
+        "override 2026-03/2 due +1 day\noverride 2026-03/2..2026-03/4 due +2 days\noverride 2026-03/1 due +1 day",
+    ],
+    ["comments and blank lines", "from 2026-01-25\n; monthly\nevery 1 month"],
+  ])("accepts %s", (_, lines) => {
+    expect(cycle(lines)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "statement with a value",
+      account("from 2026-01-25\nevery 1 month", "    statement monthly\n"),
+    ],
+    ["every 0 months", account("from 2026-01-25\nevery 0 months")],
+    ["every 1 fortnight", account("from 2026-01-25\nevery 1 fortnight")],
+    ["every with no number", account("from 2026-01-25\nevery month")],
+    ["every 01 months", account("from 2026-01-25\nevery 01 months")],
+    ["every 1,000 days", account("from 2026-01-25\nevery 1,000 days")],
+    ["due 16 days", account("from 2026-01-25\nevery 1 month\ndue 16 days")],
+    ["due +16", account("from 2026-01-25\nevery 1 month\ndue +16")],
+    ["due next-month 0", account("from 2026-01-25\nevery 1 month\ndue next-month 0")],
+    ["due next-month 32", account("from 2026-01-25\nevery 1 month\ndue next-month 32")],
+    ["count 0", account("from 2026-01-25\nevery 1 month\ncount 0")],
+    ["count 1.5", account("from 2026-01-25\nevery 1 month\ncount 1.5")],
+    ["from with a month", account("from 2026-01\nevery 1 month")],
+    ["until with a month", account("from 2026-01-25\nevery 1 month\nuntil 2026-12")],
+    ["an every before the first from", account("every 1 month\nfrom 2026-01-25")],
+    ["a second every in a segment", account("from 2026-01-25\nevery 1 month\nevery 2 months")],
+    [
+      "a selector mixing a label and a number",
+      account("from 2026-01-25\nevery 1 month\noverride 2026-01..n3 due +1 day"),
+    ],
+    [
+      "a selector mixing a place in a month and a number",
+      account("from 2026-01-25\nevery 1 month\noverride 2026-01/2..n3 due +1 day"),
+    ],
+    [
+      "a selector naming a week",
+      account("from 2026-01-25\nevery 1 week\noverride 2026-W05 due +1 day"),
+    ],
+    ["a selector n0", account("from 2026-01-25\nevery 1 month\noverride n0 due +1 day")],
+    ["an override with no value", account("from 2026-01-25\nevery 1 month\noverride n1 close")],
+    [
+      "an override of another parameter",
+      account("from 2026-01-25\nevery 1 month\noverride n1 every 2 months"),
+    ],
+    [
+      "an override due that is not a due",
+      account("from 2026-01-25\nevery 1 month\noverride n1 due 3 days"),
+    ],
+  ])("rejects %s as parse.syntax", (_, text) => {
+    expect(codes(text)).toEqual(["parse.syntax"]);
+  });
+
+  it("separates the tokens of every, due and override by one or more spaces or tabs", () => {
+    expect(
+      cycle(
+        "from  2026-01-25\nevery  1   month\nfrom 2026-07-27\nevery 1\tmonth\ndue   +16   days\n" +
+          "override  n1   close  2026-01-26\noverride n2\tdue\tnext-month  5",
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a date that names no day as parse.invalid-time", () => {
+    for (const lines of [
+      "from 2026-02-30\nevery 1 month",
+      "from 2026-01-25\nevery 1 month\nuntil 2026-13-01",
+      "from 2026-01-25\nevery 1 month\noverride n1 close 2026-02-30",
+    ])
+      expect(cycle(lines)).toEqual(["parse.invalid-time"]);
+  });
+
+  it("rejects follows and skip as parse.unexpected-property", () => {
+    expect(cycle("from 2026-01-25\nevery 1 month\nfollows rent")).toEqual([
+      "parse.unexpected-property",
+    ]);
+    expect(cycle("from 2026-01-25\nevery 1 month\nskip 2026-02")).toEqual([
+      "parse.unexpected-property",
+    ]);
+  });
+
+  it.each([
+    ["count", "count 12\ncount 6"],
+    ["until", "until 2026-12-31\nuntil 2027-12-31"],
+    ["due", "due +16 days\ndue next-month 5"],
+  ])("rejects %s written twice as parse.duplicate-property", (_, lines) => {
+    expect(cycle(`from 2026-01-25\nevery 1 month\n${lines}`)).toEqual(["parse.duplicate-property"]);
+  });
+
+  it("does not load the declaration on error", () => {
+    const { items } = parse("main.hueke", account("from 2026-01-25\nevery 0 months"));
+    expect(items).toEqual([]);
+  });
+
+  it("gives the metadata after the statement to the account", () => {
+    const { items, diagnostics } = parse(
+      "main.hueke",
+      `${account("from 2026-01-25\nevery 1 month")}    ;; note: Main card\n`,
+    );
+    expect(diagnostics).toEqual([]);
+    const lines = (items[0] as DeclarationData).lines;
+    expect(lines.map((l) => (l.kind === "property" ? l.key : l.kind))).toEqual([
+      "primary",
+      "statement",
+      "note",
+    ]);
+    const statement = lines[1];
+    expect(statement?.kind === "property" && statement.children?.length).toBe(2);
+  });
+
+  it("ends the statement at a property it does not take", () => {
+    const { items, diagnostics } = parse(
+      "main.hueke",
+      `${account("from 2026-01-25\nevery 1 month")}    pad-account Expenses:Difference\n`,
+    );
+    expect(diagnostics).toEqual([]);
+    const lines = (items[0] as DeclarationData).lines;
+    expect(lines.map((l) => (l.kind === "property" ? l.key : l.kind))).toEqual([
+      "primary",
+      "statement",
+      "pad-account",
+    ]);
   });
 });

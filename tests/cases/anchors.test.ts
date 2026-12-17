@@ -60,6 +60,9 @@ describe("a trip with a budget, primary tags and plain tags", () => {
     expect(descriptions(query(h).tags("tag:travel"))).toEqual(["Flight", "Hotel"]);
     expect(descriptions(query(h).tags("tag:claim"))).toEqual(["Hotel", "Lunch"]);
   });
+  it("throws on a tag without its scope", () => {
+    expect(() => query(h).tags("travel")).toThrow("query.tag-without-scope");
+  });
   it("totals the expenses of the primary tag", () => {
     expect(allRows(balance(h, q.accounts("Expenses").primaryTag("tokyo-trip")))).toEqual([
       "Expenses (subtotal) 20000 NTD",
@@ -162,6 +165,21 @@ describe("resolving tags", () => {
     const [t] = h.transactions;
     expect(t?.tags).toEqual([{ scope: "tag", ref: { name: "t_room" }, target: "t_room" }]);
     expect(t?.postings[0]?.id).toBe("t_room");
+  });
+  it("never matches the record an anchor names by its tag", () => {
+    const h = ledger(`
+2026-10-12 * %t_hotel "Hotel" #t_room
+    Expenses:Lodging     3000 NTD  %t_room #t_hotel
+    Bank:Checking       -3000 NTD
+`);
+    // The posting defining t_room inherits #t_room; the posting tagged #t_hotel is of t_hotel.
+    const accounts = (tag: string): string[] =>
+      query(h)
+        .tags(tag)
+        .postings()
+        .map((p) => p.account);
+    expect(accounts("tag:t_room")).toEqual(["Bank:Checking"]);
+    expect(accounts("tag:t_hotel")).toEqual([]);
   });
   it("skips a tag naming its own record", () => {
     const h = ledger(`
@@ -268,6 +286,45 @@ describe("anchors", () => {
     expect(codes(h)).toEqual(["anchor.invalid-name"]);
     expect(check(h)[0]?.severity).toBe("error");
     expect(h.transactions).toEqual([]);
+  });
+  it("a primary tag with a period is parse.syntax", () => {
+    const h = ledger(`
+2026-10-05 * "Lunch" ^a/2026
+    Expenses:Food     180 NTD
+    Assets:Cash      -180 NTD
+`);
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(h.transactions).toEqual([]);
+  });
+  it("defined twice in a group ledger: the message names the first in its module", () => {
+    const group = `module shared "Trip"
+    share @ME 1
+    share @AMY 1
+account-root Pay asset
+
+2026-10-18 * %hotel "Hotel"
+    Expenses:Lodging   1000 NTD
+    Pay:Card          -1000 NTD @ME
+
+2026-10-19 * %hotel "Hotel again"
+    Expenses:Lodging   1000 NTD
+    Pay:Card          -1000 NTD @ME
+`;
+    const h = modules({
+      "main.hueke": `option timezone Asia/Taipei
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+    map Expenses -> Expenses:Travel
+    map Pay:Card -> Liabilities:Card
+`,
+      "trip.hueke": group,
+    });
+    const [d] = diagnostics(h, "anchor.duplicate");
+    expect(codes(h)).toEqual(["anchor.duplicate"]);
+    expect(d?.source).toBe("trip.hueke");
+    expect(d?.message).toContain("trip.hueke:6");
   });
   it("a transaction not loaded still holds its anchor", () => {
     const h = ledger(`
@@ -534,6 +591,11 @@ describe("refunds", () => {
     Expenses:Furniture    -5000 NTD
 `);
     expect(codes(h)).toEqual([]);
+    expect(
+      refunds(h).map(
+        (r) => `${r.target} ${r.account} ${r.original.value}/${r.refunded.value} ${String(r.full)}`,
+      ),
+    ).toEqual(["t_sofa Expenses:Furniture 5000/5000 true"]);
     expect(rows(balance(h, query(h).accounts("Expenses").within("2026-10")))).toEqual([
       "Expenses:Fees 500 NTD",
       "Expenses:Furniture 0 NTD",
@@ -682,6 +744,19 @@ account Assets:Receivable
 
     it("is measured on that posting alone, whatever its account type", () => {
       expect(codes(h)).toEqual([]);
+      expect(refunds(h)).toEqual([
+        {
+          target: "p_subscription",
+          account: "Assets:Receivable:lottery-1005",
+          commodity: "NTD",
+          original: { value: "50000", commodity: "NTD" },
+          refunded: { value: "50000", commodity: "NTD" },
+          remaining: { value: "0", commodity: "NTD" },
+          full: true,
+          exceeds: false,
+          refunds: ["~1"],
+        },
+      ]);
     });
     it("naming the transaction instead measures only its expense postings", () => {
       const whole = ledger(LOTTERY.replace("#refund:p_subscription", "#refund:t_lottery"));
@@ -988,7 +1063,7 @@ describe("refunds in order and across modules", () => {
 
 describe("anchors of a transaction dropped for unsupported syntax", () => {
   const DROPPED = `
-2026-10-01 * %t_card "Card payment" #statement:card
+2026-10-01 * %t_card "Card payment" #installment:card
     Liabilities:Card     900 NTD  %p_card
     Bank:Checking       -900 NTD
 

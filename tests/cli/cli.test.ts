@@ -624,6 +624,16 @@ describe("reconcile", () => {
       "opening         0.00 USD\n2026-10-20  *  20.00 USD  Gift\nclosing        20.00 USD\n",
     );
   });
+  it("leaves out asserted and difference when no Balance sits at --at", () => {
+    expect(hueke("reconcile Bank:Checking --file main.hueke --at 2026-10-31").stdout).toBe(
+      "Bank:Checking  NTD  2026-10-25 .. 2026-10-31\n" +
+        "opening    9,100 NTD\n" +
+        "closing    9,100 NTD\n" +
+        "\n" +
+        "uncleared\n" +
+        "2026-10-03    Bank:Checking  -500 NTD  Bookstore\n",
+    );
+  });
   it("needs one account and --at", () => {
     expect(hueke("reconcile --file main.hueke --at 2026-10-25").stderr).toBe(
       "hueke: reconcile takes exactly one account\n",
@@ -634,6 +644,233 @@ describe("reconcile", () => {
     expect(hueke("reconcile Bank --file main.hueke --at 2026-10-25 --format csv").stderr).toBe(
       "hueke: reconcile has no csv output\n",
     );
+  });
+});
+
+const CARD = `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+account Bank:Checking %checking
+account Liabilities:CreditCard %card
+    primary NTD
+    statement
+        from 2026-09-25
+        every 1 month
+        due +16 days
+
+2026-10-03 "Bookstore"
+    Expenses:Other            500 NTD
+    Liabilities:CreditCard   -500 NTD
+
+2026-10-12 * "Supermarket"
+    Expenses:Groceries        2700 NTD
+    Liabilities:CreditCard   -2700 NTD
+
+2026-10-25 %card/2026-10 "October statement"
+
+2026-10-25 balance Liabilities:CreditCard -3200 NTD
+
+2026-11-05 * "Card payment"
+    Liabilities:CreditCard    2000 NTD
+    Bank:Checking            -2000 NTD
+
+2026-11-20 "Dinner"
+    Expenses:Food             800 NTD
+    Liabilities:CreditCard   -800 NTD
+`;
+
+describe("periods", () => {
+  const files = { "/ledger/main.hueke": CARD };
+  it("lists one row per period and commodity, a period with no view without a commodity", () => {
+    expect(hueke("periods card --file main.hueke --at 2026-11-30", files)).toEqual({
+      status: 0,
+      stdout:
+        "1  2026-09  2026-09-25  planned\n" +
+        "2  2026-10  2026-10-25  fulfilled  NTD  2026-11-10  3,200  2,000  1,200  checked  overdue\n" +
+        "3  2026-11  2026-11-25  planned    NTD  2026-12-11  2,000      0  2,000\n" +
+        "4  2026-12  2026-12-25  planned    NTD  2027-01-10\n",
+      stderr: "",
+    });
+  });
+  it("writes CSV with true and false", () => {
+    expect(hueke("periods card --file main.hueke --at 2026-11-30 --format csv", files).stdout).toBe(
+      "n,label,date,realization,commodity,due,original,repaid,remaining,checked,overdue\n" +
+        "1,2026-09,2026-09-25,planned,,,,,,,\n" +
+        "2,2026-10,2026-10-25,fulfilled,NTD,2026-11-10,3200,2000,1200,true,true\n" +
+        "3,2026-11,2026-11-25,planned,NTD,2026-12-11,2000,0,2000,false,false\n" +
+        "4,2026-12,2026-12-25,planned,NTD,2027-01-10,,,,false,false\n",
+    );
+  });
+  it("labels a later period of a month with its place", () => {
+    const weekly = {
+      "/ledger/main.hueke":
+        "account Liabilities:Card %card\n    statement\n        from 2026-02-25\n        every 1 month\n" +
+        "        from 2026-03-04\n        every 1 week\n",
+    };
+    expect(hueke("periods card --file main.hueke --at 2026-03-12", weekly).stdout).toBe(
+      "1  2026-02    2026-02-25  planned\n" +
+        "2  2026-03    2026-03-04  planned\n" +
+        "3  2026-03/2  2026-03-11  planned\n" +
+        "4  2026-03/3  2026-03-18  planned\n",
+    );
+  });
+  it("leaves progress empty before the closing date", () => {
+    expect(hueke("periods card --file main.hueke --at 2026-10-20 --format csv", files).stdout).toBe(
+      "n,label,date,realization,commodity,due,original,repaid,remaining,checked,overdue\n" +
+        "1,2026-09,2026-09-25,planned,,,,,,,\n" +
+        "2,2026-10,2026-10-25,planned,NTD,2026-11-10,,,,false,false\n",
+    );
+  });
+  it("takes --period as the range, and --overdue", () => {
+    expect(
+      hueke("periods card --file main.hueke --at 2026-11-30 --period 2026-11", files).stdout,
+    ).toBe("3  2026-11  2026-11-25  planned  NTD  2026-12-11  2,000  0  2,000\n");
+    expect(hueke("periods card --file main.hueke --at 2026-11-30 --overdue", files).stdout).toBe(
+      "2  2026-10  2026-10-25  fulfilled  NTD  2026-11-10  3,200  2,000  1,200  checked  overdue\n",
+    );
+  });
+  it("lists a period past --at with no view as a row without a commodity", () => {
+    expect(
+      hueke("periods card --file main.hueke --at 2026-11-30 --period 2027-01", files).stdout,
+    ).toBe("5  2027-01  2027-01-25  planned\n");
+    expect(
+      hueke("periods card --file main.hueke --at 2026-11-30 --period 2027-01 --format csv", files)
+        .stdout,
+    ).toBe(
+      "n,label,date,realization,commodity,due,original,repaid,remaining,checked,overdue\n" +
+        "5,2027-01,2027-01-25,planned,,,,,,,\n",
+    );
+  });
+  it("needs one anchor and --at", () => {
+    expect(hueke("periods --file main.hueke --at 2026-11-30", files)).toMatchObject({
+      status: 2,
+      stdout: "",
+    });
+    expect(hueke("periods card --file main.hueke", files)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: periods needs --at\n",
+    });
+  });
+  it("is a usage error for an anchor with no cycle, or a time the API rejects", () => {
+    for (const args of [
+      "periods checking --file main.hueke --at 2026-11-30",
+      "periods nothing --file main.hueke --at 2026-11-30",
+      "periods card --file main.hueke --at 2026-13",
+      "periods card --file main.hueke --at 2026-11-30T12:00",
+    ]) {
+      const r = hueke(args, files);
+      expect(r).toMatchObject({ status: 2, stdout: "" });
+      expect(r.stderr).toMatch(/^hueke: /);
+    }
+    expect(hueke("periods card --file main.hueke --at 2026-13", files).stderr).toContain(
+      "parse.invalid-time",
+    );
+  });
+  it("does not take --statement, and other commands do not take --overdue", () => {
+    for (const args of [
+      "periods card --file main.hueke --at 2026-11-30 --statement 2026-10",
+      "balance --file main.hueke --at 2026-11-30 --overdue",
+    ])
+      expect(hueke(args, files)).toMatchObject({ status: 2, stdout: "" });
+  });
+});
+
+describe("reconcile with a billing cycle", () => {
+  const files = { "/ledger/main.hueke": CARD };
+  const OCTOBER =
+    "Liabilities:CreditCard  NTD  2026-10  2026-09-25 .. 2026-10-25  due 2026-11-10\n" +
+    "opening             0 NTD\n" +
+    "2026-10-03       -500 NTD  Bookstore\n" +
+    "2026-10-12  *  -2,700 NTD  Supermarket\n" +
+    "closing        -3,200 NTD\n" +
+    "asserted       -3,200 NTD\n" +
+    "difference          0 NTD\n" +
+    "original        3,200 NTD\n" +
+    "repaid          2,000 NTD\n" +
+    "remaining       1,200 NTD\n" +
+    "overdue\n" +
+    "\n" +
+    "uncleared\n" +
+    "2026-10-03    Liabilities:CreditCard  -500 NTD  Bookstore\n" +
+    "2026-11-20    Liabilities:CreditCard  -800 NTD  Dinner\n";
+  const NOVEMBER =
+    "Liabilities:CreditCard  NTD  2026-11  2026-10-25 .. 2026-11-25  due 2026-12-11\n" +
+    "opening        -3,200 NTD\n" +
+    "2026-11-05  *   2,000 NTD  Card payment\n" +
+    "2026-11-20       -800 NTD  Dinner\n" +
+    "closing        -2,000 NTD\n" +
+    "original        2,000 NTD\n" +
+    "repaid              0 NTD\n" +
+    "remaining       2,000 NTD\n" +
+    "\n" +
+    "uncleared\n" +
+    "2026-10-03    Liabilities:CreditCard  -500 NTD  Bookstore\n" +
+    "2026-11-20    Liabilities:CreditCard  -800 NTD  Dinner\n";
+  const DECEMBER =
+    "Liabilities:CreditCard  NTD  2026-12  2026-11-25 .. 2026-12-25  due 2027-01-10\n" +
+    "opening    -2,000 NTD\n" +
+    "closing    -2,000 NTD\n" +
+    "\n" +
+    "uncleared\n" +
+    "2026-10-03    Liabilities:CreditCard  -500 NTD  Bookstore\n" +
+    "2026-11-20    Liabilities:CreditCard  -800 NTD  Dinner\n";
+  it("prints one view per statement, with its label and due date", () => {
+    expect(
+      hueke("reconcile Liabilities:CreditCard --file main.hueke --at 2026-11-30", files),
+    ).toEqual({ status: 0, stdout: `${OCTOBER}\n${NOVEMBER}\n${DECEMBER}`, stderr: "" });
+  });
+  it("keeps one statement with --statement, a label or a number", () => {
+    for (const period of ["2026-10", "2026-10/1", "n2"])
+      expect(
+        hueke(
+          `reconcile Liabilities:CreditCard --file main.hueke --at 2026-11-30 --statement ${period}`,
+          files,
+        ).stdout,
+      ).toBe(OCTOBER);
+  });
+  it("keeps the overdue statements with --overdue", () => {
+    expect(
+      hueke("reconcile Liabilities:CreditCard --file main.hueke --at 2026-11-30 --overdue", files)
+        .stdout,
+    ).toBe(OCTOBER);
+  });
+  it("leaves out the progress before the closing date", () => {
+    expect(
+      hueke("reconcile Liabilities:CreditCard --file main.hueke --at 2026-10-20", files).stdout,
+    ).toBe(
+      "Liabilities:CreditCard  NTD  2026-10  2026-09-25 .. 2026-10-25  due 2026-11-10\n" +
+        "opening             0 NTD\n" +
+        "2026-10-03       -500 NTD  Bookstore\n" +
+        "2026-10-12  *  -2,700 NTD  Supermarket\n" +
+        "closing        -3,200 NTD\n" +
+        "\n" +
+        "uncleared\n" +
+        "2026-10-03    Liabilities:CreditCard  -500 NTD  Bookstore\n",
+    );
+  });
+  it("writes start for the first period, and no due date without due", () => {
+    const first = {
+      "/ledger/main.hueke": CARD.replace("from 2026-09-25", "from 2026-10-25").replace(
+        "        due +16 days\n",
+        "",
+      ),
+    };
+    const out = hueke(
+      "reconcile Liabilities:CreditCard --file main.hueke --at 2026-11-30 --statement 2026-10",
+      first,
+    ).stdout;
+    expect(out.split("\n")[0]).toBe("Liabilities:CreditCard  NTD  2026-10  start .. 2026-10-25");
+    expect(out).not.toContain("overdue");
+  });
+  it("is a usage error with --statement or --overdue on an account without a billing cycle", () => {
+    for (const option of ["--statement 2026-10", "--overdue"]) {
+      const r = hueke(`reconcile Bank:Checking --file main.hueke --at 2026-11-30 ${option}`, files);
+      expect(r).toMatchObject({ status: 2, stdout: "" });
+      expect(r.stderr).toMatch(/^hueke: /);
+    }
   });
 });
 
@@ -924,9 +1161,10 @@ account Bank:Checking %main-bank
     Expenses:Lodging     8000 NTD
     Bank:Checking       -8000 NTD
 `);
-    expect(hueke("group ^tag:trip --file main.hueke --format csv", trip).stdout).toBe(
-      hueke("group ^trip --file main.hueke --format csv", trip).stdout,
-    );
+    const out = hueke("group ^trip --file main.hueke --format csv", trip).stdout;
+    expect(out).toContain("anchor,2026-10-18,transaction,trip,Trip\n");
+    expect(out).toContain(",Hotel\n");
+    expect(hueke("group ^tag:trip --file main.hueke --format csv", trip).stdout).toBe(out);
   });
   const TRIP = {
     "/ledger/main.hueke":
@@ -947,7 +1185,7 @@ account Bank:Checking %main-bank
       stdout:
         "role,date,kind,id,description\n" +
         "anchor,2026-10-19,transaction,shared:trip,Trip\n" +
-        "member,2026-10-20,transaction,shared:trip:dinner,Dinner\n",
+        "member,2026-10-21,transaction,shared:trip:dinner,Dinner\n",
       stderr: "",
     });
   });
@@ -958,9 +1196,65 @@ account Bank:Checking %main-bank
       status: 0,
       stdout:
         "role,date,kind,id,description\n" +
-        "anchor,2026-10-20,transaction,shared:trip:dinner,Dinner\n" +
+        "anchor,2026-10-21,transaction,shared:trip:dinner,Dinner\n" +
         "member,2026-10-21,transaction,~5,Card bill\n",
       stderr: "",
+    });
+  });
+  it("query --pairs lists a converted transaction and its payment as one posting", () => {
+    expect(hueke("query Shared --file main.hueke --format csv", TRIP).stdout).toBe(
+      "date,transaction,posting,occurrence,status,account,value,commodity,description\n" +
+        "2026-10-21,~5,~5.1,occurred,cleared,Shared:trip,1000,NTD,Card bill\n" +
+        "2026-10-21,shared:trip:dinner,shared:trip:dinner.2,occurred,none,Shared:trip,-500,NTD,Dinner\n",
+    );
+    expect(hueke("query Shared --file main.hueke --format csv --pairs", TRIP)).toEqual({
+      status: 0,
+      stdout:
+        "date,transaction,posting,occurrence,status,account,value,commodity,description\n" +
+        "2026-10-21,shared:trip:dinner,shared:trip:dinner.2,occurred,none,Shared:trip,500,NTD,Dinner\n",
+      stderr: "",
+    });
+    expect(hueke("query Shared --file main.hueke --pairs", TRIP).stdout).toBe(
+      "2026-10-21    Shared:trip  500 NTD  Dinner\n",
+    );
+  });
+  it("query --pairs changes nothing for other postings", () => {
+    expect(hueke("query Assets Expenses --file main.hueke --pairs", TRIP).stdout).toBe(
+      hueke("query Assets Expenses --file main.hueke", TRIP).stdout,
+    );
+  });
+  it("register --pairs lists the pair as one posting under its account", () => {
+    expect(hueke("register Shared --file main.hueke", TRIP).stdout).toBe(
+      "500 NTD  Shared (total)\n" +
+        "500 NTD    Shared:trip\n" +
+        "2026-10-21  *  Shared:trip  1,000 NTD  Card bill\n" +
+        "2026-10-21     Shared:trip   -500 NTD  Dinner\n",
+    );
+    expect(hueke("register Shared --file main.hueke --pairs", TRIP)).toEqual({
+      status: 0,
+      stdout:
+        "500 NTD  Shared (total)\n" +
+        "500 NTD    Shared:trip\n" +
+        "2026-10-21    Shared:trip  500 NTD  Dinner\n",
+      stderr: "",
+    });
+  });
+  it.each(["balance", "obligations", "group #tag:t_lunch"])(
+    "--pairs is a usage error on %s",
+    (command) => {
+      const name = command.split(" ")[0] ?? "";
+      expect(hueke(`${command} --file main.hueke --pairs`, TRIP)).toEqual({
+        status: 2,
+        stdout: "",
+        stderr: `hueke: --pairs does not apply to ${name}\n`,
+      });
+    },
+  );
+  it("--pairs is a usage error on reconcile", () => {
+    expect(hueke("reconcile Shared:trip --file main.hueke --at 2026-10-31 --pairs", TRIP)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: --pairs does not apply to reconcile\n",
     });
   });
   it("a tag without a scope is a usage error", () => {

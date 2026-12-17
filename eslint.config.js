@@ -26,6 +26,8 @@ export default tseslint.config(
   tseslint.configs.strictTypeChecked,
   {
     languageOptions: { parserOptions: { projectService: true } },
+    // `const { field, ...rest } = record` drops a field: `field` itself goes unused.
+    rules: { "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }] },
   },
   { files: ["*.js"], extends: [tseslint.configs.disableTypeChecked] },
   {

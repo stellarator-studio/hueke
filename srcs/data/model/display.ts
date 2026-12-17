@@ -16,20 +16,31 @@ interface Written {
  */
 export function valueText(ledger: Written): (a: Amount) => string {
   const precisions = new Map(ledger.commodities.map((c) => [c.id, c.precision]));
-  const { decimalMark, groupMark } = ledger.settings;
-  const number = (value: string, precision: number): string => {
-    const negative = value.startsWith("-");
-    const [whole = "", fraction = ""] = (negative ? value.slice(1) : value).split(".");
-    const grouped = groupMark === null ? whole : whole.replace(/\B(?=(\d{3})+$)/g, groupMark);
-    const digits = fraction.padEnd(precision, "0");
-    return `${negative ? "-" : ""}${grouped}${digits ? `${decimalMark}${digits}` : ""}`;
-  };
+  const number = (value: string, places: number): string =>
+    markedNumber(value, places, ledger.settings);
   return (a) => {
     const slash = a.value.indexOf("/");
     if (slash >= 0)
       return `${number(a.value.slice(0, slash), 0)}/${number(a.value.slice(slash + 1), 0)}`;
     return number(a.value, precisions.get(a.commodity) ?? 0);
   };
+}
+
+/**
+ * A decimal in the given marks: the group mark between every three digits before the decimal
+ * mark, and the fraction padded with zeros up to `places`, never cut.
+ */
+export function markedNumber(
+  value: string,
+  places: number,
+  marks: Pick<LedgerSettings, "decimalMark" | "groupMark">,
+): string {
+  const negative = value.startsWith("-");
+  const [whole = "", fraction = ""] = (negative ? value.slice(1) : value).split(".");
+  const { decimalMark, groupMark } = marks;
+  const grouped = groupMark === null ? whole : whole.replace(/\B(?=(\d{3})+$)/g, groupMark);
+  const digits = fraction.padEnd(places, "0");
+  return `${negative ? "-" : ""}${grouped}${digits ? `${decimalMark}${digits}` : ""}`;
 }
 
 /**

@@ -5,6 +5,7 @@
 import type { DeclarationData, ModuleData } from "../../data/raw/model.js";
 import { isSettingName, readSetting } from "../../data/model/settings.js";
 import type { SourcePath, TextPatch } from "../../data/source/source.js";
+import { lineBreakOf, patch } from "./record.js";
 import { serialize, type SerializeLedger } from "./serialize.js";
 
 /** What setOption reads from an initialized ledger. */
@@ -24,8 +25,14 @@ export function setOption(ledger: OptionLedger, name: string, value?: string): T
   if (!module) throw new Error("setOption() needs an initialized ledger whose root is loaded");
   if (!isSettingName(name)) throw new Error(`unknown option "${name}"`);
   if (value !== undefined) {
-    // The value is read back as the rest of its line, trimmed.
-    if (value === "" || value.includes(";") || /^\s|\s$|[^\S ]/.test(value))
+    // The value is read back as the rest of its line, trimmed; one starting with `"` would be
+    // read as a string.
+    if (
+      value === "" ||
+      value.startsWith('"') ||
+      value.includes(";") ||
+      /^\s|\s$|[^\S ]/.test(value)
+    )
       throw new Error(`option ${name}: "${value}" cannot be written on one line as given`);
     if (!readSetting(name, value))
       throw new Error(`"${value}" is not a valid value of option ${name}`);
@@ -33,20 +40,15 @@ export function setOption(ledger: OptionLedger, name: string, value?: string): T
 
   const text = module.text;
   // Lines written follow the file's own line break.
-  const eol = /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
-  const patch = (start: number, end: number, replacement: string): TextPatch => ({
-    source: root,
-    start,
-    end,
-    text: replacement,
-    expect: text.slice(start, end),
-  });
+  const eol = lineBreakOf(text);
+  const replace = (start: number, end: number, replacement: string): TextPatch =>
+    patch(root, text, start, end, replacement);
   /** A whole block with the line break after it. */
   const removal = (d: Written): TextPatch => {
     let end = d.span.end;
     if (text.startsWith("\r\n", end)) end += 2;
     else if (text.startsWith("\n", end)) end += 1;
-    return patch(d.span.start, end, "");
+    return replace(d.span.start, end, "");
   };
 
   const options = module.items.filter(
@@ -65,7 +67,7 @@ export function setOption(ledger: OptionLedger, name: string, value?: string): T
   if (first) {
     const block = written(first);
     if (block !== text.slice(first.span.start, first.span.end))
-      patches.push(patch(first.span.start, first.span.end, block));
+      patches.push(replace(first.span.start, first.span.end, block));
     patches.push(...rest.map(removal));
     return patches;
   }
@@ -73,10 +75,10 @@ export function setOption(ledger: OptionLedger, name: string, value?: string): T
   const line = written({ kind: "option", args: [], lines: [], postings: [] });
   const last = options.at(-1);
   const firstBlock = module.items[0]?.span;
-  if (last) return [patch(last.span.end, last.span.end, `${eol}${line}`)];
-  if (firstBlock) return [patch(firstBlock.start, firstBlock.start, `${line}${eol}${eol}`)];
+  if (last) return [replace(last.span.end, last.span.end, `${eol}${line}`)];
+  if (firstBlock) return [replace(firstBlock.start, firstBlock.start, `${line}${eol}${eol}`)];
   const lead = text === "" || text.endsWith("\n") ? "" : eol;
-  return [patch(text.length, text.length, `${lead}${line}${eol}`)];
+  return [replace(text.length, text.length, `${lead}${line}${eol}`)];
 }
 
 type Written = DeclarationData & { readonly span: NonNullable<DeclarationData["span"]> };

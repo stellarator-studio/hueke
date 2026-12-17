@@ -1,6 +1,6 @@
 # Splits and rules
 
-A **generator** adds postings computed from postings the user wrote. A **split** shares one posting among several people and records what each one owes; a **rule** computes an amount from each posting tagged with it, such as a tax withheld or a card fee, and adds it to the same transaction. Generated postings exist only in the derived model and are never written back; writing the same postings by hand stays valid. This document covers splits, `paid-by`, split tables, per-posting rules, posting templates, where generated postings go, and the tolerance for the fractions splits produce.
+A **generator** adds postings computed from postings the user wrote. A **split** shares one posting among several people and records what each one owes; a **rule** computes an amount from each posting tagged with it, such as a tax withheld or a card fee, and adds it to the same transaction. Writing the same postings by hand stays valid. This document covers splits, `paid-by`, split tables, per-posting rules, posting templates, where generated postings go, and the tolerance for the fractions splits produce.
 
 ## Features
 
@@ -82,17 +82,15 @@ Status: `specified`
 
 A split is written under a posting (see [../dsl/records.md](../dsl/records.md), "Splits"). It keeps the ledger owner's share on the posting and turns the others' shares into receivables.
 
-- **Shares.** Members written with an amount take that amount. What remains is shared by ratio among the members written without one and the owner; a member written without amount or ratio has ratio 1, and the owner, `self`, has ratio 1 unless written. So `split @AMY @BOB` shares equally among three.
+- **Shares.** Shares are computed on the posting's value without its sign, and each generated posting takes the posting's sign. Members written with an amount take that amount. What remains is shared by ratio among the members written without one and the owner; a member written without amount or ratio has ratio 1, and the owner, `self`, has ratio 1 unless written. So `split @AMY @BOB` shares equally among three.
 - Member amounts are in the posting's **settlement commodity**: its price's commodity when it has a price, otherwise its own.
 - **Exact values.** Shares are computed exactly and kept as fractions when need be, such as 1000/3; they are never rounded, so they add up to the posting exactly (see [values.md](values.md), "Amounts").
 - **Expansion.** The posting keeps the owner's share: its amount becomes the owner's share. For each other member, a posting with that member's share is generated on the obligation, with a reference to the member.
-- **Prices.** When the posting has a price, the receivables are in the price's commodity, and the posting keeps its own commodity with its price reduced in proportion. `3000 JPY @@ 650 NTD` shared among three generates two receivables of 650/3 NTD, and the posting becomes `1000 JPY @@ 650/3 NTD`.
+- **Prices.** When the posting has a price, the receivables are in the price's commodity, and the posting keeps its own commodity with its price reduced in proportion (see "Examples").
 - **The obligation.** `account`, written after `->`, must be an obligation, a direct sub-account of an obligation account (see [obligations.md](obligations.md), "Obligation accounts"), and a receivable one; otherwise `split.not-obligation`. Without `account` and without a table, it is `split.missing-account`. With a table, see "Split tables".
 - Member amounts adding up to more than the posting is `split.exceeds`. Ratios adding up to zero while an amount remains to share is `split.zero-ratio`.
-- A split under a posting whose amount is omitted is `split.input-amount-omitted` (error), and the transaction is not loaded: the omitted amount is only known after expansion.
+- A split under a posting whose amount is omitted is `split.input-amount-omitted`, and the transaction is not loaded: the omitted amount is only known after expansion.
 - A split with an error is not expanded; the posting counts as written. When its transaction then does not balance, that is `txn.unbalanced` besides.
-- A posting takes at most one `split` or `paid-by` line.
-- Splits are computed again at every load. Changing a split's amount or members changes every receivable it generated; Balances already written then report `balance.mismatch` where they no longer hold.
 
 ### Paid by someone else
 
@@ -116,7 +114,7 @@ Status: `specified`
 
 A **split table** gives the shares of an event once, such as a trip, so each split names the table instead of its members. It is written on a transaction with no postings, which also describes the event and defines the table's anchor.
 
-- `split <anchor>` shares by the table that transaction defines. The owner's ratio is 1 when the table does not list `self`; `share self 0` leaves the owner out. Ratios are zero or positive, and may have decimals.
+- `split <anchor>` shares by the table that transaction defines. The owner's ratio is 1 when the table does not list `self`; `share self 0` leaves the owner out.
 - A table cannot be changed for one posting. When one posting is shared differently, it lists its members and names the same obligation: `split @AMY @BOB -> Assets:Receivable:tokyo-trip`.
 - Without `->`, the obligation is `<obligation account>:<anchor>`, where the obligation account is:
   - without `paid-by`: the table's `into`; without it, the ledger's only `obligation receivable` account;
@@ -134,7 +132,7 @@ A rule is declared once (see [../dsl/records.md](../dsl/records.md), "Rules") an
 
 - **Inputs** are tagged by hand; an account has no default rule, so whether a payment or a refund counts is decided per posting. A `rule` tag stands on a posting, of any account, income and expenses included; on a transaction header it is `tag.wrong-level` (see [anchors.md](anchors.md), "Scopes"). A posting may carry several rule tags, and each applies.
 - The **input amount** is in the posting's settlement commodity: the price, signed as the posting, when it has one, otherwise its amount. A posting that also has a split counts with its amount as written, before the split.
-- An input posting whose amount is omitted is `rule.input-amount-omitted` (error), and the transaction is not loaded.
+- An input posting whose amount is omitted is `rule.input-amount-omitted`, and the transaction is not loaded.
 - **Segments.** An input belongs to the segment whose `active` holds its effective time. An input outside every segment produces nothing. Two segments that overlap are `rule.segment-overlap`.
 - **Inputs in order.** Inputs are taken in the order of their effective times, then source position, as transactions are ordered (see [transactions.md](transactions.md), "Order of transactions"). Caps and minimums over a window accumulate in this order, so recording an earlier input later changes what later inputs in the same window produce.
 - `planned` and `cancelled` transactions are expanded too. Only `occurred` inputs accumulate toward caps and minimums; another input sees the `occurred` inputs before it, and never counts toward any other.
@@ -151,7 +149,7 @@ The amount a segment produces for one input is its **slot value**, `amount` in t
 3. **Minimums**: a window whose inputs, summed in the input's commodity, do not reach the minimum produces nothing. A minimum per `posting` checks each input on its own. Inputs of a window are known once the ledger is loaded, so a later input that reaches a minimum makes the earlier ones of its window produce too.
 4. **Caps**: what is produced in a window never exceeds the cap; an input that would exceed it produces the rest up to the cap. Caps are compared on absolute values, so refunds count against the cap too.
 5. **Shared caps**: a rule with `capGroup` counts toward the main rule's caps as well as its own. When one input meets several rules of a group and they exceed the cap, the rules are cut back from the last by rule ID. A main rule may not itself have `capGroup` (`rule.cap-group-chain`), and `capGroup` must name a rule (`rule.cap-group-unknown`).
-6. **Rounding** to the precision of the produced commodity, declared or inferred, by `rounding`'s mode. Over a window other than `posting`, each input produces the rounded running total of the window minus the rounded running total before it, so the window's total is the running total rounded once.
+6. **Rounding** to the precision of the produced commodity, declared or inferred, by `rounding`'s mode: `half-up`, `half-even`, or `down`, toward zero. Without `rounding`, or without its window or its mode, the window is `posting` and the mode `half-up`. Over a window other than `posting`, each input produces the rounded running total of the window minus the rounded running total before it, so the window's total is the running total rounded once.
 
 - A segment with both `rate` and `fixed`, or neither, is `rule.amount-missing`.
 - A window that spans two segments accumulates across them, using the values of the segment each input belongs to.
@@ -171,8 +169,7 @@ A rule's postings are written as a **template**: posting lines whose amount may 
 
 - A rule's only slot is `amount`. Any other slot, such as `interest` or `fee`, is `template.unknown-slot`; a template that never uses `amount` is `template.missing-slot`.
 - One line at most omits its amount; it takes the negated sum of the template's other lines, as in [transactions.md](transactions.md), "Filling in an omitted amount".
-- A rule's template lines need not balance. They join the input's transaction, which must balance after expansion. A common form generates only the computed line and leaves the transaction's own counter-line without an amount, so it is filled in after expansion.
-- A `rule` tag on a template line is `tag.wrong-level`, since generated postings never chain.
+- A rule's template lines need not balance. They join the input's transaction, which must balance after expansion. A common form generates only the computed line and leaves the transaction's own counter-line without an amount, so it is filled in after expansion (see "Generated postings").
 
 ### Generated postings
 
@@ -339,5 +336,7 @@ rule %cashback "Card cashback"
 - A rule whose two segments both cover 2026-07 is `rule.segment-overlap`; a template line `Expenses:Fees  fee` is `template.unknown-slot`; a template with only constant amounts is `template.missing-slot`.
 
 **Tolerance**
+
+[group-ledgers.md](group-ledgers.md), "Examples", shows the same tolerance with a conversion. This case, with splits, is [specified].
 
 With two dinners of 100 NTD each, both `split @AMY @BOB -> Assets:Receivable:dinner-1013`, the obligation holds 400/3 NTD. `2026-10-31 balance Assets:Receivable:dinner-1013 134 NTD` passes: it differs by 2/3, more than half a unit but within one. `135 NTD` is `balance.mismatch`.

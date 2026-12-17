@@ -15,7 +15,27 @@ export { compareValues, multiplyValues, negateValue, sumValues } from "./data/va
 export { parse } from "./io/parser/parse.js";
 export { serialize } from "./io/format/serialize.js";
 export { setOption } from "./io/format/option.js";
-export { Hueke, check, type HuekeOptions } from "./engine/hueke.js";
+export type * from "./io/format/price.js";
+export { addPrice } from "./io/format/price.js";
+export {
+  addBalance,
+  addRecords,
+  addTransaction,
+  removeTransaction,
+  replaceTransaction,
+  type AddBalanceOptions,
+  type AddRecordsOptions,
+  type AddTransactionOptions,
+  type RemoveTransactionOptions,
+  type ReplaceTransactionOptions,
+} from "./io/format/record.js";
+export {
+  markStatus,
+  setOccurrence,
+  type MarkStatusOptions,
+  type SetOccurrenceOptions,
+} from "./io/format/marks.js";
+export { Hueke, balanceChecks, check, type HuekeOptions } from "./engine/hueke.js";
 export {
   query,
   type BreakdownLineRow,
@@ -32,7 +52,18 @@ export {
 } from "./engine/query/group.js";
 export type { AccountTreeRow, RegisterRow } from "./engine/query/tree.js";
 export { balance, register, type BalanceOptions } from "./engine/query/balance.js";
-export { reconcile, type ReconcileView } from "./engine/query/reconcile.js";
+export type { ReconcileView, StatementProgress } from "./engine/query/reconcile.js";
+export {
+  periodRange,
+  periods,
+  reconcile,
+  type PeriodRange,
+  type PeriodsOptions,
+  type ReconcileOptions,
+} from "./finance/cycles.js";
+export { pairedPostings } from "./engine/query/pairs.js";
+export type * from "./finance/valuation.js";
+export { convert, priceAt, prices } from "./finance/valuation.js";
 export {
   obligationPlace,
   obligations,

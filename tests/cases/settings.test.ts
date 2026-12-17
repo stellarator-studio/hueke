@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { check, Hueke, parse, position, query, setOption } from "../../srcs/index.js";
 import type { TextPatch } from "../../srcs/index.js";
-import { balanceOf, codes, diagnostics, ledger } from "./ledger.js";
+import { balanceOf, codes, diagnostics, ledger, modules } from "./ledger.js";
 
 const messages = (h: ReturnType<typeof ledger>): string =>
   check(h)
@@ -102,6 +102,12 @@ describe("ledger settings", () => {
     const h = ledger("option strict account ,  commodity, entity\n");
     expect(codes(h, true)).toEqual([]);
     expect(h.settings.strict).toEqual(["account", "commodity", "entity"]);
+  });
+
+  it("counts a kind of strict written twice once", () => {
+    const h = ledger("option strict account, account\n");
+    expect(codes(h)).toEqual([]);
+    expect(h.settings.strict).toEqual(["account"]);
   });
 
   it("leaves the kinds strict does not name in normal mode", () => {
@@ -341,6 +347,104 @@ describe("wrong ledger settings", () => {
   });
 });
 
+describe("settings of a group ledger", () => {
+  const MAIN = `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @ME
+    map Expenses -> Expenses:Travel
+    map Pay:Card -> Liabilities:Card
+`;
+  const group = (options: string): string => `module shared "Trip"
+    share @ME 1
+    share @AMY 1
+${options}account-root Pay asset
+
+2026-10-18 * %hotel "Hotel"
+    Expenses:Lodging   1000 NTD
+    Pay:Card          -1000 NTD @ME
+`;
+  /** When the converted hotel starts, which says the time zone the group ledger read it in. */
+  const hotel = (options: string): [string[], string | undefined] => {
+    const h = modules({ "main.hueke": MAIN, "trip.hueke": group(options) });
+    const t = h.transactions.find((x) => x.id === "shared:trip:hotel");
+    return [codes(h), t?.effective.start];
+  };
+
+  it("uses its own setting", () => {
+    expect(hotel("option timezone UTC\n")).toEqual([[], "2026-10-18T00:00Z"]);
+  });
+  it("takes the referring ledger's value for an invalid one", () => {
+    expect(hotel("option timezone Mars/Base\n")).toEqual([
+      ["option.invalid-value"],
+      "2026-10-17T16:00Z",
+    ]);
+  });
+  it("takes the referring ledger's value for a repeated one", () => {
+    expect(hotel("option timezone UTC\noption timezone UTC\n")).toEqual([
+      ["option.duplicate"],
+      "2026-10-17T16:00Z",
+    ]);
+  });
+  it("reports a merged root that is already an account root, and keeps the referring ledger's", () => {
+    const h = modules({
+      "main.hueke": `option income-expense on Flow\n${MAIN}`,
+      "trip.hueke": group("option income-expense on Expenses\n"),
+    });
+    expect(codes(h)).toEqual(["option.invalid-root"]);
+    expect(diagnostics(h, "option.invalid-root").map((d) => d.source)).toEqual(["trip.hueke"]);
+    expect(h.settings.incomeExpenseRoot).toBe("Flow");
+  });
+  it.each(["expense", "asset"])(
+    "lets the referring ledger's merged root give way to its account root of type %s",
+    (type) => {
+      const h = modules({
+        "main.hueke": `option income-expense on Flow\n${MAIN}    map Flow -> Expenses:Flow\n`,
+        "trip.hueke": group(`account-root Flow ${type}\n`).replace(
+          "    Pay:Card          -1000 NTD @ME\n",
+          '    Pay:Card          -1000 NTD @ME\n\n2026-10-19 * %taxi "Taxi"\n    Flow:Taxi    100 NTD @ME\n    Pay:Card    -100 NTD @ME\n',
+        ),
+      });
+      expect(codes(h)).toEqual([]);
+      expect(h.settings.incomeExpenseRoot).toBe("Flow");
+      const hotel = h.transactions.find((x) => x.id === "shared:trip:hotel");
+      expect(hotel?.postings.map((p) => `${p.account} ${p.amount.value}`)).toEqual([
+        "Expenses:Travel:Lodging 500",
+        "Liabilities:Card -1000",
+        "Shared:trip 500",
+      ]);
+      const taxi = h.transactions.find((x) => x.id === "shared:trip:taxi");
+      // As spending, the taxi is shared; as the owner's money, it is converted as it is.
+      expect(taxi?.postings.map((p) => `${p.account} ${p.amount.value}`)).toEqual(
+        type === "expense"
+          ? ["Expenses:Flow:Taxi 50", "Liabilities:Card -100", "Shared:trip 50"]
+          : ["Expenses:Flow:Taxi 100", "Liabilities:Card -100"],
+      );
+    },
+  );
+  it("reads amounts with the referring ledger's marks when its own are the same mark", () => {
+    const h = modules({
+      "main.hueke": `option decimal-mark ,\noption group-mark .\n${MAIN}`,
+      "trip.hueke": group("option decimal-mark .\noption group-mark .\n")
+        .replace("1000 NTD", "1.000,50 NTD")
+        .replace("-1000 NTD", "-1.000,50 NTD"),
+    });
+    expect(codes(h)).toEqual(["option.invalid-number-format"]);
+    expect(diagnostics(h, "option.invalid-number-format").map((d) => d.source)).toEqual([
+      "trip.hueke",
+    ]);
+    const t = h.transactions.find((x) => x.id === "shared:trip:hotel");
+    expect(t?.postings.map((p) => `${p.account} ${p.amount.value}`)).toEqual([
+      "Expenses:Travel:Lodging 500.25",
+      "Liabilities:Card -1000.5",
+      "Shared:trip 500.25",
+    ]);
+  });
+});
+
 describe("changing settings", () => {
   /** A ledger of main.hueke alone, or with the other files given, without the shared declarations. */
   const open = (text: string, others: Record<string, string> = {}): Hueke => {
@@ -475,6 +579,8 @@ describe("changing settings", () => {
     ["a value with a carriage return", "pad-account", "Expenses:Fees\rExpenses:Food"],
     ["a value with leading whitespace", "week-start", " sunday"],
     ["a value with trailing whitespace", "week-start", "sunday "],
+    ["a value starting with a quote", "pad-account", '"Expenses:Fees"'],
+    ["a value that is only a quote", "pad-account", '"'],
   ])("throws on %s", (_, name, value) => {
     const h = open("option week-start monday\n");
     expect(() => setOption(h, name, value)).toThrow();

@@ -5,6 +5,7 @@ import {
   serialize,
   type Hueke,
   type ItemData,
+  type PriceRecord,
   type TransactionData,
 } from "../../srcs/index.js";
 import { ledger, modules, SHARED } from "./ledger.js";
@@ -255,6 +256,17 @@ include   "a;b.hueke"
 `,
     ]);
   });
+  it("quotes a breakdown name with a leading or trailing space, which reads back the same", () => {
+    const text = `2026-10-12 * "Dinner"
+    Expenses:Food  200 NTD
+        - " Rice"  = 50
+        - "Soup "
+        - "Tea\tleaves"
+`;
+    expect(canonical(text)).toEqual([text]);
+    const posting = ledger(text, { prelude: PRELUDE }).transactions[0]?.postings[0];
+    expect(posting?.breakdown.map((b) => b.name)).toEqual([" Rice", "Soup ", "Tea\tleaves"]);
+  });
   it("puts declaration properties in order, comments moving with the line above", () => {
     const text = `commodity NTD
     alias NT$ prefix
@@ -370,25 +382,235 @@ include   "a;b.hueke"
 account Bank:Savings
     primary NTD
     active 2026-01
-2026-10-12
-    Expenses:Food  2 NTD
-        split @NAT @AMY
-    Assets:Cash
+account Bank:Travel
+    allow NTD, JPY
+account Bank:Other
+    deny USD
+2026-10-18 %trip "Trip"
+    share self 1
+    share @AMY 1
+2026-10-18 %dinners "Dinners"
+    share @AMY 1
+    into Assets:Receivable
+rule %withhold-5 "Income tax withheld"
+    active 2026-01-01..
+    rate 5%
+    Expenses:Tax  -amount
 2026-10-12
     Expenses:Food  15,00 NTD
     Assets:Cash
 `;
     const h = ledger(text, { prelude: PRELUDE });
-    const [entity, account, split, comma] = records(h, text);
-    for (const r of [entity, account, split]) {
-      expect(r).toBeDefined();
-      if (r) expect(() => serialize(h, r)).toThrow("cannot serialize");
-    }
+    const all = records(h, text);
+    expect(all).toHaveLength(8);
+    const comma = all.pop();
+    for (const r of all) expect(() => serialize(h, r)).toThrow("cannot serialize");
     expect(comma).toBeDefined();
     if (comma) expect(() => serialize(h, comma)).toThrow("15,00");
   });
+  it("throws on a time the parser would reject", () => {
+    const text = `2026-10-12 "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash\n`;
+    const h = ledger(text, { prelude: PRELUDE });
+    const [record] = records(h, text);
+    if (record?.kind !== "transaction") throw new Error("fixture");
+    expect(() => serialize(h, { ...record, effective: "not a time" })).toThrow("cannot serialize");
+    expect(() => serialize(h, { ...record, accounting: "2026-13" })).toThrow("cannot serialize");
+    const [food, cash] = record.postings;
+    if (!food || !cash) throw new Error("fixture");
+    const edited = { ...record, postings: [{ ...food, effective: "2026-10-12T09:30:15" }, cash] };
+    expect(() => serialize(h, edited)).toThrow("cannot serialize");
+  });
+  it("writes splits and paid-by lines", () => {
+    const text = `2026-10-13 * "Dinner"
+    Expenses:Food   1200 NTD
+        split   @AMY  *2  @BOB  500   ->  Assets:Receivable:dinner-1013
+    Expenses:Drinks  300 NTD
+        split @AMY * 2 self ×3 paid-by @BOB
+    Expenses:Snacks  100 NTD
+        split  trip  paid-by  @AMY  ->  Liabilities:Payable:snacks
+    Assets:Cash   -1600 NTD
+2026-10-12 * "Lunch, AMY paid"
+    Expenses:Food   180 NTD
+        paid-by   @AMY   ->   Liabilities:Payable:lunch-1012
+    Expenses:Other   20 NTD
+        paid-by @payer:BOB
+`;
+    const FORMATTED = [
+      `2026-10-13 * "Dinner"
+    Expenses:Food  1,200 NTD
+        split @AMY *2 @BOB 500 -> Assets:Receivable:dinner-1013
+    Expenses:Drinks  300 NTD
+        split @AMY *2 self *3 paid-by @BOB
+    Expenses:Snacks  100 NTD
+        split trip paid-by @AMY -> Liabilities:Payable:snacks
+    Assets:Cash   -1,600 NTD
+`,
+      `2026-10-12 * "Lunch, AMY paid"
+    Expenses:Food  180 NTD
+        paid-by @AMY -> Liabilities:Payable:lunch-1012
+    Expenses:Other  20 NTD
+        paid-by @payer:BOB
+`,
+    ];
+    expect(canonical(text)).toEqual(FORMATTED);
+    expect(canonical(FORMATTED.join("\n"))).toEqual(FORMATTED);
+  });
+  it("writes a group ledger, which reads back the same", () => {
+    const group = `module   shared   "Tokyo trip"
+  share  @SUBANG  1
+  share  @AMY  2
+
+account-root   Pay   asset
+
+2026-10-19 * %dinner "Dinner"
+  Expenses:Food   3000 NTD
+      split   @SUBANG   @AMY  *2
+  Pay:Cash   -3000 NTD @SUBANG
+`;
+    const FORMATTED = [
+      'module shared "Tokyo trip"\n    share @SUBANG 1\n    share @AMY 2\n',
+      "account-root Pay asset\n",
+      `2026-10-19 * %dinner "Dinner"
+    Expenses:Food  3,000 NTD
+        split @SUBANG @AMY *2
+    Pay:Cash      -3,000 NTD @SUBANG
+`,
+    ];
+    const written = (text: string): string[] => {
+      const main = `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @SUBANG
+    map Expenses -> Expenses:Travel
+    map Pay:Cash -> Assets:Cash
+`;
+      const h = modules({ "main.hueke": main, "trip.hueke": text });
+      return (h.data.get("trip.hueke")?.items ?? []).map((r) => serialize(h, r));
+    };
+    expect(written(group)).toEqual(FORMATTED);
+    expect(written(FORMATTED.join("\n"))).toEqual(FORMATTED);
+  });
+  it("writes a shared account, which reads back the same", () => {
+    const text = `account-root  Shared   shared
+
+account Shared:tokyo-trip
+    map  Expenses  ->  Expenses:Travel
+    self   @SUBANG
+    pad-account Expenses:Rounding
+    map  @AMY ->  @AMY_CHEN
+    source   "trips/tokyo trip.hueke"   as   ^tokyo-trip
+    map  commodity  TWD  ->  NTD
+    primary NTD
+    display-name Tokyo trip
+
+2026-10-21 * "Hotel, paid by card" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip  1000 NTD
+    Liabilities:Card
+`;
+    const FORMATTED = [
+      "account-root Shared shared\n",
+      `account Shared:tokyo-trip
+    display-name Tokyo trip
+    pad-account Expenses:Rounding
+    primary NTD
+    source "trips/tokyo trip.hueke" as ^tokyo-trip
+    self @SUBANG
+    map Expenses -> Expenses:Travel
+    map @AMY -> @AMY_CHEN
+    map commodity TWD -> NTD
+`,
+      `2026-10-21 * "Hotel, paid by card" #shared:tokyo-trip:hotel
+    Shared:tokyo-trip  1,000 NTD
+    Liabilities:Card
+`,
+    ];
+    expect(canonical(text)).toEqual(FORMATTED);
+    expect(canonical(FORMATTED.join("\n"))).toEqual(FORMATTED);
+    expect(canonical("account Shared:x\n    source trips/tokyo.hueke as x\n")).toEqual([
+      "account Shared:x\n    source trips/tokyo.hueke as x\n",
+    ]);
+    expect(canonical("account Shared:x\n    source a(b).hueke as x\n")).toEqual([
+      'account Shared:x\n    source "a(b).hueke" as x\n',
+    ]);
+  });
+  it("writes references in splits, paid-by, self, share and map without the person role", () => {
+    const text = `2026-10-13 * "Dinner"
+    Expenses:Food  1200 NTD
+        split @person:AMY *2 @BOB
+    Assets:Cash  -1200 NTD
+        paid-by @person:AMY
+`;
+    expect(canonical(text)).toEqual([
+      `2026-10-13 * "Dinner"
+    Expenses:Food  1,200 NTD
+        split @AMY *2 @BOB
+    Assets:Cash   -1,200 NTD
+        paid-by @AMY
+`,
+    ]);
+    // The parser rejects a role in these properties, so parsed records are edited as a platform would.
+    const declarations = (prelude: string) => {
+      const main = `${prelude}account-root Shared shared
+account Shared:trip
+    source trip.hueke as trip
+    self @SUBANG
+    map @AMY -> @AMY_CHEN
+`;
+      const h = modules({
+        "main.hueke": main,
+        "trip.hueke": 'module shared "Trip"\n    share @AMY 1\n    share @SUBANG 1\n',
+      });
+      const edit = (record: ItemData | undefined, values: Record<string, string>): ItemData => {
+        if (record?.kind !== "account" && record?.kind !== "module") throw new Error("fixture");
+        return {
+          ...record,
+          lines: record.lines.map((l) =>
+            l.kind === "property" && values[l.value] ? { ...l, value: values[l.value] ?? "" } : l,
+          ),
+        };
+      };
+      const account = h.data.get("main.hueke")?.items.find((r) => r.kind === "account");
+      const module = h.data.get("trip.hueke")?.items[0];
+      return [
+        serialize(
+          h,
+          edit(account, {
+            "@SUBANG": "@person:SUBANG",
+            "@AMY -> @AMY_CHEN": "@AMY -> @person:AMY_CHEN",
+          }),
+        ),
+        serialize(h, edit(module, { "@AMY 1": "@person:AMY 1000" })),
+      ];
+    };
+    expect(declarations("option timezone Asia/Taipei\n")).toEqual([
+      "account Shared:trip\n    source trip.hueke as trip\n    self @SUBANG\n    map @AMY -> @AMY_CHEN\n",
+      'module shared "Trip"\n    share @AMY 1,000\n    share @SUBANG 1\n',
+    ]);
+    expect(declarations("option timezone Asia/Taipei\noption group-mark none\n")[1]).toBe(
+      'module shared "Trip"\n    share @AMY 1000\n    share @SUBANG 1\n',
+    );
+  });
+  it("writes an empty comment and empty Metadata without a trailing space", () => {
+    const text = `2026-10-12 "Lunch"  ;
+    ;;   memo:
+    ;
+    Expenses:Food  180 NTD  ;;  receipt:
+    Assets:Cash
+`;
+    const FORMATTED = `2026-10-12 "Lunch"  ;
+    ;; memo:
+    ;
+    Expenses:Food  180 NTD  ;; receipt:
+    Assets:Cash
+`;
+    expect(canonical(text)).toEqual([FORMATTED]);
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+  });
   it("throws on a tag with a reserved scope or a period, and on a header anchor's period", () => {
-    const text = `2026-10-12 "Card" #statement:card
+    const text = `2026-10-12 "Phone" #installment:phone
     Expenses:Food  2 NTD
     Assets:Cash
 2026-10-12 "Trip" #trip/2026-10
@@ -402,6 +624,138 @@ account Bank:Savings
     const all = records(h, text);
     expect(all).toHaveLength(3);
     for (const r of all) expect(() => serialize(h, r)).toThrow("cannot serialize");
+  });
+});
+
+describe("billing cycles", () => {
+  const CARD = `account Liabilities:CreditCard %card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        due +16 days
+`;
+  it("writes the lines under statement in canonical order", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        override 2027-01 close 2027-02-02
+        due +16 days
+        from   2026-07-27
+        every 1 month
+        until 2027-12-31
+        override n1..n3 due next-month 5
+        count   24
+        from 2026-01-25
+        every 1 month
+    primary NTD
+    display-name Credit card
+`;
+    const FORMATTED = `account Liabilities:CreditCard %card
+    display-name Credit card
+    primary NTD
+    statement
+        from 2026-01-25
+        every 1 month
+        from 2026-07-27
+        every 1 month
+        count 24
+        until 2027-12-31
+        due +16 days
+        override 2027-01 close 2027-02-02
+        override n1..n3 due next-month 5
+`;
+    expect(canonical(text)).toEqual([FORMATTED]);
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+  });
+  it("keeps the account's metadata after the statement as the account's", () => {
+    const FORMATTED = `${CARD}    ;; note: Main card
+`;
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+    // However deep it is written, metadata is never the statement's.
+    expect(canonical(`${CARD}        ;; note: Main card\n`)).toEqual([FORMATTED]);
+    const h = ledger(FORMATTED);
+    expect(h.accounts.find((a) => a.id === "Liabilities:CreditCard")?.meta).toEqual({
+      note: "Main card",
+    });
+  });
+  it("writes the tokens of every, due and override with single spaces", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every  2   months
+        due\t+16  days
+        override  n1  close   2026-01-26
+`;
+    expect(canonical(text)).toEqual([
+      `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 2 months
+        due +16 days
+        override n1 close 2026-01-26
+`,
+    ]);
+  });
+  it("writes period anchors and statement tags with the label, not the number", () => {
+    const text = `${CARD}
+2026-10-25 %card/n10 "October statement"
+
+2026-11-05 * "Card payment" #statement:card/n10
+    Liabilities:CreditCard  2000 NTD  #statement:card/n11
+    Bank:Checking          -2000 NTD
+`;
+    const written = canonical(text);
+    expect(written.slice(1)).toEqual([
+      '2026-10-25 %card/2026-10 "October statement"\n',
+      '2026-11-05 * "Card payment" #statement:card/2026-10\n' +
+        "    Liabilities:CreditCard  2,000 NTD #statement:card/2026-11\n" +
+        "    Bank:Checking          -2,000 NTD\n",
+    ]);
+    expect(canonical(written.join("\n")).slice(1)).toEqual(written.slice(1));
+  });
+  it("writes a later period of a month with its place, and the first without one", () => {
+    const text = `account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 1 month
+        from 2026-03-04
+        every 1 week
+
+2026-03-04 %card/2026-03/1 "First"
+
+2026-03-11 %card/n4 "Second" #statement:card/2026-03/1
+
+2026-03-18 %card/2026-03/3 "Third" #statement:card/n4
+`;
+    const written = canonical(text).slice(1);
+    expect(written).toEqual([
+      '2026-03-04 %card/2026-03 "First"\n',
+      '2026-03-11 %card/2026-03/2 "Second" #statement:card/2026-03\n',
+      '2026-03-18 %card/2026-03/3 "Third" #statement:card/2026-03/2\n',
+    ]);
+  });
+  it("keeps a period label as it is", () => {
+    const text = `${CARD}\n2026-10-25 %card/2026-10 "October statement"\n`;
+    expect(canonical(text)[1]).toBe('2026-10-25 %card/2026-10 "October statement"\n');
+  });
+  it("throws for a period on an anchor that is not a billing cycle's", () => {
+    const text = `account Assets:Wallet %wallet
+${CARD}
+2026-10-25 %wallet/2026-10 "Wallet"
+
+2026-10-26 "Trip" #trip/2026-10
+    Expenses:Food  2 NTD
+    Assets:Cash
+`;
+    const h = ledger(text, { prelude: PRELUDE });
+    const [, , wallet, trip] = records(h, text);
+    for (const r of [wallet, trip]) expect(() => r && serialize(h, r)).toThrow("cannot serialize");
+  });
+  it("keeps a period the cycle does not have as written", () => {
+    for (const period of ["2025-12", "2025-12/2", "n99999999"]) {
+      const text = `${CARD}\n2025-12-25 %card/${period} "Old statement"\n`;
+      expect(canonical(text)[1]).toBe(`2025-12-25 %card/${period} "Old statement"\n`);
+    }
   });
 });
 
@@ -560,5 +914,33 @@ describe("commodity forms", () => {
     Assets:Broker     1,000 TWSE:0050 @ 190 NTD
     Bank:Checking  -190,000 NTD
 `);
+  });
+});
+
+describe("price records", () => {
+  it("are written with single spaces, the commodity as its code", () => {
+    expect(
+      canonical(
+        "2026-10-15   price   NT$  0.0312 USD   ; from the bank\n    ;; source: rate.bot.com.tw\n",
+      ),
+    ).toEqual([
+      "2026-10-15 price NTD 0.0312 USD  ; from the bank\n    ;; source: rate.bot.com.tw\n",
+    ]);
+  });
+  it("write the ledger's marks and keep an expression", () => {
+    const prelude = `${PRELUDE}option decimal-mark ,\noption group-mark .\n`;
+    expect(
+      canonical("2026-10-15 price AAPL 1234,5 NTD\n2026-10-16 price AAPL (1000/3) NTD\n", prelude),
+    ).toEqual(["2026-10-15 price AAPL 1.234,5 NTD\n", "2026-10-16 price AAPL (1000/3) NTD\n"]);
+  });
+  it("reach a fixed point with the same meaning", () => {
+    const text = "2026-10-15T13:30 price AAPL 175.20 USD\n";
+    const h = ledger(text);
+    const [record] = records(h, text);
+    const once = record ? serialize(h, record) : "";
+    expect(once).toBe(text);
+    const again = ledger(once);
+    const placeless = ({ span, origin, ...rest }: PriceRecord) => rest;
+    expect(again.prices.map(placeless)).toEqual(h.prices.map(placeless));
   });
 });
