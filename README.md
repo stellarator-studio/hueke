@@ -6,6 +6,10 @@ A double-entry bookkeeping command line for plain-text ledgers, in TypeScript. T
 
 The specification is in [docs/](docs/README.md).
 
+## AI agents
+
+The package ships [instructions for AI agents](assets/.agents/hueke/AGENTS.md) that teach an agent, such as Claude Code, to answer questions with the `hueke` command and to write transactions in the ledger's text, checking them with `hueke check`. Copy the folder `assets/.agents/hueke/` (in an installed package, `node_modules/@hueke/hueke/assets/.agents/hueke/`) into the project or vault, and point the agent at its `AGENTS.md`, such as from the project's own `AGENTS.md` or `CLAUDE.md`. The agent needs a shell with `hueke` on the `PATH`, or `npx`.
+
 ## Development
 
 ### Requirements
