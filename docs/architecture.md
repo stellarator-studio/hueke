@@ -11,7 +11,7 @@ Hueke is published as one package, `@hueke/hueke`, with two entry points built f
 | The `hueke` command | `dist/cli/main.js`, the package's `bin` | People working with ledger files: load, check, query and reconcile from a terminal | [cli.md](cli.md) |
 | The library (Core) | `dist/index.js` with type declarations, the package's main export (`@hueke/hueke`) | Platforms that read and write ledger text themselves, such as an editor plugin or a web page | The topic documents, "API" sections; "Public API rules" below |
 
-- Besides the library, the package exports `assets/` as files, as `@hueke/hueke/assets/<file>`: Hueke's icon (`hueke.svg`), for platforms that show it.
+- Besides the library, the package exports `assets/` as files, as `@hueke/hueke/assets/<file>`: Hueke's icon (`hueke.svg`), for platforms that show it, and instructions for AI agents (`.agents/hueke/AGENTS.md`, with its references), which teach an agent to read ledgers with the command and to write ledger text. They restate what [cli.md](cli.md), [dsl/](dsl/README.md) and the core documents settle, for the features that are `implemented`; when those change, the instructions change with them.
 - The command uses only the library's public API (see "Dependency direction").
 - The package's dependencies are the library's. The command adds no runtime dependency of its own beyond Node.
 
