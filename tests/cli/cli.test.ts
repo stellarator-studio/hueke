@@ -1,5 +1,7 @@
 // docs/cli.md
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { writer } from "../../srcs/cli/io.js";
 import { run } from "../../srcs/cli/run.js";
 
 const MAIN = `option timezone Asia/Taipei
@@ -1521,5 +1523,37 @@ describe("the breakdown filter", () => {
       stdout: "",
       stderr: 'hueke: unknown command "breakdown"\n',
     });
+  });
+});
+
+describe("closed output", () => {
+  /** A stream whose writes fail with `code`, and the texts it was asked to write. */
+  function failing(code: string): { stream: Writable; texts: string[] } {
+    const texts: string[] = [];
+    const stream = new Writable({
+      decodeStrings: false,
+      write(text: string, _encoding, done) {
+        texts.push(text);
+        done(Object.assign(new Error(`write ${code}`), { code }));
+      },
+    });
+    return { stream, texts };
+  }
+  const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  it("drops the rest once the reader has closed the stream", async () => {
+    const { stream, texts } = failing("EPIPE");
+    const write = writer(stream);
+    write("first");
+    await settled();
+    write("second");
+    await settled();
+    expect(texts).toEqual(["first"]);
+  });
+  it("throws any other error of the stream", () => {
+    const { stream } = failing("ENOSPC");
+    writer(stream);
+    const error = Object.assign(new Error("write ENOSPC"), { code: "ENOSPC" });
+    expect(() => stream.emit("error", error)).toThrow("write ENOSPC");
   });
 });

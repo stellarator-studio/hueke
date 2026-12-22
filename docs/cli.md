@@ -184,6 +184,7 @@ Status: `implemented`
 - **CSV.** A header row, then the fields as plain text; amounts are the API's values, with `.` as the decimal mark, no group mark and no padding. Fields containing `,`, `"` or a line break are quoted.
 - In `trades` and `holdings`, a field the API leaves out is empty. [specified]
 - JSON output is not available.
+- **Closed output.** When the reader of standard output or standard error closes it early, as `head` does, the rest of the text for that stream is dropped without a message. The exit status is not changed.
 
 ### Exit status
 
