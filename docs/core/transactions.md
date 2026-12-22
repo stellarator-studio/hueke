@@ -129,7 +129,7 @@ How they are written is in [../dsl/records.md](../dsl/records.md), "Transaction 
 
 Status: `implemented`
 
-A transaction with postings must balance.
+A transaction with postings must balance, whatever its occurrence: a `planned` or `cancelled` one is checked too.
 
 1. Each posting has a **weight**: its `cost` if present, else its `price`, else its own amount. A weight from `cost` or `price` takes the sign of the posting's amount: `-2000 JPY @@ 433 NTD` weighs −433 NTD.
 2. Weights are summed per commodity. No conversion is made between commodities.

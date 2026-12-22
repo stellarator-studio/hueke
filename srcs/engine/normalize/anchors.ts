@@ -58,7 +58,7 @@ export function duplicateAnchors(
     out.push(
       diagnostic(
         "anchor.duplicate",
-        `%${key} is already defined at ${where(earlier.source, earlier.span)}; neither defines it`,
+        `%${key} is already defined at ${where(earlier.source, earlier.span)}; no definition of it counts`,
         source,
         span,
       ),

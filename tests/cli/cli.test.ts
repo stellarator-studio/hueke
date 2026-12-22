@@ -389,7 +389,7 @@ commodity USD
         "2026-11-07  *  Assets:Fund   Fund Y: 1.00 [FUND:y]  Fund\n",
     );
   });
-  it("writes amounts without a format as before", () => {
+  it("writes the value and the code for a commodity without a format", () => {
     expect(hueke("balance Bank --file main.hueke", files).stdout).toBe(
       "-234,125 NTD  Bank (total)\n-234,125 NTD    Bank:Checking\n",
     );

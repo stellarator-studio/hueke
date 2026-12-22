@@ -26,7 +26,7 @@ Status: `implemented`
 | `pad-account` | `padAccount` | An account name, kept as written; it is not checked when read | None | [balance.md](balance.md), "`pad` assertions" |
 | `week-start` | `weekStart` | `monday` … `sunday` | `monday` | [time.md](time.md), "Weeks" |
 | `strict` | `strict` | Comma-separated kinds: `account`, `commodity`, `entity`; spaces around the commas are allowed, empty kinds (`account,`) are not. A kind written twice counts once | None | [ledger.md](ledger.md), "Declarations and strict mode" |
-| `income-expense` | `incomeExpenseRoot` | `on` or `on <name>`, such as `on Flow`; the name starts with a letter and contains no whitespace, `:`, `;`, `"` or `,` | Off. The field holds the merged root's name, and is absent when off | [accounts.md](accounts.md), "Combined income and expense" |
+| `income-expense` | `incomeExpenseRoot` | `on` or `on <name>`, such as `on Flow`; without a name, the root is `IncomeExpenses`; the name starts with a letter and contains no whitespace, `:`, `;`, `"` or `,` | Off. The field holds the merged root's name, and is absent when off | [accounts.md](accounts.md), "Combined income and expense" |
 | `decimal-mark` | `decimalMark` | `.` or `,` | `.`; `,` when `group-mark` is `.` (see "Errors in settings") | [values.md](values.md), "Numbers as written" |
 | `group-mark` | `groupMark` | `,`, `.`, `'` or `none` (no group mark) | `,`; `.` when `decimal-mark` is `,` (see "Errors in settings") | [values.md](values.md), "Numbers as written" |
 
@@ -41,6 +41,7 @@ Status: `implemented`
 - An invalid value is `option.invalid-value`; the default is used.
 - When only one of `decimal-mark` and `group-mark` takes effect, because the other is not written, or is invalid or written twice, the other's default changes so that the two differ. When both are written with the same mark, that is `option.invalid-number-format`, reported on `decimal-mark`; both fall back to `.` and `,`.
 - A merged income and expense root whose name is already taken is `option.invalid-root` (see [accounts.md](accounts.md), "Combined income and expense").
+- A ledger that does not write `timezone` at all, with none given when creating it, is `option.missing-timezone`, and UTC is used (see [time.md](time.md), "Default time zone").
 - In a referenced module, the referring ledger's value takes the place of the default (see [modules.md](modules.md), "Referenced modules").
 
 ### Changing settings
@@ -58,7 +59,7 @@ A platform changes a setting by asking Core for text patches to the root module 
 | Does not write it | A line `option <name> <value>` is inserted right after the last `option` block of the root module. With no `option` block, it is inserted before the first block, after the comments at the top of the file, followed by a blank line; with no block at all, at the end of the file |
 | Removing the setting | Every block that writes it is removed, with its line break, and the default takes effect again. A setting not written gives no patch |
 
-- Lines written use the file's line break: `\r\n` when every line break in the file is `\r\n`, `\n` otherwise.
+- Lines written use the file's line break: `\r\n` when the file has at least one line break and all of them are `\r\n`, `\n` otherwise.
 - When the change would leave the text as it is, no patch is returned: the setting is written once, in canonical form, with this value. A writing with the same value but not in canonical form, such as extra spaces, is rewritten.
 - These are refused with an exception, and no patch is returned:
   - a name that is not a setting, which would be `option.unknown`;

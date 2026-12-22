@@ -163,7 +163,7 @@ const labelAt = (month: string, place: number): string =>
   place === 1 ? month : `${month}/${String(place)}`;
 
 /** Period `n` of a cycle, or undefined when it has none. */
-export function periodAt(cycle: Cycle, weekStart: Weekday, n: number): PeriodDate | undefined {
+function periodAt(cycle: Cycle, weekStart: Weekday, n: number): PeriodDate | undefined {
   const own = dateAt(cycle, weekStart, n);
   if (!own) return undefined;
   // Nominal dates only go forward, so the periods of one month follow each other.

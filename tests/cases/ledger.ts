@@ -1,10 +1,10 @@
-// Test helpers for the use cases: the shared declarations plus a case's DSL, loaded as one file,
+// Test helpers for the acceptance tests: the shared declarations plus a case's DSL, loaded as one file,
 // or several modules of one ledger.
 
 import { balance, check, Hueke, parse, query, type HuekeOptions } from "../../srcs/index.js";
 import type { AccountTreeRow, Amount, Diagnostic, Transaction } from "../../srcs/index.js";
 
-/** The shared declarations of the use cases. */
+/** The shared declarations (docs/README.md, "Shared declarations"). */
 export const SHARED = `option timezone Asia/Taipei
 
 account-root Bank asset

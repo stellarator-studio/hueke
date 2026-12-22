@@ -78,7 +78,7 @@ Status: `implemented`
 - When `precision` is neither declared nor inherited, including for undeclared commodities, the precision is the largest number of decimal places among that commodity's posting and Balance amounts as written. An expression's decimal places are counted as in [values.md](values.md), "Arithmetic".
 - Only records that are loaded count. A transaction that is not loaded (for example `txn.amount-not-inferable`) does not affect the precision.
 - Prices and costs are not counted, because unit prices often carry more places. A commodity used only in prices and costs has precision 0.
-- Amounts filled in for an omitted amount are not counted.
+- Amounts filled in for an omitted amount are not counted, nor is the difference a `pad` Balance writes.
 
 ### Item mode
 

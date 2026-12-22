@@ -297,6 +297,18 @@ describe("unbalanced", () => {
     // The transaction still loads and its postings count.
     expect(balanceOf(h, "Assets:Cash", "2026-10-12")).toBe("-150");
   });
+  it.each([
+    ["planned", "!"],
+    ["cancelled", "#"],
+  ])("a %s transaction", (occurrence, mark) => {
+    const h = ledger(`
+2026-10-12 ${mark} "Lunch"
+    Expenses:Food     180 NTD
+    Assets:Cash      -150 NTD
+`);
+    expect(codes(h)).toEqual(["txn.unbalanced"]);
+    expect(h.transactions.map((t) => t.occurrence)).toEqual([occurrence]);
+  });
   it("two commodities without a price", () => {
     const h = ledger(`
 2026-10-12 * "Bought JPY (rate left out)"
