@@ -123,7 +123,8 @@ Paths:
 
 - Without a direct price, the price goes through other commodities, such as AAPL to USD to NTD, along the path with the fewest steps. Among paths of the same length, the one whose commodity codes sort first, step by step, is used. Each step is the latest price of its pair at the point.
 - The price along a path is exact: each step's unit price is multiplied as a fraction (see [values.md](values.md), "Arithmetic").
-- When no path exists, even with the price tables (see "Price tables"), X is not valued, and `valuation.missing-price` is returned with the result.
+- When no path exists, even with the price tables (see "Price tables"), X is not valued.
+- A view that returns diagnostics with its result, `holdings`, then returns `valuation.missing-price`. [specified]
 
 ### Price tables
 
@@ -191,7 +192,7 @@ Status: `specified`
 | `cost` | Value = cost and unit price = average cost, so `unrealized` is zero; nothing when the cost is not known | `cost` |
 
 - `trades` takes no value source: its prices are those of each posting.
-- `convert` (see "Cost and gains") converts at the ledger's prices of each posting's own time, with `fallback` when it is given; `override` is for trying out a price now, and is not used.
+- `convertCosts` (see "Cost and gains") converts at the ledger's prices of each posting's own time, with `fallback` when it is given; `override` is for trying out a price now, and is not used.
 
 ### Cost and gains
 
@@ -203,7 +204,7 @@ Cost and gains are computed for one held commodity X and one quote Q, over the a
 - **Purchase** (X increases): the cost is the posting's weight in Q: its cost when written, otherwise its price. Fees in the same transaction are not included; to include them, write the cost.
 - **Sale** (X decreases): the cost of the part sold is the posting's cost when written, otherwise the average cost times the quantity. `realized` is the price, the amount sold for, minus that cost. A sale without a price is sold at cost: `realized` is zero.
 - **Average cost** is the total cost held over the quantity held. A purchase adds its cost; a sale removes the cost of the part sold. When the quantity returns to zero, the average starts over.
-- **Costs in other commodities.** A posting whose weight is not in Q, or that has neither price nor cost, such as an opening balance moved in from another account, adds its quantity but no cost; `cost` and `averageCost` are then unknown from that point until the quantity returns to zero, and `valuation.incomplete-cost` is returned with the result. With the option `convert`, a weight in another commodity is converted to Q at the price of the posting's own time, as in "Prices from the ledger"; when that fails, the same warning.
+- **Costs in other commodities.** A posting whose weight is not in Q, or that has neither price nor cost, such as an opening balance moved in from another account, adds its quantity but no cost; `cost` and `averageCost` are then unknown from that point until the quantity returns to zero, and `valuation.incomplete-cost` is returned with the result. With the option `convertCosts`, a weight in another commodity is converted to Q at the price of the posting's own time, as in "Prices from the ledger"; when that fails, the same warning.
 - **Negative quantities** (short positions) are not covered: while the quantity is below zero, no cost or gain is computed, and `valuation.negative-position` is returned with the result. A posting that takes the quantity from below zero to above it is split at zero: the part up to zero closes the negative stretch; the part above zero is a new purchase, with the matching proportion of the posting's cost.
 - Balancing does not change: a sale without a written cost still balances at its price. A gain is recorded in the ledger only when the user writes it.
 
@@ -228,8 +229,8 @@ Status: `specified`
 - `priceAt(ledger, { commodity, quote, at, override, fallback })` returns the price quote, or nothing when no path exists (see "Price at a point"). `commodity`, `quote` and `at` are required; `override` and `fallback` are price tables. It throws as `prices` does, and when a table is a misuse (see "Price tables").
 - `convert(ledger, { amounts, quote, at, override, fallback })` returns the conversion (see "Converting amounts"). `amounts`, `quote` and `at` are required. It throws as `priceAt` does.
 - `addPrice(ledger, { source, at, commodity, quote, unitPrice, meta })` returns the text patch that adds the price record (see "Writing a price record"). `meta` is an optional list of `[key, value]` pairs. It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
-- `trades(ledger, { commodity, quote, accounts, range, convert, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convert` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
-- `holdings(ledger, { commodity, quote, accounts, at, convert, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
+- `trades(ledger, { commodity, quote, accounts, range, convertCosts, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convertCosts` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
+- `holdings(ledger, { commodity, quote, accounts, at, convertCosts, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
 - The ledger's price records are its `prices` (see [ledger.md](ledger.md), "Concepts").
 - The `valuation.*` warnings are never returned by `check` (see [diagnostics.md](diagnostics.md), "Codes returned with results").
 
@@ -262,7 +263,7 @@ Status: `specified`
 | The same with `override: [{ commodity: "AAPL", quote: "USD", unitPrice: "175" }]` | Unit price 175, value 2625, unrealized 225, `valueSource` `override` |
 | The same with `value: "cost"` | Value 2400, unrealized 0 |
 | `holdings(ledger, { commodity: "AAPL", quote: "NTD", accounts: ["Assets:Broker"], at: "2026-10-12", value: "ledger" })` | Cost and average cost absent, with `valuation.incomplete-cost`: the costs are in USD. The value goes AAPL → USD → NTD: 15 × 180 × 32 = 86400 NTD |
-| The same with `convert: true` | Each cost converted at the USD price of its own time. No price of USD in NTD exists before 2026-10-12, so `valuation.incomplete-cost` remains |
+| The same with `convertCosts: true` | Each cost converted at the USD price of its own time. No price of USD in NTD exists before 2026-10-12, so `valuation.incomplete-cost` remains |
 | `holdings(ledger, { quote: "USD", accounts: ["Bank:USD"], at: "2026-10-12" })` | No rows: `Bank:USD` holds only USD |
 
 **A price written on the other side, and two prices at once**

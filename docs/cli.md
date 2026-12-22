@@ -124,7 +124,7 @@ Status: `specified`
 | `--in <commodity>` | Both; required | The quote commodity |
 | `--period <time>` | `trades` | The range of rows listed |
 | `--at <time>` | `holdings`; required | The point |
-| `--convert` | Both | Convert costs in other commodities to the quote |
+| `--convert-costs` | Both | Convert costs in other commodities to the quote |
 | `--value ledger`, `--value cost` | `holdings` | Value from the ledger's prices, or at cost |
 | `--price <commodity>=<unit price>` | `holdings`; may repeat | An `override` entry in the quote commodity, such as `--price AAPL=175`, and valuation from the ledger's prices; commodities not listed are valued from the ledger. Not together with `--value` |
 
