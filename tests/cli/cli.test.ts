@@ -1557,3 +1557,53 @@ describe("closed output", () => {
     expect(() => stream.emit("error", error)).toThrow("write ENOSPC");
   });
 });
+
+describe("unknown accounts", () => {
+  const warned = (args: string, files?: Record<string, string>): string => {
+    const r = hueke(`${args} --file main.hueke`, files);
+    expect(r.status).toBe(0);
+    return r.stderr;
+  };
+  it.each([
+    "balance Bank:Cheking",
+    "query Bank:Cheking",
+    "register Bank:Cheking",
+    "reconcile Bank:Cheking --at 2026-10-25",
+    "obligations Bank:Cheking",
+  ])("%s reports the name", (args) => {
+    expect(warned(args)).toBe('hueke: no account "Bank:Cheking"\n');
+  });
+  it("reports each name once and still prints the accounts that match", () => {
+    const r = hueke("balance Nope Bank:Checking Nope Ban --file main.hueke");
+    expect(r.stdout).toBe(hueke("balance Bank:Checking --file main.hueke").stdout);
+    expect(r.stderr).toBe('hueke: no account "Nope"\nhueke: no account "Ban"\n');
+  });
+  it("takes an account above others, and a known root without accounts", () => {
+    expect(warned("balance Expenses Income")).toBe("");
+  });
+  it("reports nothing for an account that exists without matching postings", () => {
+    expect(warned("balance Expenses:Other --period 2025")).toBe("");
+  });
+  it("comes before the ledger's diagnostics", () => {
+    const files = { "/ledger/main.hueke": `${MAIN}\n2026-10-26 balance Bank:Checking 1 NTD\n` };
+    const problems = hueke("check --file main.hueke", files).stdout;
+    expect(problems).not.toBe("");
+    expect(warned("balance Nope", files)).toBe(`hueke: no account "Nope"\n${problems}`);
+  });
+  it("takes merged income and expense names, except in obligations", () => {
+    const files = { "/ledger/main.hueke": `option income-expense on\n${MAIN}` };
+    expect(warned("balance IncomeExpenses IncomeExpenses:Other Expenses:Other", files)).toBe("");
+    expect(warned("query IncomeExpenses:Nope", files)).toBe(
+      'hueke: no account "IncomeExpenses:Nope"\n',
+    );
+    expect(warned("reconcile IncomeExpenses:Other --at 2026-10-25", files)).toBe("");
+    expect(warned("obligations IncomeExpenses:Other", files)).toBe(
+      'hueke: no account "IncomeExpenses:Other"\n',
+    );
+  });
+  it("comes before the error when the command fails", () => {
+    const r = hueke("reconcile Bank:Cheking --at 2026-10-25 --overdue --file main.hueke");
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: no account "Bank:Cheking"\nhueke: .*no billing cycle/);
+  });
+});

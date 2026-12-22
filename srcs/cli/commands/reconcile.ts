@@ -19,6 +19,7 @@ export const reconcileCommand: Command = {
     "reconcile <account> --at <time> --file <path> [--statement <period>] [--overdue]\n" +
     "  [--balance] [--strict]",
   options: ["at", "balance", "statement", "overdue"],
+  accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const [account, ...extra] = args;
     if (account === undefined || extra.length > 0)

@@ -22,6 +22,7 @@ export const registerCommand: Command = {
     "  [--id <id,...>] [--who <entity,...>] [--tag <tag,...>] [--primary <anchor>]\n" +
     "  [--breakdown <name,...>] [--planned] [--cancelled] [--all] [--name] [--pairs] [--strict]",
   options: [...FILTERS, ...OCCURRENCE, "all", "name", "pairs"],
+  accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     if (options.format !== "table")
       throw new UsageError(`register has no ${options.format} output`);

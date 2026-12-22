@@ -1,7 +1,15 @@
 // What every subcommand shares: its options, and turning filter options into one query
 // (docs/cli.md, "Filters").
 
-import { query, type Axis, type Hueke, type Id, type Query, type Status } from "../../index.js";
+import {
+  inAccount,
+  query,
+  type Axis,
+  type Hueke,
+  type Id,
+  type Query,
+  type Status,
+} from "../../index.js";
 import type { CliIO } from "../io.js";
 import { UsageError } from "../io.js";
 import type { Format } from "../output.js";
@@ -54,6 +62,8 @@ export interface Options extends Omit<Values, (typeof COMMON_OPTIONS)[number]> {
 export interface Command {
   readonly usage: string;
   readonly options: readonly string[]; // besides the common ones
+  /** Set when the arguments are accounts: read as a query's filter, or as account IDs only. */
+  readonly accounts?: "filter" | "ids";
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number;
 }
 
@@ -125,6 +135,30 @@ export function axisOption(o: Options): Axis {
 function statusOf(text: string): Status {
   if (text === "none" || text === "cleared") return text;
   throw new UsageError(`unknown status "${text}"`);
+}
+
+/**
+ * The account arguments that name no account of the ledger, each once (docs/cli.md, "Commands").
+ * A filter also takes the merged income and expense root and its accounts.
+ */
+export function unknownAccounts(
+  hueke: Hueke,
+  args: readonly string[],
+  kind: "filter" | "ids",
+): string[] {
+  const names = new Set(hueke.accounts.map((a) => a.id));
+  const known = new Set(hueke.roots.map((r) => r.name));
+  const merged = hueke.settings.incomeExpenseRoot;
+  if (kind === "filter" && merged !== undefined) {
+    known.add(merged);
+    for (const r of hueke.roots)
+      if (r.type === "income" || r.type === "expense")
+        for (const a of hueke.accounts)
+          if (inAccount(a.id, r.name)) names.add(merged + a.id.slice(r.name.length));
+  }
+  return [...new Set(args)].filter(
+    (arg) => !known.has(arg) && ![...names].some((name) => inAccount(name, arg)),
+  );
 }
 
 export function noArguments(name: string, args: readonly string[]): void {

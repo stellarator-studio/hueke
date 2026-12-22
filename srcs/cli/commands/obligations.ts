@@ -10,6 +10,7 @@ export const obligationsCommand: Command = {
     "obligations [account...] --file <path> [--at <time>] [--who <entity>] [--all] [--name]\n" +
     "  [--strict] [--format table|csv]",
   options: ["at", "who", "all", "name"],
+  accounts: "ids",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const who = options.who === undefined ? [] : list(options.who);
     if (who.length > 1) throw new UsageError("obligations takes one entity with --who");

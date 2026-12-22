@@ -17,6 +17,7 @@ hueke <command> [arguments] --file <root file> [--root <dir>] [options]
 - `--file` is required: the ledger's **root file**, a `.hueke` file that no other file names in an `include` line (or in a `source` line, which reads a group ledger). List the `.hueke` files and their `include` and `source` lines to find it; when there are several roots, ask which ledger the user means.
 - `--root` is the directory include paths start from; default the current directory. The root file must be inside it. In an Obsidian vault, use the vault folder.
 - `hueke <command> --help` lists a command's options. Use `--format csv` to read results reliably; `reconcile` and `register` print tables only.
+- `hueke: no account "<name>"` on standard error means an account argument matches no account of the ledger: check its spelling instead of reading the empty result as zero.
 - Exit status: 0 success, 1 `check` found an error, 2 usage error (message on standard error). Commands other than `check` still print their result when the ledger has errors, then list the warnings and errors on standard error.
 
 | Command | Use |

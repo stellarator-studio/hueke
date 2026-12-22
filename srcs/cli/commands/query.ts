@@ -22,6 +22,7 @@ export const queryCommand: Command = {
     "  [--breakdown <name,...>] [--planned] [--cancelled] [--name] [--pairs] [--strict]\n" +
     "  [--format table|csv]",
   options: [...FILTERS, ...OCCURRENCE, "name", "pairs"],
+  accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const axis = axisOption(options);
     const postings = filtered(hueke, args, options).postings();

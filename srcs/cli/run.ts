@@ -9,7 +9,13 @@ import { checkCommand, problems } from "./commands/check.js";
 import { groupCommand } from "./commands/group.js";
 import { obligationsCommand } from "./commands/obligations.js";
 import { periodsCommand } from "./commands/periods.js";
-import { COMMON, OPTIONS, type Command, type Options } from "./commands/command.js";
+import {
+  COMMON,
+  OPTIONS,
+  unknownAccounts,
+  type Command,
+  type Options,
+} from "./commands/command.js";
 import { queryCommand } from "./commands/query.js";
 import { reconcileCommand } from "./commands/reconcile.js";
 import { registerCommand } from "./commands/register.js";
@@ -86,10 +92,20 @@ export function run(args: readonly string[], io: CliIO): number {
     const options: Options = { ...values, format };
     if (name === "check") return command.run(hueke, rest, options, io);
     // The other commands still run; once a result is printed, the problems go to standard error.
+    const unknown = (command.accounts ? unknownAccounts(hueke, rest, command.accounts) : [])
+      .map((a) => `hueke: no account "${a}"\n`)
+      .join("");
     let out = "";
-    const status = command.run(hueke, rest, options, { ...io, stdout: (text) => (out += text) });
+    let status: number;
+    try {
+      status = command.run(hueke, rest, options, { ...io, stdout: (text) => (out += text) });
+    } catch (e) {
+      // A mistyped account may be what the error is about.
+      if (unknown) io.stderr(unknown);
+      throw e;
+    }
     io.stdout(out);
-    const text = problems(hueke);
+    const text = unknown + problems(hueke);
     if (text) io.stderr(text);
     return status;
   } catch (e) {
