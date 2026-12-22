@@ -43,6 +43,7 @@ function hueke(
   let stderr = "";
   const status = run(typeof args === "string" ? args.split(" ").filter(Boolean) : [...args], {
     cwd,
+    version: () => "1.2.3",
     readFile: (path) => {
       const text = files[path];
       if (text === undefined) throw new Error(`ENOENT: ${path}`);
@@ -535,6 +536,7 @@ describe("register", () => {
     const order: string[] = [];
     run(["balance", "Bank", "--file", "main.hueke"], {
       cwd: "/ledger",
+      version: () => "1.2.3",
       readFile: (path) => files[path as keyof typeof files],
       stdout: () => order.push("stdout"),
       stderr: () => order.push("stderr"),
@@ -1555,6 +1557,19 @@ describe("closed output", () => {
     writer(stream);
     const error = Object.assign(new Error("write ENOSPC"), { code: "ENOSPC" });
     expect(() => stream.emit("error", error)).toThrow("write ENOSPC");
+  });
+});
+
+describe("the version", () => {
+  it("prints it and exits 0", () => {
+    expect(hueke("--version")).toEqual({ status: 0, stdout: "1.2.3\n", stderr: "" });
+  });
+  it("is a usage error with a command", () => {
+    expect(hueke("check --version --file main.hueke")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: --version does not apply to check\n",
+    });
   });
 });
 

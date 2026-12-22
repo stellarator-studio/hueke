@@ -50,7 +50,7 @@ Commands:
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
 
-Run "hueke <command> --help" for its options.
+Run "hueke <command> --help" for its options, or "hueke --version" for the version.
 See https://github.com/stellarator-studio/hueke/blob/main/docs/cli.md.
 `;
 
@@ -72,6 +72,10 @@ export function run(args: readonly string[], io: CliIO): number {
       }
     const [name, ...rest] = positionals;
     if (name === undefined) {
+      if (values.version && !values.help) {
+        io.stdout(`${io.version()}\n`);
+        return 0;
+      }
       if (values.help) io.stdout(USAGE);
       else io.stderr(USAGE);
       return values.help ? 0 : 2;

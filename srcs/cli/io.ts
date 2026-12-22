@@ -5,6 +5,7 @@ import type { Writable } from "node:stream";
 
 export interface CliIO {
   readonly cwd: string;
+  version(): string; // of the package
   readFile(path: string): string; // throws when the file cannot be read
   stdout(text: string): void;
   stderr(text: string): void;

@@ -42,6 +42,7 @@ export const OPTIONS = {
   statement: { type: "string" },
   overdue: { type: "boolean" },
   help: { type: "boolean", short: "h" },
+  version: { type: "boolean" },
 } as const;
 
 /** The options every command takes; `run` reads them, and `Options` shows only the format. */

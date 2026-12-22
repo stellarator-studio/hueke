@@ -55,6 +55,7 @@ Status: `implemented`
 
 - `obligations` and `group` are described in "`obligations` and `group`".
 - `hueke --help` and `hueke <command> --help` print usage to standard output and exit 0; `-h` is the same as `--help`.
+- `hueke --version` prints the package's version, such as `0.1.1`, to standard output and exits 0. With a command, it is a usage error.
 - **Unknown accounts.** An account argument of `balance`, `query`, `register`, `reconcile` or `obligations` that names no account of the ledger, probably a typing mistake, is reported on standard error after the result, before the ledger's diagnostics: `hueke: no account "Bank:Cheking"`, once per name. The result and the exit status are not changed. When the command fails instead, the names are reported before its error. An account is named by its ID or by that of an account above it. A root the ledger knows, such as `Income`, is never reported, even when no account is under it; neither, for every command but `obligations`, is the merged income and expense root or a name under it that stands for an account (see [core/accounts.md](core/accounts.md), "Combined income and expense").
 - `hueke` with no command prints the usage to standard error and exits 2.
 
