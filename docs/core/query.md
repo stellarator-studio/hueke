@@ -207,8 +207,8 @@ Status: `implemented`
 - `breakdownLines()` returns the breakdown line rows of the matched postings (see "Breakdown lines").
 - `groupBy(...keys)` returns a grouped query with `sum()` and `count()`, each returning a list of groups.
 - `periodLabel(ledger, date, key)` returns the label of the period a local date falls in, for one time key (see "Period labels").
-- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations, which it otherwise leaves out (see [obligations.md](obligations.md), "Hiding settled obligations").
-- `register(ledger, query?, options?)` returns the account tree rows of `register`; without a query, it covers the whole ledger. It takes the same option `all`.
+- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations, which it otherwise leaves out (see [obligations.md](obligations.md), "Hiding settled obligations"). It throws before initialization.
+- `register(ledger, query?, options?)` returns the account tree rows of `register`; without a query, it covers the whole ledger. It takes the same option `all`, and throws before initialization.
 - The rows of an obligation's progress come from `obligations` (see [obligations.md](obligations.md), "API"); `query` has no aggregate for them.
 
 Which axis suits which use is described in [time.md](time.md), "Time axes".

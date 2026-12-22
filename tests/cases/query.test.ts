@@ -1,6 +1,6 @@
 // docs/core/query.md
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { balance, periodLabel, query, register } from "../../srcs/index.js";
+import { balance, Hueke, periodLabel, query, register } from "../../srcs/index.js";
 import type { AccountTreeRow, BreakdownLineRow, GroupKey } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, ledger, rows } from "./ledger.js";
 
@@ -1308,5 +1308,12 @@ describe("breakdown lines", () => {
         .breakdownLines()
         .map((r) => r.line.name),
     ).toEqual(["Deposit"]);
+  });
+});
+
+describe("before initialization", () => {
+  it("balance and register throw", () => {
+    expect(() => balance(new Hueke())).toThrow("balance() before init()");
+    expect(() => register(new Hueke())).toThrow("register() before init()");
   });
 });
