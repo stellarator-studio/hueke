@@ -1,6 +1,6 @@
 # Cycles and billing statements
 
-A **cycle** is a sequence of dates, one per **period**: the 25th of every month, every other Monday. A cycle produces nothing by itself; records that recur use it. The first is the **billing cycle** of an account, such as a credit card: each period is one **statement**, which closes on a date, covers the postings since the previous one, and is due some days later. A **closing transaction** records the actual closing of a period, and other records name a period by its **period anchor**, such as `card/2026-10`. This document covers cycles, their periods and segments, overrides, billing cycles, closing transactions, statement ranges, due dates, the status of each statement, paying a given statement, and `periods` and `periodRange`. Schedules use the same cycles (see [schedules.md](schedules.md)). Installments and per-period rules will too; their syntax is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+A **cycle** is a sequence of dates, one per **period**: the 25th of every month, every other Monday. A cycle produces nothing by itself; records that recur use it. The first is the **billing cycle** of an account, such as a credit card: each period is one **statement**, which closes on a date, covers the postings since the previous one, and is due some days later. A **closing transaction** records the actual closing of a period, and other records name a period by its **period anchor**, such as `card/2026-10`. This document covers cycles, their periods and segments, overrides, billing cycles, closing transactions, statement ranges, due dates, the status of each statement, paying a given statement, and `periods` and `periodRange`. Schedules and installment plans use the same cycles (see [schedules.md](schedules.md) and [installments.md](installments.md)). Per-period rules will too; their syntax is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ## Features
 
@@ -39,9 +39,9 @@ A cycle with neither `count` nor `until` has no end.
 | `label` | The period label, such as `2026-10`, or `2026-10/2` for the second period of a month (see "Cycles"). |
 | `nominal` | The date the cycle gives the period, before any override or record. |
 | `date` | The period's actual date: for a billing cycle, the actual closing date (see "Statement ranges"). |
-| `realization` | `fulfilled` when an `occurred` transaction defines the period; `planned` otherwise. A schedule's period may also be `skipped` (see [schedules.md](schedules.md), "Fulfilling a period"). |
-| `transaction` | The ID of the `occurred` transaction that defines the period; absent when there is none. For a schedule, a planned or cancelled one too. |
-| `overdue` | Only for a schedule: whether the period has not happened by its date. |
+| `realization` | `fulfilled` when an `occurred` transaction defines the period; `planned` otherwise. A schedule's or an installment plan's period may also be `skipped` (see [schedules.md](schedules.md), "Fulfilling a period"). |
+| `transaction` | The ID of the `occurred` transaction that defines the period; absent when there is none. For a schedule or an installment plan, a planned or cancelled one too. |
+| `overdue` | Only for a schedule or an installment plan: whether the period has not happened by its date. |
 
 **Billing cycle** (an account's `statement`)
 
@@ -124,7 +124,7 @@ A statement closes with a **closing transaction**: an ordinary transaction whose
 - Its accounting time is the period's, the month of the nominal date (see "Cycles"). A closing transaction that writes an accounting time (`2026-10-25=2026-11`) is `cycle.period-accounting-time`; its accounting time is still the period's.
 - Two transactions defining one period are `anchor.duplicate`, and neither defines it (see [anchors.md](anchors.md), "Anchors").
 - A period anchor naming a period the cycle does not have, such as one before `from` or after the last period, is `cycle.unknown-period`; the transaction loads, defining no period.
-- A period on an anchor that is neither a billing cycle's nor a schedule's stays reserved until installments and per-period rules are supported (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- A period on an anchor that is not that of a billing cycle, a schedule or an installment plan stays reserved until per-period rules are supported (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 - A closing transaction dated before the previous period's actual closing date, or after the next period's nominal closing date (before any override), is `statement.close-out-of-range`. It usually means a wrong label. The transaction loads and still fulfils the period, but its date is not used as the closing date (see "Statement ranges").
 
 ### Statement ranges
@@ -177,7 +177,7 @@ Status: `implemented`
 
 ## API
 
-- `periods(ledger, { cycle, at, range? })` returns the periods of a cycle, by `n`. `cycle` is the anchor of the record the cycle belongs to, such as an account's anchor or a schedule's (see [schedules.md](schedules.md), "API"); `at` is the point at which periods are judged, a query time (see [time.md](time.md), "Times given to the API"), and is required; only records up to `at` count, except that for a schedule a planned or cancelled transaction counts whatever its date. With `range`, a query time, the periods whose month, that of their label, overlaps it are returned; without it, the periods whose range starts on or before `at`: every period closed before `at`, and the one after them, open at `at` or closing on it. The first period starts at the beginning of the ledger, so it is always among them. A cycle without an end is listed only that far. It throws before initialization, when `at` or `range` is rejected, and when `cycle` names no record with a cycle.
+- `periods(ledger, { cycle, at, range? })` returns the periods of a cycle, by `n`. `cycle` is the anchor of the record the cycle belongs to, such as an account's anchor, a schedule's or an installment plan's (see [schedules.md](schedules.md), "API"); `at` is the point at which periods are judged, a query time (see [time.md](time.md), "Times given to the API"), and is required; only records up to `at` count, except that for a schedule a planned or cancelled transaction counts whatever its date. With `range`, a query time, the periods whose month, that of their label, overlaps it are returned; without it, the periods whose range starts on or before `at`: every period closed before `at`, and the one after them, open at `at` or closing on it. The first period starts at the beginning of the ledger, so it is always among them. A cycle without an end is listed only that far. It throws before initialization, when `at` or `range` is rejected, and when `cycle` names no record with a cycle.
 - `periodRange(ledger, { anchor, at })` returns the range a period anchor covers, judged at `at` as `periods` judges it, so it is the range `reconcile` uses: for a billing cycle, the axis `effective` and the statement's range as `after` and `until`, local dates, `after` absent for the first period. A query lists the statement's postings with `axis("effective")` and `within` the days from the day after `after` to `until`, or `until(until)` for the first period. The anchor is written as a period anchor, with a label or a number. It throws before initialization, when `at` is rejected, and when the anchor names no period.
 - A billing cycle's statements, with their progress and due dates, come from `reconcile` (see [balance.md](balance.md), "API").
 

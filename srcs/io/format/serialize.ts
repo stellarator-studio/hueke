@@ -3,10 +3,11 @@
 // initialization; the directives are never read here.
 
 import { markedNumber } from "../../data/model/display.js";
-import { findPeriod } from "../../data/model/cycle.js";
+import { findPeriod, findPlanPeriod } from "../../data/model/cycle.js";
 import type {
   Account,
   Cycle,
+  Installment,
   Schedule,
   Commodity,
   LedgerSettings,
@@ -51,6 +52,8 @@ export interface SerializeLedger {
   readonly accounts?: readonly Account[];
   /** For the periods of schedules, written with their labels. */
   readonly schedules?: readonly Schedule[];
+  /** For the periods of installment plans, written with their numbers. */
+  readonly installments?: readonly Installment[];
 }
 
 const RECORD = "    ";
@@ -112,6 +115,11 @@ class Writer {
     // A period of a billing cycle or a schedule is written with its label; one the cycle does not have, as
     // written (docs/dsl/formatting.md). After another anchor, a period has no canonical form.
     this.period = (ref) => {
+      const plan = ledger.installments?.find((p) => p.id === ref.name);
+      if (plan && ref.period !== undefined) {
+        const own = findPlanPeriod(plan.periods, ref.period);
+        return own ? `n${String(own.n)}` : ref.period;
+      }
       const cycle = cycles.get(ref.name);
       if (!cycle || ref.period === undefined) throw new Unwritable(`the period after ${ref.name}`);
       return findPeriod(cycle, ledger.settings.weekStart, ref.period)?.label ?? ref.period;

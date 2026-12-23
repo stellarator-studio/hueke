@@ -94,7 +94,7 @@ Status: `implemented`
 
 ## API
 
-- `plannedTransactions(ledger, { range, at, schedules? })` returns the planned transactions whose `date` is in `range`, judged at `at`, both query times (see [time.md](time.md), "Times given to the API"). `schedules`, a list of anchors, keeps those schedules only; an empty list is no list. They are sorted by effective time, then by schedule in the order declared, then by period number. It throws before initialization, when a time is rejected, and when an anchor names no schedule.
+- `plannedTransactions(ledger, { range, at, schedules? })` returns the planned transactions whose `date` is in `range`, judged at `at`, both query times (see [time.md](time.md), "Times given to the API"). Installment plans give theirs too (see [installments.md](installments.md)). `schedules`, a list of anchors, keeps those schedules and plans only; an empty list is no list. They are sorted by effective time, then by schedule and then by plan in the order declared, then by period number. It throws before initialization, when a time is rejected, and when an anchor names neither.
 - `periods` (see [cycles.md](cycles.md), "API") also takes a schedule's anchor. With `range`, it returns the periods whose month, that of their label, overlaps it; without it, the periods whose `date` is on or before `at`, and the one with the next date after them.
 - `periodRange` is for billing cycles only: it throws for a schedule's period.
 

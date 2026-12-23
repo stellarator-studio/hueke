@@ -129,9 +129,9 @@ export interface Period {
   readonly label: string;
   readonly nominal: string; // a local date
   readonly date: string; // the actual date: for a billing cycle, the closing date
-  readonly realization: "planned" | "fulfilled" | "skipped"; // skipped only for a schedule
+  readonly realization: "planned" | "fulfilled" | "skipped"; // never skipped for a statement
   readonly transaction?: Id;
-  readonly overdue?: boolean; // only for a schedule
+  readonly overdue?: boolean; // only for a schedule or an installment plan
 }
 
 // ---------- Schedules (docs/core/schedules.md) ----------
@@ -156,7 +156,48 @@ export interface Schedule {
   readonly meta: Metadata;
 }
 
-/** A period of a schedule that has not happened, as a transaction. */
+/** One period of an installment plan, as planned. */
+export interface InstallmentPeriod {
+  readonly n: number;
+  readonly label: string;
+  readonly nominal: string; // a local date
+  readonly date?: string; // the override's, a local date
+  readonly skipped?: true;
+  readonly rate?: Decimal; // annual, with `amortized`: the plan's, or the override's
+  readonly amount: Amount; // principal
+  readonly interest: Amount;
+  readonly fee: Amount;
+  /** The template with the figures in its slots; without the lines of interest or a fee of zero. */
+  readonly postings: readonly TemplatePosting[];
+}
+
+/** An installment plan (docs/core/installments.md). */
+export interface Installment {
+  readonly id: string; // its anchor
+  readonly source: SourcePath;
+  readonly span?: SourceSpan;
+  readonly principal: Amount;
+  readonly count: number;
+  readonly method: "zero-rate" | "amortized";
+  readonly rate?: Decimal; // annual: 0.12 for 12%
+  readonly periodicRate?: "nominal" | "effective"; // with `rate`
+  readonly rounding: "half-up" | "half-even" | "down";
+  readonly absorb: "last" | "first";
+  readonly fee?: Amount;
+  /** Its own cycle; or the billing cycle it follows, and the statement that is its period 1. */
+  readonly cycle?: Cycle;
+  readonly follows?: { readonly anchor: string; readonly from: string; readonly first: number };
+  readonly liability: Id;
+  readonly description?: string;
+  readonly refs: readonly Reference[];
+  readonly primaryTag?: string;
+  readonly primaryTarget?: Id;
+  readonly tags: readonly Tag[];
+  readonly periods: readonly InstallmentPeriod[];
+  readonly meta: Metadata;
+}
+
+/** A period of a schedule or a plan that has not happened, as a transaction. */
 export interface PlannedTransaction {
   readonly period: Period;
   readonly transaction: Transaction;

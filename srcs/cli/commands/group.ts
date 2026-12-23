@@ -88,5 +88,7 @@ function anchorRecord(
   const account = hueke.accounts.find((a) => a.anchor === anchor);
   if (account) return ["anchor", "", "account", account.id, ""];
   const schedule = hueke.schedules.find((s) => s.id === anchor);
-  return schedule && ["anchor", "", "schedule", schedule.id, schedule.description ?? ""];
+  if (schedule) return ["anchor", "", "schedule", schedule.id, schedule.description ?? ""];
+  const plan = hueke.installments.find((p) => p.id === anchor);
+  return plan && ["anchor", "", "installment", plan.id, plan.description ?? ""];
 }

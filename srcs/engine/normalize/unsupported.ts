@@ -7,13 +7,14 @@ import type { ItemData, PostingData, TagData } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 
-const UNSUPPORTED_DECLARATIONS = new Set(["installment", "rule"]);
+const UNSUPPORTED_DECLARATIONS = new Set(["rule"]);
 const PROPERTIES = new Set([
   "entity type",
   "account active",
   "account allow",
   "account deny",
   "schedule follows",
+  "installment first-period",
   "transaction share",
   "transaction into",
 ]);
@@ -68,11 +69,13 @@ export function billingAnchors(items: readonly ItemData[]): Set<string> {
   return anchors;
 }
 
-/** The anchors of the supported schedules a module declares; a period may follow these too. */
+/** The anchors of the schedules and installment plans a module declares; periods may follow them. */
 export const scheduleAnchors = (items: readonly ItemData[]): Set<string> =>
   new Set(
     items.flatMap((i) =>
-      i.kind === "schedule" && i.anchor && isSupported(i) ? [i.anchor.name] : [],
+      (i.kind === "schedule" || i.kind === "installment") && i.anchor && isSupported(i)
+        ? [i.anchor.name]
+        : [],
     ),
   );
 
@@ -87,7 +90,7 @@ function unsupported(
       if (line.kind === "property" && PROPERTIES.has(`transaction ${line.key}`)) return line.key;
     const anchor = item.anchor;
     if (anchor?.period !== undefined && (anchor.scope !== undefined || !cycles.has(anchor.name)))
-      return "a period after an anchor that names no billing cycle or schedule";
+      return "a period after an anchor that names no billing cycle, schedule or installment plan";
     for (const p of item.postings) {
       const what = posting(p, group);
       if (what !== undefined) return what;

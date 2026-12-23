@@ -19,9 +19,11 @@ import {
   closingsOf,
   emptySegments,
   findPeriod,
+  findPlanPeriod,
   labelMonth,
   selectedPeriods,
   statementDates,
+  type PeriodDate,
 } from "../../data/model/cycle.js";
 import { anchorKey } from "../../data/raw/anchor.js";
 import type { AnchorRef, ItemChild } from "../../data/raw/model.js";
@@ -137,12 +139,17 @@ function dueOf(text: string): Due {
 
 /** How periods of billing cycles and schedules are named: by their labels (docs/core/cycles.md). */
 export interface PeriodNames {
-  /** The anchor's key, with a cycle's period written as its label: `card/2026-10`. */
+  /**
+   * The anchor's key, with a cycle's period written as its label, `card/2026-10`, or for an
+   * installment plan as its number, `phone/n3`.
+   */
   readonly key: (ref: AnchorRef) => string;
   /** The label of a cycle's period; undefined when the anchor names none. */
   readonly label: (ref: AnchorRef) => string | undefined;
   /** The anchors whose accounts write `statement`, whether or not the cycle loads. */
   readonly billing: ReadonlySet<string>;
+  /** The anchors of the installment plans, whether or not they load. */
+  readonly plans: ReadonlySet<string>;
 }
 
 /**
@@ -157,29 +164,43 @@ export function periodNames(
   accounts: ReadonlyMap<Id, Account>,
   anchors: { readonly billing: ReadonlySet<string>; readonly schedules: ReadonlySet<string> },
   schedules: readonly { readonly id: string; readonly cycle: Cycle }[],
+  plans: readonly { readonly id: string; readonly dates: readonly PeriodDate[] }[],
   weekStart: Weekday,
   out: Diagnostic[],
 ): PeriodNames {
   const { billing } = anchors;
-  const cycles = new Map<string, Cycle>();
+  type Find = (period: string) => { readonly label: string; readonly name: string } | undefined;
+  const cycles = new Map<string, Find>();
   // An anchor of two cycles names the periods of neither, whichever comes first.
   const shared = new Set<string>();
-  const add = (anchor: string, cycle: Cycle): void => {
+  const add = (anchor: string, find: Find): void => {
     if (cycles.has(anchor)) shared.add(anchor);
-    cycles.set(anchor, cycle);
+    cycles.set(anchor, find);
   };
-  for (const s of schedules) add(s.id, s.cycle);
+  const labelled =
+    (cycle: Cycle): Find =>
+    (period) => {
+      const p = findPeriod(cycle, weekStart, period);
+      return p && { label: p.label, name: p.label };
+    };
+  for (const s of schedules) add(s.id, labelled(s.cycle));
+  // The periods of an installment plan are counted: they go by their numbers.
+  for (const plan of plans)
+    add(plan.id, (period) => {
+      const p = findPlanPeriod(plan.dates, period);
+      return p && { label: p.label, name: `n${String(p.n)}` };
+    });
   for (const a of accounts.values())
-    if (a.anchor !== undefined && a.statement) add(a.anchor, a.statement.cycle);
+    if (a.anchor !== undefined && a.statement) add(a.anchor, labelled(a.statement.cycle));
   for (const anchor of shared) cycles.delete(anchor);
-  const label = (ref: AnchorRef): string | undefined => {
-    const cycle = ref.scope === undefined ? cycles.get(ref.name) : undefined;
-    if (ref.period === undefined || !cycle) return undefined;
-    return findPeriod(cycle, weekStart, ref.period)?.label;
-  };
+  const named = (ref: AnchorRef): ReturnType<Find> =>
+    ref.scope === undefined && ref.period !== undefined
+      ? cycles.get(ref.name)?.(ref.period)
+      : undefined;
+  const label = (ref: AnchorRef): string | undefined => named(ref)?.label;
   const key = (ref: AnchorRef): string => {
-    const own = label(ref);
-    return own === undefined ? anchorKey(ref) : `${ref.name}/${own}`;
+    const own = named(ref);
+    return own === undefined ? anchorKey(ref) : `${ref.name}/${own.name}`;
   };
   for (const { item, source } of items) {
     if (item.kind !== "transaction") continue;
@@ -200,13 +221,18 @@ export function periodNames(
       out.push(
         diagnostic(
           "cycle.period-accounting-time",
-          `%${anchor.name}/${own} defines a period: its accounting time is ${labelMonth(own)}, not ${item.accounting}`,
+          `%${key(anchor)} defines a period: its accounting time is ${labelMonth(own)}, not ${item.accounting}`,
           source,
           item.span,
         ),
       );
   }
-  return { key, label, billing };
+  const written = new Set(
+    items.flatMap(({ item }) =>
+      item.kind === "installment" && item.anchor ? [item.anchor.name] : [],
+    ),
+  );
+  return { key, label, billing, plans: written };
 }
 
 /**

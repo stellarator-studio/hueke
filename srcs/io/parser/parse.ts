@@ -105,7 +105,7 @@ const ACCEPTS: Partial<Record<DeclarationKind | "transaction", readonly string[]
   module: ["share"],
   schedule: [...CYCLE, "override"],
   installment: [
-    ...CYCLE,
+    ...CYCLE.filter((k) => k !== "until"),
     "override",
     "principal",
     "method",
@@ -126,7 +126,7 @@ const REPEATABLE: Partial<Record<DeclarationKind | "transaction", readonly strin
   account: ["map"],
   module: ["share"],
   schedule: ["from", "every", "override", "skip"],
-  installment: ["from", "every", "override"],
+  installment: ["from", "every", "override", "skip"],
   rule: ["active", "cap", "minimum"],
 };
 /** `active` opens a new segment of a rule; these properties are once per segment. */
@@ -460,9 +460,13 @@ class Builder {
   private closeBlock(): void {
     const { block } = this;
     if (block && !this.broken) {
-      if (block.kind === "schedule" && block.postings?.length === 0)
-        this.fail("parse.syntax", "a schedule needs template lines", block.span);
-      else this.items.push(block.item);
+      try {
+        complete(block);
+        this.items.push(block.item);
+      } catch (e) {
+        if (!(e instanceof BlockError)) throw e;
+        this.fail(e.code, e.message, block.span);
+      }
     }
     this.block = undefined;
     this.broken = false;
@@ -802,6 +806,10 @@ class Builder {
     // `follows` is reserved: a schedule that writes it is reported as a whole.
     if (block.kind === "schedule" && key !== "follows")
       cycleProperty((block.cycle ??= { seen: block.seen }), line, ["date"]);
+    if (block.kind === "installment") {
+      cycleProperty((block.cycle ??= { seen: block.seen }), line, PLAN_OVERRIDES);
+      planProperty(line);
+    }
     if (block.kind === "commodity") {
       if (block.seen.has("item") && block.seen.has("precision"))
         throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
@@ -1379,6 +1387,75 @@ function mapping(value: string): void {
 const UNITS = /^([1-9]\d*) (day|week|month|quarter|year)s?$/;
 const DUE = /^(?:\+(\d+) days?|next-month ([1-9]|[12]\d|3[01]))$/;
 
+// ---- Schedules and installment plans (docs/dsl/records.md, "Schedules" and "Installments") ----
+
+const PLAN_OVERRIDES = ["date", "amount", "interest", "fee", "rate"] as const;
+/** The properties of a plan that take one of a few words. */
+const PLAN_WORDS: Readonly<Record<string, readonly string[]>> = {
+  method: ["zero-rate", "amortized"],
+  "periodic-rate": ["nominal", "effective"],
+  "first-period": ["whole", "daily"],
+  rounding: ["half-up", "half-even", "down"],
+  absorb: ["last", "first"],
+};
+
+/** Checks one property of an installment plan that is not its cycle's. */
+function planProperty(line: PropertyLine): void {
+  const { key } = line;
+  const value = tokensOf(line.value);
+  const words = PLAN_WORDS[key];
+  if (words && !words.includes(value))
+    throw new BlockError("parse.syntax", `${key} is ${words.join(" or ")}, not "${value}"`);
+  if (key === "rate") rateText(value);
+  if (key === "principal" || key === "fee") moneyText(key, value);
+  if (key === "follows") anchorName(value);
+}
+
+/** `3.5%`; the number is read during normalization. */
+function rateText(value: string): void {
+  if (!/^[^\s-]\S*%$/.test(value))
+    throw new BlockError("parse.syntax", `a rate is a number and "%": "${value}"`);
+}
+
+/** An amount, as the value of a property. */
+function moneyText(what: string, value: string): void {
+  if (value === "") throw new BlockError("parse.syntax", `${what} needs an amount`);
+  identifier(amountError(value));
+}
+
+/** Checks a record that has all its lines. */
+function complete(block: Block): void {
+  const { kind, seen, postings = [] } = block;
+  if (kind !== "schedule" && kind !== "installment") return;
+  if (postings.length === 0)
+    throw new BlockError(
+      "parse.syntax",
+      `${kind === "schedule" ? "a schedule" : "an installment plan"} needs template lines`,
+    );
+  if (kind === "schedule") return;
+  for (const key of ["principal", "count", "method"])
+    if (!seen.has(key)) throw new BlockError("parse.syntax", `an installment plan needs ${key}`);
+  const written = (key: string): PropertyLine[] =>
+    block.lines.filter((l): l is PropertyLine => l.kind === "property" && l.key === key);
+  const amortized = tokensOf(written("method")[0]?.value ?? "") === "amortized";
+  if (amortized && !seen.has("rate"))
+    throw new BlockError("parse.syntax", "method amortized needs a rate");
+  for (const key of ["rate", "periodic-rate"])
+    if (!amortized && seen.has(key))
+      throw new BlockError("parse.unexpected-property", `method zero-rate does not take "${key}"`);
+  if (!amortized && written("override").some((l) => tokensOf(l.value).split(" ")[1] === "rate"))
+    throw new BlockError("parse.syntax", "method zero-rate has no rate to override");
+  if (seen.has("follows") && (written("from").length > 1 || seen.has("every")))
+    throw new BlockError("parse.syntax", "follows takes at most one from, and no every");
+  const amounts = postings.filter((p) => p.slot?.name === "amount" && !p.slot.negated);
+  if (amounts.length === 0)
+    throw new BlockError("template.missing-slot", "a template line must hold amount");
+  if (amounts.length > 1)
+    throw new BlockError("parse.syntax", "one template line holds amount, not more");
+}
+
+type OverrideParam = "close" | "due" | (typeof PLAN_OVERRIDES)[number];
+
 /** What the properties of a cycle written so far say about the next one. */
 interface CycleState {
   readonly seen: Set<string>;
@@ -1400,13 +1477,13 @@ function statementProperty(statement: CycleState, line: PropertyLine): void {
 }
 
 /**
- * Checks one property of a cycle, in the order written: under `statement`, or on a schedule.
+ * Checks one property of a cycle, in the order written: under `statement`, on a schedule or on a plan.
  * `params` are the parameters its overrides take.
  */
 function cycleProperty(
   cycle: CycleState,
   line: PropertyLine,
-  params: readonly ("close" | "due" | "date")[],
+  params: readonly OverrideParam[],
 ): void {
   const { key } = line;
   // Tokens are separated by any run of spaces and tabs (docs/dsl/lexical.md, "Whitespace").
@@ -1447,8 +1524,9 @@ function date(text: string, what: string): void {
   if (error) throw new BlockError("parse.invalid-time", error);
 }
 
-/** `override <selector> <parameter> <value>`: `close` and `date` take a date, `due` a due. */
-function override(text: string, params: readonly ("close" | "due" | "date")[]): void {
+/** `override <selector> <parameter> <value>`: `close` and `date` take a date, `due` a due,
+ * and the figures of a plan an amount. */
+function override(text: string, params: readonly OverrideParam[]): void {
   const [periods = "", param = "", ...rest] = text.split(" ");
   const value = rest.join(" ");
   if (!(params as readonly string[]).includes(param) || value === "")
@@ -1457,7 +1535,9 @@ function override(text: string, params: readonly ("close" | "due" | "date")[]): 
       `override takes periods, ${params.join(" or ")}, and a value: "${text}"`,
     );
   selector(periods);
-  if (param !== "due") date(value, param);
+  if (param === "close" || param === "date") date(value, param);
+  else if (param === "rate") rateText(value);
+  else if (param !== "due") moneyText(param, value);
   else if (!DUE.test(value))
     throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
 }

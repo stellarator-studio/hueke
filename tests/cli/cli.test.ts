@@ -950,6 +950,194 @@ describe("group of a schedule", () => {
   });
 });
 
+const PLANS = `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 1 month
+
+installment %phone "Phone"
+    principal 36000 NTD
+    count 12
+    method zero-rate
+    follows card
+    Liabilities:Installments     amount
+    Liabilities:CreditCard
+
+installment %loan "Loan"
+    principal 12000 NTD
+    count 12
+    method amortized
+    rate 12%
+    from 2026-11-05
+    every 1 month
+    Liabilities:Loan     amount
+    Expenses:Interest    interest
+    Bank:Checking
+
+installment %tv
+    principal 3000 NTD
+    count 3
+    method zero-rate
+    from 2026-10-10
+    every 1 month
+    skip n1..n3
+    Liabilities:Television   amount
+    Bank:Checking
+
+2026-09-01 * "Television" #installment:tv
+    Assets:Equipment          3000 NTD
+    Liabilities:Television   -3000 NTD
+
+2026-10-01 * "Television paid off" #installment:tv
+    Liabilities:Television    3000 NTD
+    Bank:Checking            -3000 NTD
+
+2026-10-12 * "Phone, 12 installments" ^phone
+    Assets:Equipment             36000 NTD
+    Liabilities:Installments    -36000 NTD  #installment:phone
+
+2026-10-20 * "Loan paid out" #installment:loan
+    Bank:Checking        12000 NTD
+    Liabilities:Loan    -12000 NTD
+
+2026-10-25 * %phone/n1 "Phone, period 1"
+    Liabilities:Installments      3000 NTD
+    Liabilities:CreditCard       -3000 NTD
+`;
+
+describe("installments", () => {
+  const files = { "/ledger/main.hueke": PLANS };
+  const ASKED = "--file main.hueke --at 2026-10-25";
+  const HEADER = "id,description,original,repaid,remaining,commodity,fulfilled,count,settled\n";
+  const PHONE = "phone,Phone,36000,3000,33000,NTD,1,12,false\n";
+  const LOAN = "loan,Loan,12000,0,12000,NTD,0,12,false\n";
+  const TV = "tv,,3000,3000,0,NTD,0,3,true\n";
+  it("prints one row per plan that is not settled", () => {
+    expect(hueke(`installments ${ASKED}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "phone  Phone  36,000  3,000  33,000 NTD  1/12\n" +
+        "loan   Loan   12,000      0  12,000 NTD  0/12\n",
+      stderr: "",
+    });
+  });
+  it("adds the settled ones with --all", () => {
+    expect(hueke(`installments ${ASKED} --all`, files).stdout).toBe(
+      "phone  Phone  36,000  3,000  33,000 NTD  1/12\n" +
+        "loan   Loan   12,000      0  12,000 NTD  0/12\n" +
+        "tv             3,000  3,000       0 NTD   0/3  settled\n",
+    );
+  });
+  it("writes CSV with true and false", () => {
+    expect(hueke(`installments ${ASKED} --format csv`, files)).toEqual({
+      status: 0,
+      stdout: HEADER + PHONE + LOAN,
+      stderr: "",
+    });
+    expect(hueke(`installments ${ASKED} --all --format csv`, files).stdout).toBe(
+      HEADER + PHONE + LOAN + TV,
+    );
+  });
+  it("lists the plans named, settled or not, in the order declared", () => {
+    expect(hueke(`installments tv ${ASKED} --format csv`, files).stdout).toBe(HEADER + TV);
+    expect(hueke(`installments tv phone ${ASKED} --format csv`, files).stdout).toBe(
+      HEADER + PHONE + TV,
+    );
+  });
+  it("prints nothing as a table, and a header in CSV, without plans", () => {
+    expect(hueke(`installments ${ASKED}`)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`installments ${ASKED} --format csv`).stdout).toBe(HEADER);
+  });
+  it.each([
+    ["no --at", "installments --file main.hueke"],
+    ["an anchor no record has", `installments nothing ${ASKED}`],
+    ["an account's anchor", `installments card ${ASKED}`],
+    ["a period", `installments phone/n1 ${ASKED}`],
+    ["a time the API rejects", "installments --file main.hueke --at 2026-13"],
+    ["a time of day", "installments --file main.hueke --at 2026-10-25T12:00"],
+    ["an option of another command", `installments ${ASKED} --overdue`],
+  ])("is a usage error with %s", (_, args) => {
+    const r = hueke(args, files);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+});
+
+describe("periods, planned and group of an installment plan", () => {
+  const files = { "/ledger/main.hueke": PLANS };
+  it("periods adds the figures of each period", () => {
+    expect(hueke("periods loan --file main.hueke --at 2026-11-06", files)).toEqual({
+      status: 0,
+      stdout:
+        "1  2026-11  2026-11-05  planned  overdue  946  120  0  NTD\n" +
+        "2  2026-12  2026-12-05  planned           955  111  0  NTD\n",
+      stderr: "",
+    });
+  });
+  it("periods writes them in CSV, for the periods of --period", () => {
+    const args = "periods phone --file main.hueke --at 2026-10-25 --period 2026-10..2026-11";
+    expect(hueke(`${args} --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-10,2026-10-25,fulfilled,false,3000,0,0,NTD\n" +
+        "2,2026-11,2026-11-25,planned,false,3000,0,0,NTD\n",
+    );
+  });
+  it("periods keeps the overdue ones with --overdue", () => {
+    const args = "periods loan --file main.hueke --at 2026-11-06 --overdue --format csv";
+    expect(hueke(args, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-11,2026-11-05,planned,true,946,120,0,NTD\n",
+    );
+  });
+  it("periods lists those of a settled plan", () => {
+    const args = "periods tv --file main.hueke --at 2026-10-25 --format csv";
+    expect(hueke(args, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-10,2026-10-10,skipped,false,1000,0,0,NTD\n" +
+        "2,2026-11,2026-11-10,skipped,false,1000,0,0,NTD\n",
+    );
+  });
+  it("planned lists the periods of plans by number", () => {
+    const asked = "--file main.hueke --period 2026-11 --at 2026-10-25";
+    expect(hueke(`planned loan ${asked}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-05  loan/n1  Loan  Liabilities:Loan      946 NTD\n" +
+        "2026-11-05  loan/n1  Loan  Expenses:Interest     120 NTD\n" +
+        "2026-11-05  loan/n1  Loan  Bank:Checking      -1,066 NTD\n",
+      stderr: "",
+    });
+    expect(hueke(`planned ${asked} --format csv`, files).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-05,loan/n1,Loan,Liabilities:Loan,946,NTD,false\n" +
+        "2026-11-05,loan/n1,Loan,Expenses:Interest,120,NTD,false\n" +
+        "2026-11-05,loan/n1,Loan,Bank:Checking,-1066,NTD,false\n" +
+        "2026-11-25,phone/n2,Phone,Liabilities:Installments,3000,NTD,false\n" +
+        "2026-11-25,phone/n2,Phone,Liabilities:CreditCard,-3000,NTD,false\n",
+    );
+  });
+  it("group lists the plan without a date, then the members", () => {
+    expect(hueke("group ^phone --file main.hueke --format csv", files)).toEqual({
+      status: 0,
+      stdout:
+        "role,date,kind,id,description\n" +
+        "anchor,,installment,phone,Phone\n" +
+        'member,2026-10-12,transaction,~3,"Phone, 12 installments"\n',
+      stderr: "",
+    });
+    expect(hueke("group #installment:loan --file main.hueke --format csv", files).stdout).toBe(
+      "role,date,kind,id,description\n" +
+        "anchor,,installment,loan,Loan\n" +
+        "member,2026-10-20,transaction,~4,Loan paid out\n",
+    );
+  });
+});
+
 describe("reconcile with a billing cycle", () => {
   const files = { "/ledger/main.hueke": CARD };
   const OCTOBER =

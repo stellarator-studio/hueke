@@ -211,6 +211,17 @@ export function findPeriod(
   return p && labelMonth(p.label) === label[1] ? p : undefined;
 }
 
+/** The period of an installment plan that `n<number>` or a label names, among its periods. */
+export function findPlanPeriod<T extends { readonly n: number; readonly label: string }>(
+  periods: readonly T[],
+  period: string,
+): T | undefined {
+  const number = /^n(\d+)$/.exec(period);
+  if (number) return periods[Number(number[1]) - 1];
+  const label = period.replace(/\/1$/, "");
+  return periods.find((p) => p.label === label);
+}
+
 /** The numbers of the periods a selector names, or undefined when it names one the cycle lacks. */
 export function selectedPeriods(
   cycle: Cycle,

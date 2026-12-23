@@ -7,6 +7,7 @@ import { Hueke, parse, referencedSources } from "../index.js";
 import { balanceCommand } from "./commands/balance.js";
 import { checkCommand, problems } from "./commands/check.js";
 import { groupCommand } from "./commands/group.js";
+import { installmentsCommand } from "./commands/installments.js";
 import { obligationsCommand } from "./commands/obligations.js";
 import { periodsCommand } from "./commands/periods.js";
 import { COMMON, OPTIONS, unknownNames, type Command, type Options } from "./commands/command.js";
@@ -27,6 +28,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   obligations: obligationsCommand,
   periods: periodsCommand,
   planned: plannedCommand,
+  installments: installmentsCommand,
   group: groupCommand,
   trades: tradesCommand,
   holdings: holdingsCommand,
@@ -47,7 +49,9 @@ Commands:
   periods <anchor> --at <time>
                               the periods of a cycle, each with its status
   planned [schedule...] --period <time> --at <time>
-                              the planned transactions of schedules
+                              the planned transactions of schedules and installments
+  installments [installment...] --at <time>
+                              what is left to repay of each installment plan
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
   trades <commodity> [account...] --in <commodity>

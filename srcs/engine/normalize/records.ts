@@ -65,6 +65,8 @@ export interface RecordContext {
   readonly key?: (anchor: AnchorRef) => string;
   /** The label of a billing cycle's period; its month is the accounting time of its transaction. */
   readonly label?: (anchor: AnchorRef) => string | undefined;
+  /** What a slot of a template stands for. */
+  readonly slot?: (slot: NonNullable<PostingData["slot"]>) => Amount;
   readonly out: Diagnostic[];
   /** Digits after the decimal mark of each written posting amount, for precision checks. */
   readonly decimals: Map<Posting, number>;
@@ -89,7 +91,7 @@ function fail(
 }
 
 /** Reads one record; undefined when it is not loaded, which has been reported. */
-function loaded<T>(
+export function loaded<T>(
   ctx: RecordContext,
   data: { span?: TransactionData["span"] },
   read: () => T,
@@ -218,7 +220,9 @@ function transaction(
   const drafts: Draft[] = data.postings.map((p, i) => {
     let decimals: number | undefined;
     const amount =
-      p.amount === undefined ? undefined : amountOf(ctx, p.amount, (d) => (decimals = d));
+      p.amount === undefined
+        ? p.slot && ctx.slot?.(p.slot)
+        : amountOf(ctx, p.amount, (d) => (decimals = d));
     let own = p.effective === undefined ? undefined : parseTime(p.effective, ctx.time);
     if (own && isPnl(ctx.roots, p.account)) {
       ctx.out.push(

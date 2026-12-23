@@ -47,6 +47,7 @@ A **module** is the parsed text of one file, identified by a **logical path** (s
 | `prices` | Every price record, in ledger order: module order, then source position (see [valuation.md](valuation.md), "Price records"). |
 | `rules` | Every rule, in source order (see [generators.md](generators.md)). [specified] |
 | `schedules` | Every schedule that loads, in source order (see [schedules.md](schedules.md)). |
+| `installments` | Every installment plan that loads, in source order (see [installments.md](installments.md)). |
 | `groups` | Every group ledger that shared accounts refer to and that converts (see [group-ledgers.md](group-ledgers.md)), in the order of their shared accounts. |
 
 **Text patch**: one change to a module's text, returned by Core for the platform to apply.
@@ -109,7 +110,7 @@ Initialization turns the Raw models into the derived model in fixed steps. The r
 | Step | What happens |
 | --- | --- |
 | 1. Modules | Find the root, follow its `include`s, and find the group ledgers its shared accounts refer to (see [modules.md](modules.md)); collect parse diagnostics, and drop unsupported syntax (see [diagnostics.md](diagnostics.md), "Unsupported syntax"). |
-| 2. Declarations | Read the root module's account roots (built-in and declared), then its ledger settings; then its commodities with their aliases, its accounts, with what obligation sub-accounts inherit, its entities, its schedules and its rules. Each group ledger's declarations are read the same way, in its own namespace (see [group-ledgers.md](group-ledgers.md)). |
+| 2. Declarations | Read the root module's account roots (built-in and declared), then its ledger settings; then its commodities with their aliases, its accounts, with what obligation sub-accounts inherit, its entities, its schedules, its installment plans and its rules. Each group ledger's declarations are read the same way, in its own namespace (see [group-ledgers.md](group-ledgers.md)). |
 | 3–5. Records | Read numbers, amounts and times now that the settings are known. Resolve names and roles. Collect anchors and resolve tags and primary tags, skipping tags with scope errors (see [anchors.md](anchors.md)). Inherit times, status and tags. Turn prices and costs into totals. The same for each group ledger's transactions. |
 | 6. Expansion | In this order: convert group transactions (see [group-ledgers.md](group-ledgers.md), "Conversion"); expand splits, then rules (see [generators.md](generators.md)); fill in omitted amounts (see [transactions.md](transactions.md), "Filling in an omitted amount"); expand `pad` Balances point by point (see [balance.md](balance.md)). Sort transactions. Create undeclared accounts, commodities and entities, and infer precisions; report accounts in use whose root is not known (see [accounts.md](accounts.md), "Untyped accounts") and what strict mode forbids (see "Declarations and strict mode"). Last, a merged income and expense root whose name an account already uses is reported (`option.invalid-root`) and dropped from the settings (see [accounts.md](accounts.md), "Combined income and expense"). |
 | 7. Validation | Balancing, precision, item rules, `hard` Balance assertions; obligation postings and refunds; allowed commodities and active periods. |

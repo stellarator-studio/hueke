@@ -26,7 +26,12 @@ describe("unsupported syntax", () => {
       "a schedule with follows",
       'schedule %rent "Rent"\n    follows card\n    Expenses:Housing  15000 NTD\n    Assets:Cash\n',
     ],
-    ["installment", 'installment %phone "Phone"\n'],
+    [
+      "an installment with first-period",
+      'installment %phone "Phone"\n    principal 36000 NTD\n    count 12\n    method zero-rate\n' +
+        "    first-period daily\n    from 2026-10-25\n    every 1 month\n" +
+        "    Liabilities:Installments  amount\n    Assets:Cash\n",
+    ],
     ["rule", "rule %tax\n"],
     [
       "a rule with segments, fixed and cap-group",
@@ -44,7 +49,6 @@ describe("unsupported syntax", () => {
     expect(balanceOf(h, "Assets:Cash", "2026-10-31")).toBe("-180");
   });
   it.each([
-    ["installment", "#installment:phone"],
     ["fulfills", "#fulfills:order"],
     ["rule", "#rule:tax"],
   ])("a tag with the scope %s does not load its transaction", (_, tag) => {
@@ -89,8 +93,8 @@ describe("unsupported syntax", () => {
     }
   });
   it("names what is not supported", () => {
-    const h = ledger('installment %phone "Phone"\n');
-    expect(check(h)[0]?.message).toBe("installment is not supported yet");
+    const h = ledger("rule %tax\n");
+    expect(check(h)[0]?.message).toBe("rule is not supported yet");
   });
 });
 
@@ -398,7 +402,7 @@ describe("IDs", () => {
     Expenses:Food
     Assets:Cash
 
-2026-10-02 * "Card payment" #installment:card
+2026-10-02 * "Card payment" #fulfills:card
     Liabilities:Card     900 NTD
     Bank:Checking       -900 NTD
 

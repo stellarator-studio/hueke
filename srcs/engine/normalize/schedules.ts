@@ -72,7 +72,7 @@ export function scheduleOf(s: ScheduleCycle, template: Transaction): Schedule {
   };
 }
 
-const templatePosting = (p: Posting): TemplatePosting => ({
+export const templatePosting = (p: Posting): TemplatePosting => ({
   ...(p.span && { span: p.span }),
   account: p.account,
   amount: p.amount,

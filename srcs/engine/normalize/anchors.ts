@@ -17,6 +17,7 @@ const SCOPES: Readonly<Record<string, readonly ("transaction" | "posting")[]>> =
   refund: ["transaction"],
   shared: ["transaction"],
   statement: ["transaction", "posting"],
+  installment: ["transaction", "posting"],
 };
 
 /**
@@ -64,15 +65,24 @@ export function duplicateAnchors(
       ),
     );
   };
+  for (const { ref, source, span } of writtenAnchors(items, accounts)) define(ref, source, span);
+  return duplicated;
+}
+
+/** Every anchor that a record or a declaration in effect defines, in source order. */
+export function* writtenAnchors(
+  items: readonly SourcedItem[],
+  accounts: ReadonlyMap<Id, Account>,
+): Generator<{ ref: AnchorRef; source: SourcePath; span: SourceSpan | undefined }> {
   for (const { item, source } of items) {
     if (item.kind === "transaction") {
-      if (item.anchor) define(item.anchor, source, item.span);
-      for (const p of item.postings) if (p.anchor) define(p.anchor, source, p.span);
+      if (item.anchor) yield { ref: item.anchor, source, span: item.span };
+      for (const p of item.postings) if (p.anchor) yield { ref: p.anchor, source, span: p.span };
     } else if (item.kind === "account" && item.anchor && declaredAccount(accounts, item))
-      define(item.anchor, source, item.span);
-    else if (item.kind === "schedule" && item.anchor) define(item.anchor, source, item.span);
+      yield { ref: item.anchor, source, span: item.span };
+    else if ((item.kind === "schedule" || item.kind === "installment") && item.anchor)
+      yield { ref: item.anchor, source, span: item.span };
   }
-  return duplicated;
 }
 
 /** Whether an account declaration is the one that took effect for its account. */
@@ -84,12 +94,18 @@ type Definer =
   | { readonly kind: "transaction"; readonly transaction: Transaction }
   | { readonly kind: "posting"; readonly posting: Posting; readonly transaction: Transaction }
   | { readonly kind: "account"; readonly account: Account }
-  | { readonly kind: "schedule"; readonly schedule: string };
+  | Recurring;
+
+/** A declaration whose template stands as a transaction with the anchor as its ID. */
+export interface Recurring {
+  readonly kind: "schedule" | "installment";
+  readonly id: string;
+}
 
 function idOf(d: Definer): Id {
   if (d.kind === "transaction") return d.transaction.id;
   if (d.kind === "posting") return d.posting.id;
-  return d.kind === "account" ? d.account.id : d.schedule;
+  return d.kind === "account" ? d.account.id : d.id;
 }
 
 /**
@@ -116,7 +132,7 @@ export function resolveTags(
   out: Diagnostic[],
   shared: SharedNames = NO_GROUPS,
   periods?: PeriodNames,
-  schedules: Iterable<string> = [],
+  recurring: Iterable<Recurring> = [],
 ): Transaction[] {
   const definers = new Map<string, Definer>();
   for (const t of transactions) {
@@ -126,11 +142,12 @@ export function resolveTags(
   }
   for (const a of accounts)
     if (a.anchor !== undefined) definers.set(a.anchor, { kind: "account", account: a });
-  for (const s of schedules) definers.set(s, { kind: "schedule", schedule: s });
+  for (const r of recurring) definers.set(r.id, r);
   // The billing cycles a `statement` tag may name (docs/core/cycles.md, "Paying a given statement").
   const names = {
     ...shared,
     billing: periods?.billing ?? new Set<string>(),
+    plans: periods?.plans ?? new Set<string>(),
     key: periods?.key ?? anchorKey,
     label: periods?.label ?? (() => undefined),
   };
@@ -163,7 +180,9 @@ export function resolveTags(
         at(t.span)("tag.wrong-target", `^${key} must name a group ledger of this ledger`);
         primaryDropped = true;
       } else if (
-        (definer?.kind === "transaction" || definer?.kind === "schedule") &&
+        definer &&
+        definer.kind !== "posting" &&
+        definer.kind !== "account" &&
         idOf(definer) === t.id
       ) {
         at(t.span)("tag.self-reference", `^${key} names its own ${definer.kind}`);
@@ -202,6 +221,7 @@ function resolve(
   definers: ReadonlyMap<string, Definer>,
   shared: SharedNames & {
     readonly billing: ReadonlySet<string>;
+    readonly plans: ReadonlySet<string>;
     readonly key: (ref: AnchorRef) => string;
     readonly label: (ref: AnchorRef) => string | undefined;
   },
@@ -255,11 +275,17 @@ function resolve(
     // A schedule's template stands for the schedule: the ID of its transaction is the anchor.
     if (
       definer &&
-      (definer.kind === "schedule"
-        ? definer.schedule === transaction
+      (definer.kind === "schedule" || definer.kind === "installment"
+        ? definer.id === transaction
         : definer.kind === level && idOf(definer) === self)
     ) {
       report("tag.self-reference", `${text} names the ${definer.kind} it is written on`);
+      continue;
+    }
+    // A plan that does not load is reported at the plan; a tag naming it has no target.
+    const unloaded = !definer && shared.plans.has(key);
+    if (scope === "installment" && definer?.kind !== "installment" && !unloaded) {
+      report("tag.wrong-target", `${text} must name an installment plan`);
       continue;
     }
     if (scope === "refund" && !refundable(definer, self)) {

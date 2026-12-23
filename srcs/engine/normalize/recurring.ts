@@ -1,15 +1,20 @@
-// The periods of schedules (docs/core/schedules.md): what became of each, judged at a point, and
-// the transaction of a period from the template.
+// The periods of schedules and installment plans (docs/core/schedules.md, installments.md): what
+// became of each, judged at a point, and the transaction of a period from the template.
 
 import {
+  closingsOf,
   findPeriod,
+  findPlanPeriod,
   labelMonth,
   overrideDates,
   periodDates,
   skippedPeriods,
+  statementDates,
   type PeriodDate,
 } from "../../data/model/cycle.js";
 import type {
+  Account,
+  Installment,
   Period,
   Posting,
   Schedule,
@@ -18,12 +23,15 @@ import type {
   Transaction,
 } from "../../data/model/types.js";
 import { matches, parseTime, type TimeContext } from "../../data/time/time.js";
+import { definesPeriodOf } from "./installments.js";
 
 /** What of a ledger the periods depend on. */
 export interface RecurringLedger {
   readonly settings: TimeContext;
+  readonly accounts: readonly Account[];
   readonly transactions: readonly Transaction[];
   readonly schedules: readonly Schedule[];
+  readonly installments: readonly Installment[];
 }
 
 /** A period of a schedule, and the transaction in the ledger that says what became of it. */
@@ -32,7 +40,7 @@ interface Judged {
   readonly transaction?: Transaction;
 }
 
-/** What the periods are judged from. */
+/** What a schedule and an installment plan have in common at query time. */
 export interface Recurring {
   readonly id: string;
   /** The periods in order; those of a schedule without an end are many, and callers stop. */
@@ -59,13 +67,56 @@ function ofSchedule(ledger: RecurringLedger, schedule: Schedule): Recurring {
   };
 }
 
-/** The schedule an anchor names; undefined when it names none. */
-export function recurring(ledger: RecurringLedger, anchor: string): Recurring | undefined {
-  const schedule = ledger.schedules.find((s) => s.id === anchor);
-  return schedule && ofSchedule(ledger, schedule);
+export function ofPlan(ledger: RecurringLedger, plan: Installment, at: TimeValue): Recurring {
+  const periods = plan.periods.map((p) => ({ ...p, segment: 0 }));
+  const dates = followedDates(ledger, plan, at);
+  for (const p of periods) if (p.date !== undefined) dates.set(p.n, p.date);
+  return {
+    id: plan.id,
+    walk: () => periods,
+    find: (period) => findPlanPeriod(periods, period),
+    skipped: new Set(periods.filter((p) => p.skipped).map((p) => p.n)),
+    dates,
+    planned: (period) =>
+      generated(ledger, plan, plan.periods[period.n - 1]?.postings ?? [], period),
+  };
 }
 
-/** The periods of one schedule, each judged at `at`. */
+/** The actual closing dates of the statements a plan follows, as judged at `at`, by period number. */
+function followedDates(
+  ledger: RecurringLedger,
+  plan: Installment,
+  at: TimeValue,
+): Map<number, string> {
+  const { follows } = plan;
+  const billing =
+    follows && ledger.accounts.find((a) => a.anchor === follows.anchor && a.statement)?.statement;
+  if (!billing) return new Map();
+  const { weekStart } = ledger.settings;
+  const closings = closingsOf(follows.anchor, billing, ledger.transactions, weekStart, (t) =>
+    matches(t.effective, "until", at),
+  );
+  const last = follows.first + plan.count - 1;
+  return new Map(
+    statementDates(billing, weekStart, closings, (p) => p.n <= last)
+      .filter((s) => s.period.n >= follows.first)
+      .map((s) => [s.period.n - follows.first + 1, s.date]),
+  );
+}
+
+/** The schedule or plan an anchor names; undefined when it names neither. */
+export function recurring(
+  ledger: RecurringLedger,
+  anchor: string,
+  at: TimeValue,
+): Recurring | undefined {
+  const schedule = ledger.schedules.find((s) => s.id === anchor);
+  if (schedule) return ofSchedule(ledger, schedule);
+  const plan = ledger.installments.find((p) => p.id === anchor);
+  return plan && ofPlan(ledger, plan, at);
+}
+
+/** The periods of one schedule or plan, each judged at `at`. */
 export class RecurringView {
   /** The transactions that define a period and count at `at`, by period number. */
   readonly #defined = new Map<number, { p: PeriodDate; t: Transaction }>();
@@ -76,10 +127,7 @@ export class RecurringView {
     private readonly at: TimeValue,
   ) {
     for (const t of ledger.transactions) {
-      const ref = t.origin?.anchor;
-      if (ref?.period === undefined || ref.scope !== undefined || ref.name !== of.id) continue;
-      // One that defines its period has the period anchor, with its label, as its ID.
-      if (!t.id.startsWith(`${of.id}/`)) continue;
+      if (!definesPeriodOf(of.id, t)) continue;
       // What has not happened yet at `at` is not known then.
       if (t.occurrence === "occurred" && !matches(t.effective, "until", at)) continue;
       const p = of.find(t.id.slice(of.id.length + 1));
@@ -152,16 +200,22 @@ export class RecurringView {
       .filter((j) => j.period.date <= end || (following && j === next))
       .sort((x, y) => x.period.n - y.period.n);
   }
+
+  all(): Judged[] {
+    return [...this.of.walk()].map((p) => this.judge(p));
+  }
 }
 
 /** The planned transaction of a period that no transaction defines, from the template. */
 function generated(
   ledger: RecurringLedger,
-  schedule: Schedule,
+  schedule: Schedule | Installment,
   postings: readonly TemplatePosting[],
   period: Period,
 ): Transaction {
-  const id = `${schedule.id}/${period.label}`;
+  // A plan's periods go by their numbers, a schedule's by their labels.
+  const name = "principal" in schedule ? `n${String(period.n)}` : period.label;
+  const id = `${schedule.id}/${name}`;
   const effective = parseTime(period.date, ledger.settings);
   const { description, primaryTag, primaryTarget } = schedule;
   return {

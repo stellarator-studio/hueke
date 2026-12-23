@@ -14,6 +14,7 @@
 | `trades` and `holdings` | `implemented` |
 | `periods` and statements | `implemented` |
 | `planned` | `implemented` |
+| `installments` | `implemented` |
 | Metadata columns | `specified` |
 | Output | `implemented` |
 | Exit status | `implemented` |
@@ -140,13 +141,13 @@ Status: `implemented`
 
 | Command | Arguments | API |
 | --- | --- | --- |
-| `periods` | Exactly one anchor: that of the record the cycle belongs to, such as an account's anchor or a schedule's; `--at` is required | `periods`; for a billing cycle, also `reconcile` on its account |
+| `periods` | Exactly one anchor: that of the record the cycle belongs to, such as an account's anchor, a schedule's or an installment plan's; `--at` is required | `periods`; for a billing cycle, also `reconcile` on its account |
 
 | Option | Commands | Meaning |
 | --- | --- | --- |
 | `--at <time>` | `periods`, `planned`; required | The point at which periods are judged |
 | `--period <time>` | `periods`; `planned`, required | The `range` of periods listed |
-| `--overdue` | `periods`, `reconcile` | Only overdue statements: for `periods`, the rows whose statement, or whose period on a schedule, is overdue |
+| `--overdue` | `periods`, `reconcile` | Only overdue statements: for `periods`, the rows whose statement, or whose period on a schedule or an installment plan, is overdue |
 | `--statement <period>` | `reconcile` | Only that statement, for an account with a billing cycle: a label, such as `2026-10` or `2026-10/2`, or `n` and a number |
 
 - For a billing cycle, `periods` lists one row per period and commodity: the period from `periods`, with the statement's due date, progress, whether it is checked and whether it is overdue from the account's `reconcile` views at the same `--at`. A period with no view, because the account has nothing in it yet, has one row without a commodity.
@@ -157,11 +158,20 @@ Status: `implemented`
 
 Status: `implemented`
 
-`planned [<schedule>…] --period <time> --at <time>` lists the planned transactions of schedules, from `plannedTransactions` (see [core/schedules.md](core/schedules.md), "API").
+`planned [<schedule>…] --period <time> --at <time>` lists the planned transactions of schedules and installment plans, from `plannedTransactions` (see [core/schedules.md](core/schedules.md), "API").
 
-- The arguments are the anchors of schedules; without any, every schedule. An anchor that names no schedule is a usage error. `--period` and `--at` are required.
+- The arguments are the anchors of schedules and plans; without any, all of them. An anchor that names neither is a usage error. `--period` and `--at` are required.
 - It prints one row per posting, or for a planned transaction written without postings one row with an empty account and amount: `date`, `id` (the period anchor), `description`, `account`, `amount`, `commodity`, `overdue`. In a table, `overdue` is shown as `overdue` or empty; in CSV, as `true` or `false`.
-- `periods` takes a schedule's anchor too, and then prints `n`, `label`, `date`, `realization` and `overdue`. `--overdue` keeps the overdue periods.
+- `periods` takes the anchor of a schedule or a plan too, and then prints `n`, `label`, `date`, `realization` and `overdue`, and for a plan each period's `amount`, `interest`, `fee` and `commodity`. `--overdue` keeps the overdue periods.
+
+### `installments`
+
+Status: `implemented`
+
+`installments [<installment>…] --at <time> [--all]` lists the installment plans and what is left to repay, from `installments` (see [core/installments.md](core/installments.md), "API").
+
+- The arguments are the anchors of plans; without any, every plan that is not settled, and with `--all` the settled ones too. An anchor that names no plan is a usage error. `--at` is required.
+- It prints one row per plan: `id`, `description`, `original`, `repaid`, `remaining`, `commodity`, `fulfilled`, `count`, `settled`. In a table, the commodity stands with `remaining`, `fulfilled` and `count` are written `3/12`, and `settled` is `settled` or empty; in CSV it is `true` or `false`.
 
 ### Metadata columns
 
@@ -186,9 +196,10 @@ Status: `implemented`
 | `trades` | Trade row, in its order | `date`, `transaction`, `posting`, `quantity`, `commodity`, `unit_price`, `total`, `cost`, `realized`, `average_cost`, `quote` |
 | `holdings` | Holding, in its order | `commodity`, `quantity`, `cost`, `average_cost`, `unit_price`, `value`, `unrealized`, `value_source`, `quote` |
 | `planned` | Posting of a planned transaction, in the order of `plannedTransactions` | `date`, `id`, `description`, `account`, `amount`, `commodity`, `overdue` |
-| `periods` | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a schedule also `overdue`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
+| `installments` | Installment plan, in the order declared | `id`, `description`, `original`, `repaid`, `remaining`, `commodity`, `fulfilled`, `count`, `settled` |
+| `periods` | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a schedule also `overdue`; for an installment plan also `overdue`, `amount`, `interest`, `fee`, `commodity`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
 | `obligations` | Row of `obligations`, in its order | `account`, `commodity`, `entities` (separated by `,`), `original`, `repaid`, `remaining`, `settled`, `last_repaid` |
-| `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty, and for a schedule, `date` is. `kind` is `transaction`, `posting`, `account` or `schedule`; a member is always a `transaction`. A table shows the same columns, without a header |
+| `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty, and for a schedule or an installment plan, `date` is. `kind` is `transaction`, `posting`, `account`, `schedule` or `installment`; a member is always a `transaction`. A table shows the same columns, without a header |
 | `reconcile` | View, one per commodity | A heading `<account>  <commodity>  <after> .. <until>`, with `start` when the period starts at the beginning of the ledger; opening, the period's postings, closing; asserted and difference when a Balance sits at `--at`; then the uncleared postings as `query` rows. With `--balance`, see "Filters". For an account with a billing cycle, one view per statement and commodity, with the heading `<account>  <commodity>  <label>  <after> .. <until>  due <date>`, `start` for `<after>` in the first period; asserted and difference come from a Balance at the closing date, and original, repaid, remaining and `overdue` follow closing, left out before the closing date |
 
 - `date` is the posting's time on the query's axis, as written, as `timeOnAxis` gives it (see [core/time.md](core/time.md), "API"). In `reconcile`, it is always the posting's effective time.

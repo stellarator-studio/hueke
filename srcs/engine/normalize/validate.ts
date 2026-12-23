@@ -3,6 +3,7 @@
 
 import type {
   Account,
+  Amount,
   Balance,
   BalanceCheck,
   Commodity,
@@ -11,7 +12,7 @@ import type {
   Transaction,
 } from "../../data/model/types.js";
 import { obligationPlaceIn } from "../../data/model/account.js";
-import type { Diagnostic, SourcePath } from "../../data/source/source.js";
+import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
 import { compareTime } from "../../data/time/time.js";
 import {
   abs,
@@ -40,6 +41,21 @@ import {
   type RefundMeasure,
 } from "./shared.js";
 
+/** The template of a schedule or an installment plan, and its transactions with their amounts. */
+export interface Template {
+  readonly template: Transaction;
+  readonly periods: readonly Transaction[];
+  /** The amounts written in an installment plan's properties. */
+  readonly figures?: readonly WrittenAmount[];
+}
+
+/** An amount written outside a posting, with its decimal places. */
+export interface WrittenAmount {
+  readonly amount: Amount;
+  readonly decimals: number;
+  readonly span: SourceSpan | undefined;
+}
+
 interface ValidationInput {
   /** Filled in with what each `hard` Balance's check found. */
   readonly checks: Map<Balance, BalanceCheck>;
@@ -54,16 +70,29 @@ interface ValidationInput {
     readonly transactions: readonly Transaction[];
     readonly commodities: ReadonlyMap<Id, Commodity>;
   }[];
-  /** The templates of the schedules, read as transactions. */
-  readonly templates: readonly Transaction[];
+  /** The templates of the schedules and installment plans. */
+  readonly templates: readonly Template[];
 }
 
 export function validate(input: ValidationInput): Diagnostic[] {
   const out: Diagnostic[] = [];
   const { transactions, commodities } = input;
 
-  for (const t of transactions) if (t.origin) written(t, input, out); // generated ones balance
-  for (const t of input.templates) written(t, input, out);
+  for (const t of transactions) {
+    if (!t.origin) continue; // generated records balance by construction
+    unbalanced(t, commodities, out);
+    amounts(t, input, out);
+  }
+  for (const { template, periods, figures = [] } of input.templates) {
+    for (const f of figures) amountAsWritten(f, template.source, commodities, out);
+    amounts(template, input, out);
+    // Reported once: for the first period that does not balance.
+    for (const t of periods) {
+      const before = out.length;
+      unbalanced(t, commodities, out);
+      if (out.length > before) break;
+    }
+  }
 
   for (const g of input.groups) for (const t of g.transactions) unbalanced(t, g.commodities, out);
 
@@ -74,33 +103,47 @@ export function validate(input: ValidationInput): Diagnostic[] {
   return out;
 }
 
-/** A transaction as written, or a schedule's template: it balances, and its amounts fit. */
-function written(t: Transaction, input: ValidationInput, out: Diagnostic[]): void {
-  unbalanced(t, input.commodities, out);
+/** Amounts as written: whole items, and no more decimal places than the commodity has. */
+function amounts(t: Transaction, input: ValidationInput, out: Diagnostic[]): void {
   for (const p of t.postings) {
-    const c = input.commodities.get(p.amount.commodity);
     // Only amounts as written are checked: a filled-in amount has no digits written.
-    const digits = input.decimals.get(p);
-    if (!c || digits === undefined) continue;
-    if (c.item && !isInteger(rational(p.amount.value)))
-      out.push(
-        diagnostic(
-          "item.fractional",
-          `${p.amount.value} ${c.id} is not a whole number of items`,
-          t.source,
-          p.span,
-        ),
-      );
-    if (!c.item && c.precisionWritten && digits > c.precision)
-      out.push(
-        diagnostic(
-          "posting.excess-precision",
-          `${p.amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
-          t.source,
-          p.span,
-        ),
+    const decimals = input.decimals.get(p);
+    if (decimals !== undefined)
+      amountAsWritten(
+        { amount: p.amount, decimals, span: p.span },
+        t.source,
+        input.commodities,
+        out,
       );
   }
+}
+
+function amountAsWritten(
+  { amount, decimals, span }: WrittenAmount,
+  source: SourcePath,
+  commodities: ReadonlyMap<Id, Commodity>,
+  out: Diagnostic[],
+): void {
+  const c = commodities.get(amount.commodity);
+  if (!c) return;
+  if (c.item && !isInteger(rational(amount.value)))
+    out.push(
+      diagnostic(
+        "item.fractional",
+        `${amount.value} ${c.id} is not a whole number of items`,
+        source,
+        span,
+      ),
+    );
+  if (!c.item && c.precisionWritten && decimals > c.precision)
+    out.push(
+      diagnostic(
+        "posting.excess-precision",
+        `${amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
+        source,
+        span,
+      ),
+    );
 }
 
 function unbalanced(

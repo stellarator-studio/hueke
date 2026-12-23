@@ -236,6 +236,33 @@ schedule %rent "Rent" @landlord
 
 Spec: `dsl/records.md` "Schedules", `core/schedules.md`.
 
+## Installments
+
+```hueke
+2026-10-12 * "Phone, 12 installments"
+    Assets:Equipment             36000 NTD
+    Liabilities:Installments    -36000 NTD  #installment:phone
+
+installment %phone "Phone"
+    principal 36000 NTD
+    count 12
+    method zero-rate
+    follows card
+    Liabilities:Installments     amount
+    Liabilities:CreditCard
+
+2026-10-25 * %phone/n1 "Phone, period 1"
+    Liabilities:Installments      3000 NTD
+    Liabilities:CreditCard       -3000 NTD
+```
+
+- `follows <card anchor>`: each period is on the card's closing day, from the first one after the purchase. A loan paid from a bank account writes `from <date>` and `every 1 month` instead.
+- With interest: `method amortized`, `rate 12%`, and a template line with `interest`. A new rate: `override n7..n12 rate 6%`.
+- Each period is written with its number, `%phone/n1`. Paid off early: tag the repayment `#installment:phone` and add `skip n4..n12`.
+- `hueke installments --at <day>` shows what is left.
+
+Spec: `dsl/records.md` "Installments", `core/installments.md`.
+
 ## Group ledgers
 
 A shared expense file (a trip with friends) starts with `module shared "description"` and `share @<entity> <ratio>` lines, and is read into the user's ledger through an account under a root of type `shared` with `source <path> as <name>`, `self @<entity>` and `map` lines. It is advanced; read `core/group-ledgers.md` before writing one.
@@ -245,7 +272,7 @@ A shared expense file (a trip with friends) starts with `module shared "descript
 These are reserved or specified but not implemented; `check` reports them as `syntax.unsupported` and the record that writes them is not loaded. Do not write them:
 
 - `split` and `paid-by` under a posting (a group ledger takes `split` among its members), and `share`/`into` on a transaction; `rule` declarations.
-- `installment`; `follows` on a schedule; a period after an anchor that is neither a card's nor a schedule's.
+- `follows` on a schedule; `first-period` on an installment; a period after an anchor that is not a card's, a schedule's or an installment plan's.
 - `allow`, `deny`, `active` under an account.
 
 The option `--meta` does not work yet either: using it is a usage error.

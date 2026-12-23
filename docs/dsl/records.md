@@ -18,6 +18,7 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | Account restrictions | `specified` |
 | Billing cycles | `implemented` |
 | Schedules | `implemented` |
+| Installments | `implemented` |
 | Splits | `specified` |
 | Split tables | `specified` |
 | Rules | `specified` |
@@ -315,6 +316,53 @@ schedule %power "Electricity" @TAIPOWER
 - Metadata before the first template line is the schedule's own; metadata under a template line is that posting's.
 - The transaction of a period is written with the period after the header's `%anchor`, `%power/2026-11` or `%power/n4`. The label is the canonical form.
 - What a schedule means is described in [../core/schedules.md](../core/schedules.md).
+
+### Installments
+
+Status: `implemented`
+
+An installment plan is a declaration: a header, properties, then a posting template.
+
+```text
+installment %<id> ["description"] [@entity …] [^anchor] [#tag …]
+    principal <amount>
+    count <n>
+    method zero-rate | amortized
+    [rate <percent>]
+    [periodic-rate nominal | effective]
+    [rounding half-up | half-even | down]
+    [absorb last | first]
+    [fee <amount>]
+    from <date>  every <n> <unit>   (two lines), or
+    follows <anchor>  [from <date>]
+    [skip <selector>] …
+    [override <selector> date <date> | rate <percent> | amount <amount> | interest <amount> | fee <amount>] …
+    <account> [<amount> | [-]<slot>] [@entity …] [#tag …]
+    …
+```
+
+```hueke
+installment %scooter "Scooter loan"
+    principal 12000 NTD
+    count 12
+    method amortized
+    rate 12%
+    from 2026-11-05
+    every 1 month
+    override n7..n12 rate 6%
+    Liabilities:Installments   amount
+    Expenses:Interest          interest
+    Bank:Checking
+```
+
+- The `%id` is required, and so are `principal`, `count` and `method`, and `rate` with `amortized`; without one of them, `parse.syntax`. The header is that of a schedule.
+- `from`, `every`, `count`, `skip`, the selectors and `override … date` are written as on a schedule. `until` is `parse.unexpected-property`: `count` says where a plan ends.
+- `follows` takes the anchor of an account with a billing cycle, without `%`. With it, `every` or a second `from` is `parse.syntax`. Without it, a missing `from` or `every` is `cycle.incomplete`.
+- A percentage is a number followed directly by `%`. With `zero-rate`, `rate` and `periodic-rate` are `parse.unexpected-property`, and `override … rate` is `parse.syntax`.
+- `first-period` takes `whole` or `daily`, and is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
+- **Template lines** are written as those of a rule (see "Rules"), with the slots `amount`, `interest` and `fee`. Exactly one line holds `amount` without `-`: none is `template.missing-slot`, more than one `parse.syntax`. A plan without any template line is `parse.syntax`.
+- The transaction of a period is written with the period's number after the header's `%anchor`, `%phone/n3`; a label, `%phone/2026-12`, is accepted. The number is the canonical form.
+- What a plan means is described in [../core/installments.md](../core/installments.md).
 
 ### Splits
 

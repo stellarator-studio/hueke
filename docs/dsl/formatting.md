@@ -32,7 +32,7 @@ Status: `implemented`
 | Lists [specified] | `allow NTD, JPY`: `, ` between items; aliases written as codes |
 | Price records | `<time> price <commodity> <amount>`, with single spaces; the commodity as its code |
 | References | `@NAT`, never `@person:NAT`; another role is kept: `@payer:KEN`. On a Balance, the entity follows the account: `balance Bank:Checking @acme 52000 NTD` |
-| Tags | `#travel`, `^trip`, `%lunch`, never `#tag:travel`, `^tag:trip`, `%tag:lunch`; another scope is kept: `#refund:t_book`, `%shared:tokyo-trip`, `^shared:tokyo-trip`, `#shared:tokyo-trip`. `#shared:tokyo-trip:hotel`; `#rule:withhold-5` [specified]. A period anchor is written with its label, never its number: `%card/2026-10`, `#statement:card/2026-10/2`, not `%card/n10` or `%card/2026-10/1`; a period the cycle does not have, such as one before its `from`, stays as written. A tag with a reserved scope, or another period, is unsupported syntax and has no canonical form (see below) |
+| Tags | `#travel`, `^trip`, `%lunch`, never `#tag:travel`, `^tag:trip`, `%tag:lunch`; another scope is kept: `#refund:t_book`, `%shared:tokyo-trip`, `^shared:tokyo-trip`, `#shared:tokyo-trip`. `#shared:tokyo-trip:hotel`; `#rule:withhold-5` [specified]. A period anchor is written with its label, never its number: `%card/2026-10`, `#statement:card/2026-10/2`, not `%card/n10` or `%card/2026-10/1`; an installment plan's is written with its number, `%phone/n3`; a period the cycle does not have, such as one before its `from`, stays as written. A tag with a reserved scope, or another period, is unsupported syntax and has no canonical form (see below) |
 | Numbers | The ledger's decimal mark; the ledger's group mark between every three digits before the decimal mark (none with `group-mark none`); the decimal places as written. An expression is kept exactly as written |
 | Commodities | Always the code: `180 NTD`, never an alias |
 | Omitted amounts | Stay omitted |
@@ -56,8 +56,8 @@ Status: `implemented`
 
 Status: `implemented`
 
-- Serialization takes the decimal and group marks, the commodities, to turn aliases back into codes, and the cycles of accounts and schedules, to write period anchors with their labels, from the initialized ledger, as resolved there: they may come from another module than the one serialized.
-- Reserved syntax (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax"), a rule, `share` and `into` on a transaction, and `active`, `allow` and `deny` on an account have no canonical form; serializing a record that holds them throws. Splits and `paid-by` do have one, since a group ledger reads them.
+- Serialization takes the decimal and group marks, the commodities, to turn aliases back into codes, and the cycles of accounts, schedules and installment plans, to write period anchors in their canonical form, from the initialized ledger, as resolved there: they may come from another module than the one serialized.
+- Reserved syntax (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax"), a rule, `share` and `into` on a transaction, `active`, `allow` and `deny` on an account, a schedule, an installment plan, and a period after an anchor whose cycle is not loaded have no canonical form; serializing a record that holds them throws. Splits and `paid-by` do have one, since a group ledger reads them.
 - **Fixed point.** Serializing a record, parsing the result and serializing again gives the same text.
 - **Same meaning.** Parsing the serialized text and loading it gives the same derived model as the original, apart from source positions.
 - **Same places.** Comments and metadata stand where "Comments and metadata in place" puts them.

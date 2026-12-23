@@ -10,13 +10,14 @@ import type {
   Entity,
   GroupLedger,
   Id,
+  Installment,
   LedgerSettings,
   Posting,
   PriceRecord,
   Schedule,
   Transaction,
 } from "../data/model/types.js";
-import type { AnchorRef, ItemData, ModuleData } from "../data/raw/model.js";
+import type { AnchorRef, ModuleData } from "../data/raw/model.js";
 import { logicalPath } from "../data/source/paths.js";
 import {
   position,
@@ -50,7 +51,8 @@ import { expandPads } from "./normalize/pad.js";
 import { buildRecords } from "./normalize/records.js";
 import { scheduleCycles, scheduleOf, scheduleTemplate } from "./normalize/schedules.js";
 import { obligationEntities, type ObligationEntities } from "./normalize/shared.js";
-import { validate } from "./normalize/validate.js";
+import { checkPrincipals, planDates, planDraft, planOf } from "./normalize/installments.js";
+import { validate, type Template } from "./normalize/validate.js";
 
 export interface HuekeOptions {
   /** The default time zone when the ledger's own is not written, invalid or repeated. */
@@ -69,7 +71,7 @@ interface Internals {
   /** The group ledgers, read: their transactions are checked in validation. */
   groups: readonly Group[];
   /** The templates of the schedules, read as transactions: each is checked in validation. */
-  templates: readonly Transaction[];
+  templates: Template[];
   validated?: Diagnostic[];
   /** What each Balance's check found: pads in expansion, `hard` Balances in validation. */
   readonly checks: Map<Balance, BalanceCheck>;
@@ -107,6 +109,7 @@ export class Hueke {
   prices: PriceRecord[] = [];
   groups: GroupLedger[] = [];
   schedules: Schedule[] = [];
+  installments: Installment[] = [];
 
   readonly #options: HuekeOptions;
   #initialized = false;
@@ -172,11 +175,13 @@ export class Hueke {
 
     // Periods of billing cycles and schedules are named by their labels (docs/core/cycles.md).
     const cycles = scheduleCycles(modules.items, declared.settings.weekStart, out);
+    const planned = planDates(modules.items, declared.accounts, declared.settings, out);
     const periods = periodNames(
       modules.items,
       declared.accounts,
       modules,
       cycles,
+      planned,
       declared.settings.weekStart,
       out,
     );
@@ -212,22 +217,48 @@ export class Hueke {
       const template = scheduleTemplate(c, { ...base, source: c.source });
       return template ? [{ of: c, template }] : [];
     });
+    const drafts = planned.flatMap((p) => {
+      if (duplicated.has(p.id)) return [];
+      const draft = planDraft(p, { ...base, source: p.source });
+      return draft ? [draft] : [];
+    });
     const { balances, prices } = built;
+    const precision = (id: Id): number =>
+      settledCommodity(id, declared.commodities, usedDecimals.get(id)).precision;
+    const plans = drafts.flatMap((draft) => {
+      const ctx = { ...base, source: draft.of.source };
+      const read = planOf(draft, precision(draft.principal.commodity), ctx);
+      return read ? [{ draft, ...read }] : [];
+    });
     // Tags and primary tags, once every record that defines an anchor is built.
     const resolved = resolveTags(
-      [...transactions, ...templates.map((t) => t.template)],
+      [...transactions, ...templates.map((t) => t.template), ...plans.map((p) => p.draft.template)],
       declared.accounts.values(),
       decimals,
       out,
       sharedNames(groups),
       periods,
-      templates.map((t) => t.of.id),
+      [
+        ...templates.map((t) => ({ kind: "schedule" as const, id: t.of.id })),
+        ...plans.map((p) => ({ kind: "installment" as const, id: p.draft.of.id })),
+      ],
     );
-    inner.templates = resolved.splice(transactions.length);
-    this.schedules = inner.templates.flatMap((t, i) => {
-      const own = templates[i];
-      return own ? [scheduleOf(own.of, t)] : [];
-    });
+    // What each declaration's template uses, at the place of the declaration.
+    const place = new Map(modules.items.map((x, i) => [x.item, i]));
+    const templateUses: { readonly at: number; readonly t: Transaction }[] = [];
+    const tagged = resolved.splice(transactions.length);
+    for (const [i, { of }] of templates.entries()) {
+      const template = tagged[i] as Transaction;
+      this.schedules.push(scheduleOf(of, template));
+      inner.templates.push({ template, periods: [template] });
+      templateUses.push({ at: place.get(of.data) ?? 0, t: template });
+    }
+    for (const [i, { draft, plan, transactions: periods }] of plans.entries()) {
+      const template = tagged[templates.length + i] as Transaction;
+      this.installments.push(plan(template));
+      inner.templates.push({ template, periods, figures: draft.figures });
+      templateUses.push({ at: place.get(draft.of.data) ?? 0, t: template });
+    }
     const replaced = new Map(transactions.map((t, i) => [t, resolved[i] as Transaction]));
     records = records.map((r) => ("postings" in r ? (replaced.get(r) ?? r) : r));
     transactions = resolved;
@@ -243,8 +274,6 @@ export class Hueke {
     if (modules.standalone) checkStandalone(modules.standalone, root, declared, transactions, out);
 
     // Step 6: group ledgers, pad balances, sorting, undeclared objects and inferred precision
-    const precision = (id: Id): number =>
-      settledCommodity(id, declared.commodities, usedDecimals.get(id)).precision;
     const converted = convertGroups(groups, transactions, precision, out);
     for (const t of converted) order.set(t, order.size);
     this.groups = groupLedgers(groups, new Set(converted.map((t) => t.id)));
@@ -275,6 +304,7 @@ export class Hueke {
         const id = t.origin === undefined ? undefined : pays.get(t.id);
         return id === undefined ? t : { ...t, pays: id };
       });
+    checkPrincipals(this.installments, this.transactions, out);
     this.balances = balances;
     this.prices = prices;
     duplicatePrices(prices, out);
@@ -294,12 +324,7 @@ export class Hueke {
       for (const ref of t.refs) uses.push({ source: t.source, span: t.span, entity: ref.entity });
       postingUses(t);
     };
-    // The template of a schedule stands at the place of its declaration.
-    const place = new Map(modules.items.map((x, i) => [x.item, i]));
-    const pending = inner.templates.map((t, i) => ({
-      t,
-      at: place.get(templates[i]?.of.data as ItemData) ?? 0,
-    }));
+    const pending = templateUses.sort((a, b) => a.at - b.at);
     for (const r of records) {
       const at = r.origin ? (place.get(r.origin) ?? 0) : 0;
       while ((pending[0]?.at ?? Infinity) < at) transactionUses(pending.shift()?.t as Transaction);

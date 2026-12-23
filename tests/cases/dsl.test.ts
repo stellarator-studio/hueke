@@ -950,12 +950,6 @@ describe("properties that may repeat", () => {
   it.each([
     ["share on a transaction", '2026-10-12 %x "x"\n    share @NAT 1\n    share @AMY 2\n'],
     [
-      "from, every and override on an installment",
-      'installment %phone "Phone"\n    from 2026-01-05\n    every 1 month\n' +
-        "    from 2026-07-05\n    every 1 month\n    override 2026-02 date 2026-02-08\n" +
-        "    override 2026-03 date 2026-03-08\n",
-    ],
-    [
       "active, cap and minimum on a rule",
       "rule %dining\n    active 2026-01..2026-06\n    cap 300 NTD per month\n" +
         "    cap 1000 NTD per year\n    minimum 10 NTD per posting\n    minimum 100 NTD per month\n" +
@@ -969,6 +963,26 @@ describe("properties that may repeat", () => {
     ],
   ])("accepts %s, as reserved syntax", (_, text) => {
     expect(codes(ledger(text))).toEqual(["syntax.unsupported"]);
+  });
+  it("accepts from, every, override and skip on an installment", () => {
+    const h = ledger(
+      'installment %phone "Phone"\n    principal 12000 NTD\n    count 12\n    method zero-rate\n' +
+        "    from 2026-01-05\n    every 1 month\n    from 2026-07-08\n    every 1 month\n" +
+        "    skip 2026-05\n    skip n6\n    override 2026-02 date 2026-02-08\n" +
+        "    override 2026-03 date 2026-03-08\n    Liabilities:Installments  amount\n    Assets:Cash\n",
+    );
+    expect(codes(h)).toEqual([]);
+    const [plan] = h.installments;
+    expect(plan?.cycle?.segments).toMatchObject([{ from: "2026-01-05" }, { from: "2026-07-08" }]);
+    expect(plan?.periods.filter((p) => p.skipped).map((p) => p.label)).toEqual([
+      "2026-05",
+      "2026-06",
+    ]);
+    expect(plan?.periods.filter((p) => p.date !== undefined).map((p) => p.date)).toEqual([
+      "2026-02-08",
+      "2026-03-08",
+    ]);
+    expect(plan?.periods[6]?.nominal).toBe("2026-07-08");
   });
   it("accepts from, every, override and skip on a schedule", () => {
     const h = ledger(

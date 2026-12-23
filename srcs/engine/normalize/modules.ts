@@ -41,7 +41,7 @@ export interface Modules {
   readonly standalone?: DeclarationData;
   /** The anchors of the billing cycles the root declares; a period may follow them. */
   readonly billing: ReadonlySet<string>;
-  /** The anchors of the schedules the root declares; a period may follow them too. */
+  /** The anchors of the schedules and installment plans the root declares; a period may follow them too. */
   readonly schedules: ReadonlySet<string>;
 }
 
@@ -114,11 +114,11 @@ export function collectModules(
         );
         continue;
       }
-      if (item.kind === "schedule" && path !== root) {
+      if ((item.kind === "schedule" || item.kind === "installment") && path !== root) {
         out.push(
           diagnostic(
             "module.ignored-declaration",
-            `schedule ${item.anchor?.name ?? ""} is ignored: only the root module's declarations take effect`,
+            `${item.kind} ${item.anchor?.name ?? ""} is ignored: only the root module's declarations take effect`,
             path,
             item.span,
           ),
