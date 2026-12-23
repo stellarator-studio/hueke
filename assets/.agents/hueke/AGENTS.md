@@ -29,6 +29,8 @@ hueke <command> [arguments] --file <root file> [--root <dir>] [options]
 | `reconcile <account> --at <day>` | Opening, postings, closing and the uncleared postings of one account; `--balance` adds a running balance; on a card with a billing cycle, one view per statement |
 | `obligations [account…]` | What others owe the user and what the user owes: original, repaid, remaining |
 | `periods <anchor> --at <day>` | A card's statements: closing and due dates, amount, paid, remaining, overdue |
+| `trades <commodity> [account…] --in <commodity>` | Purchases and sales of a stock or currency: price, cost, realized gain, average cost |
+| `holdings [commodity] [account…] --in <commodity> --at <day>` | What is held, with its cost; `--value ledger` adds value and unrealized gain at the ledger's prices, `--price AAPL=175` at a given one |
 | `group '#scope:anchor'` or `group '^anchor'` | A record and every record tagged with its anchor |
 
 Filters for `balance`, `query` and `register`, combined with AND:
@@ -55,6 +57,8 @@ hueke obligations --file main.hueke --name                                      
 hueke reconcile Bank:Checking --file main.hueke --at 2026-10-31 --balance
 hueke periods card --file main.hueke --at 2026-11-12                                      # card statements
 ```
+
+For `trades` and `holdings`, `--in` is the commodity costs and gains are shown in. Costs written in another one are unknown there unless `--convert-costs` is given; a `valuation.*` warning on standard error says which figure is missing and why. Their tables round long figures, such as an average cost; `--format csv` gives them exactly.
 
 Amounts are exact decimals. Do not add them up in your head or with floating-point code: ask `hueke` for the total (`balance` with filters), or write the sum as an expression in the ledger, such as `(1200 + 380) NTD`.
 

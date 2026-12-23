@@ -27,7 +27,7 @@ An **amount** is an exact decimal value in one commodity (see [commodities.md](c
 Status: `implemented`
 
 - Amounts are added only to amounts of the same commodity. Totals with several commodities are kept as one amount per commodity, sorted by code.
-- Rounding happens only for display, never in computation.
+- Rounding happens only for display, never in computation, except for the costs that valuation works out (see [valuation.md](valuation.md), "Cost and gains").
 - How a number and its commodity are written together is described in [../dsl/records.md](../dsl/records.md), "Amounts".
 
 ### Numbers as written

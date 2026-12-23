@@ -13,10 +13,10 @@
 | Price at a point | `implemented` |
 | Converting amounts | `implemented` |
 | Writing a price record | `implemented` |
-| Value sources | `specified` |
-| Cost and gains | `specified` |
-| `trades` | `specified` |
-| `holdings` | `specified` |
+| Value sources | `implemented` |
+| Cost and gains | `implemented` |
+| `trades` | `implemented` |
+| `holdings` | `implemented` |
 
 ## Concepts
 
@@ -29,10 +29,10 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `transaction`, `posting` | The IDs of the transaction and of the posting on the held commodity. |
 | `effective` | The posting's effective time. |
 | `quantity` | The change in the held commodity: positive for a purchase, negative for a sale. |
-| `unitPrice`, `total` | The price per unit and in total; absent when the posting has no price in the quote commodity. |
+| `unitPrice`, `total` | The price per unit and in total; absent when the posting has no price in the quote commodity, and none that `convertCosts` converts to it. |
 | `cost` | The cost of what was bought, or of the part sold; absent when it cannot be known. |
-| `realized` | For a sale only (see "Cost and gains"). |
-| `averageCost` | The average cost per unit after this row; absent when it cannot be known. |
+| `realized` | For a sale only; absent when it cannot be known (see "Cost and gains"). |
+| `averageCost` | The average cost per unit after this row; absent when it cannot be known, or when nothing is held any more. |
 
 **Holding** (one row of `holdings`)
 
@@ -41,7 +41,7 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `commodity`, `quote` | The held commodity and the quote commodity. |
 | `at` | The point. |
 | `quantity` | The quantity held at `at`. |
-| `cost`, `averageCost` | The cost of what is held, and per unit; absent when it cannot be known. |
+| `cost`, `averageCost` | The cost of what is held, and per unit; absent when it cannot be known. When nothing is held, `cost` is zero and `averageCost` is absent. |
 | `unitPrice`, `value` | The price per unit and the value of the quantity; absent without valuation or without a price. |
 | `unrealized` | `value − cost`; absent when either is. |
 | `valueSource` | Where the value came from: `ledger`, `override`, `fallback` or `cost` (see "Value sources"); absent without valuation or without a value. |
@@ -124,7 +124,7 @@ Paths:
 - Without a direct price, the price goes through other commodities, such as AAPL to USD to NTD, along the path with the fewest steps. Among paths of the same length, the one whose commodity codes sort first, step by step, is used. Each step is the latest price of its pair at the point.
 - The price along a path is exact: each step's unit price is multiplied as a fraction (see [values.md](values.md), "Arithmetic").
 - When no path exists, even with the price tables (see "Price tables"), X is not valued.
-- A view that returns diagnostics with its result, `holdings`, then returns `valuation.missing-price`. [specified]
+- A view that returns diagnostics with its result, `holdings`, then returns `valuation.missing-price`.
 
 ### Price tables
 
@@ -182,7 +182,7 @@ Status: `implemented`
 
 ### Value sources
 
-Status: `specified`
+Status: `implemented`
 
 `holdings` values nothing unless asked: by default it gives quantity and cost only, and never `valuation.missing-price`. When asked, the value comes from one source:
 
@@ -196,31 +196,35 @@ Status: `specified`
 
 ### Cost and gains
 
-Status: `specified`
+Status: `implemented`
 
-Cost and gains are computed for one held commodity X and one quote Q, over the accounts given, taken together as one holding with one average cost.
+Cost and gains are computed for one held commodity X and one quote Q, over the accounts given, taken together as one holding with one average cost. Without accounts, they are the accounts of type `asset` (see [accounts.md](accounts.md)): over every account of the ledger, what an expense receives would offset what the asset account paid, and nothing would ever leave.
 
-- The postings in X on those accounts, sub-accounts included, are taken in the order of postings in [query.md](query.md), "Ordering", on the effective axis. Only `occurred` postings count. Within one transaction, moves between the given accounts offset each other: they change neither the quantity nor the cost, and give no row.
+- The postings in X on those accounts, sub-accounts included, are taken in the order of postings in [query.md](query.md), "Ordering", on the effective axis. Only `occurred` postings count, and a posting of quantity zero does not.
+- **Moves.** Within one transaction, postings without a price that increase X and those that decrease it are moves between the given accounts, and offset each other, whenever each takes effect: they change neither the quantity nor the cost, and give no row. When one side is larger, only what is left of it counts; the postings written first are offset first, and a posting offset in part counts with the matching proportion of its cost. A posting with a price is a trade, and is never offset.
 - **Purchase** (X increases): the cost is the posting's weight in Q: its cost when written, otherwise its price. Fees in the same transaction are not included; to include them, write the cost.
-- **Sale** (X decreases): the cost of the part sold is the posting's cost when written, otherwise the average cost times the quantity. `realized` is the price, the amount sold for, minus that cost. A sale without a price is sold at cost: `realized` is zero.
+- **Sale** (X decreases): the cost of the part sold is the posting's cost when written, otherwise the average cost times the quantity. `realized` is the price, the amount sold for, minus that cost. A sale without a price, such as yen spent on lunch, is sold at cost: `realized` is zero.
 - **Average cost** is the total cost held over the quantity held. A purchase adds its cost; a sale removes the cost of the part sold. When the quantity returns to zero, the average starts over.
-- **Costs in other commodities.** A posting whose weight is not in Q, or that has neither price nor cost, such as an opening balance moved in from another account, adds its quantity but no cost; `cost` and `averageCost` are then unknown from that point until the quantity returns to zero, and `valuation.incomplete-cost` is returned with the result. With the option `convertCosts`, a weight in another commodity is converted to Q at the price of the posting's own time, as in "Prices from the ledger"; when that fails, the same warning.
-- **Negative quantities** (short positions) are not covered: while the quantity is below zero, no cost or gain is computed, and `valuation.negative-position` is returned with the result. A posting that takes the quantity from below zero to above it is split at zero: the part up to zero closes the negative stretch; the part above zero is a new purchase, with the matching proportion of the posting's cost.
+- **Rounding.** The cost of what is bought or sold, and an amount `convertCosts` converts, is rounded to 12 decimal places, half away from zero, when it has more. Otherwise each sale at the average cost would add digits to the exact fraction of every later one. What a sale removes is what its row says, so no cost is lost or made. The figures worked out from these, such as `averageCost`, are exact.
+- **Costs in other commodities.** A purchase whose weight is not in Q, or that has neither price nor cost, such as an opening balance moved in from another account, adds its quantity but no cost; the cost held and `averageCost` are then unknown from that point until the quantity returns to zero. So they are after a sale whose written cost is not in Q. A sale whose price is not in Q has no `realized`, but the cost held stays known. With the option `convertCosts`, a price or cost in another commodity is converted to Q at the price at the end of the posting's own day, as in "Prices from the ledger", and a purchase with neither, such as dollars received for shares sold, costs what its quantity is worth in Q at that price; what cannot be converted counts as not in Q.
+- **Negative quantities** (short positions) are not covered: a posting that leads to a quantity below zero, or from below zero to zero, has no cost or gain, and no cost is held while the quantity is below zero. A posting that takes the quantity from below zero to above it is split at zero: the part up to zero closes the negative stretch; the part above zero is a new purchase, with the matching proportion of the posting's cost, which is the row's `cost`.
+- **Warnings.** A result that leaves out a cost or a gain returns why, at most once per code and commodity, naming the first posting responsible: `valuation.incomplete-cost` when it cannot be known in Q, `valuation.negative-position` when the quantity is below zero. `trades` looks at the rows it lists, `holdings` at what is held at the point.
 - Balancing does not change: a sale without a written cost still balances at its price. A gain is recorded in the ledger only when the user writes it.
 
 ### `trades`
 
-Status: `specified`
+Status: `implemented`
 
 - It lists one row per posting that changes the quantity in "Cost and gains", in that order, whether or not it involves Q.
 - A range limits which rows are listed; the average cost is still computed from the beginning of the ledger.
 
 ### `holdings`
 
-Status: `specified`
+Status: `implemented`
 
 - It gives the holding of X at the end of `at` (see [time.md](time.md), "Points and periods"), on the given accounts, sub-accounts included.
 - Without X, it gives one row for each commodity other than Q that the accounts hold in a quantity other than zero at `at`, sorted by commodity code. Each row is computed as if it had been asked for alone.
+- With X, it gives one row even when nothing is held.
 - With a value source, each row adds `unitPrice`, `value`, `unrealized` and `valueSource`, as in "Value sources". `valueSource` is the source the value actually came from.
 
 ## API
@@ -229,8 +233,8 @@ Status: `specified`
 - `priceAt(ledger, { commodity, quote, at, override, fallback })` returns the price quote, or nothing when no path exists (see "Price at a point"). `commodity`, `quote` and `at` are required; `override` and `fallback` are price tables. It throws as `prices` does, and when a table is a misuse (see "Price tables").
 - `convert(ledger, { amounts, quote, at, override, fallback })` returns the conversion (see "Converting amounts"). `amounts`, `quote` and `at` are required. It throws as `priceAt` does.
 - `addPrice(ledger, { source, at, commodity, quote, unitPrice, meta })` returns the text patch that adds the price record (see "Writing a price record"). `meta` is an optional list of `[key, value]` pairs. It throws before initialization, when `source` is not one of the ledger's modules or was never loaded, and on anything refused.
-- `trades(ledger, { commodity, quote, accounts, range, convertCosts, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every account; `range` is a time or an interval, read as `within` is; `convertCosts` defaults to false. It throws before initialization, without `commodity` or `quote`, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
-- `holdings(ledger, { commodity, quote, accounts, at, convertCosts, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued. It throws as `trades` does.
+- `trades(ledger, { commodity, quote, accounts, range, convertCosts, fallback })` returns `rows`, the trade rows, and `diagnostics`, the `valuation.*` warnings of this result. `commodity` and `quote` are required; `accounts` defaults to every asset account, as an empty list does; `range` is a time or an interval, read as `within` is; `convertCosts` defaults to false. It throws before initialization, without `commodity` or `quote`, when the two are the same, when a time is rejected (see [time.md](time.md), "Times given to the API"), and when a table is a misuse.
+- `holdings(ledger, { commodity, quote, accounts, at, convertCosts, value, override, fallback })` returns `holdings`, the holding rows, and `diagnostics`. `quote` and `at` are required; `commodity` is optional; `value` is `"ledger"` or `"cost"`, and without it nothing is valued, whatever tables are given. It throws as `trades` does, and without `at`.
 - The ledger's price records are its `prices` (see [ledger.md](ledger.md), "Concepts").
 - The `valuation.*` warnings are never returned by `check` (see [diagnostics.md](diagnostics.md), "Codes returned with results").
 
@@ -260,11 +264,20 @@ Status: `specified`
 | `trades(ledger, { commodity: "AAPL", quote: "USD", accounts: ["Assets:Broker"] })` | Three rows: +10, unit price 150, total 1500, cost 1500, average 150; +10, unit price 170, total 1700, cost 1700, average 160; −5, unit price 180, total 900, cost 800, realized 100, average 160 |
 | `holdings(ledger, { commodity: "AAPL", quote: "USD", accounts: ["Assets:Broker"], at: "2026-10-12" })` | Quantity 15, cost 2400, average cost 160; no value |
 | The same with `value: "ledger"` | Unit price 180, value 2700, unrealized 300, `valueSource` `ledger` |
-| The same with `override: [{ commodity: "AAPL", quote: "USD", unitPrice: "175" }]` | Unit price 175, value 2625, unrealized 225, `valueSource` `override` |
+| The same with `value: "ledger"` and `override: [{ commodity: "AAPL", quote: "USD", unitPrice: "175" }]` | Unit price 175, value 2625, unrealized 225, `valueSource` `override` |
 | The same with `value: "cost"` | Value 2400, unrealized 0 |
 | `holdings(ledger, { commodity: "AAPL", quote: "NTD", accounts: ["Assets:Broker"], at: "2026-10-12", value: "ledger" })` | Cost and average cost absent, with `valuation.incomplete-cost`: the costs are in USD. The value goes AAPL → USD → NTD: 15 × 180 × 32 = 86400 NTD |
 | The same with `convertCosts: true` | Each cost converted at the USD price of its own time. No price of USD in NTD exists before 2026-10-12, so `valuation.incomplete-cost` remains |
 | `holdings(ledger, { quote: "USD", accounts: ["Bank:USD"], at: "2026-10-12" })` | No rows: `Bank:USD` holds only USD |
+
+**Moves, spending and short positions**, asked about AAPL in USD, or JPY in NTD, without accounts
+
+| Transactions, in order | Result |
+| --- | --- |
+| Buy 10 AAPL at 150 USD in `Assets:Broker`; move them to `Assets:Other` | One row; 10 held at 1500 USD |
+| Buy 10 AAPL at 150 USD; move them, `Assets:Broker -10 AAPL`, `Assets:Other 9 AAPL`, `Expenses:Fees 1 AAPL` | A second row, −1 from the posting on `Assets:Broker`, cost 150, realized 0; 9 held at 1350 USD |
+| Buy 5000 JPY for 1000 NTD; spend 500 JPY on `Expenses:Food` | A second row, −500, cost 100 NTD, realized 0; 4500 held at 900 NTD |
+| Buy 5 AAPL at 150 USD; sell 8 at 180; buy 10 at 170 | The sale has no cost, realized or average, with `valuation.negative-position`; the last row has cost 1190, for the 7 above zero, and average 170 |
 
 **A price written on the other side, and two prices at once**
 

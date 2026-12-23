@@ -9,16 +9,11 @@ import { checkCommand, problems } from "./commands/check.js";
 import { groupCommand } from "./commands/group.js";
 import { obligationsCommand } from "./commands/obligations.js";
 import { periodsCommand } from "./commands/periods.js";
-import {
-  COMMON,
-  OPTIONS,
-  unknownAccounts,
-  type Command,
-  type Options,
-} from "./commands/command.js";
+import { COMMON, OPTIONS, unknownNames, type Command, type Options } from "./commands/command.js";
 import { queryCommand } from "./commands/query.js";
 import { reconcileCommand } from "./commands/reconcile.js";
 import { registerCommand } from "./commands/register.js";
+import { holdingsCommand, tradesCommand } from "./commands/holdings.js";
 import { UsageError, type CliIO } from "./io.js";
 import type { Format } from "./output.js";
 
@@ -31,6 +26,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   obligations: obligationsCommand,
   periods: periodsCommand,
   group: groupCommand,
+  trades: tradesCommand,
+  holdings: holdingsCommand,
 };
 
 const FORMATS: readonly Format[] = ["table", "csv"];
@@ -49,6 +46,10 @@ Commands:
                               the periods of a cycle, with each statement's status
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
+  trades <commodity> [account...] --in <commodity>
+                              each purchase and sale, with its cost and realized gain
+  holdings [commodity] [account...] --in <commodity> --at <time>
+                              what is held, with its cost, value and unrealized gain
 
 Run "hueke <command> --help" for its options, or "hueke --version" for the version.
 See https://github.com/stellarator-studio/hueke/blob/main/docs/cli.md.
@@ -67,7 +68,8 @@ export function run(args: readonly string[], io: CliIO): number {
     const written = new Set<string>();
     for (const t of tokens)
       if (t.kind === "option") {
-        if (written.has(t.name)) throw new UsageError(`--${t.name} is written twice`);
+        if (written.has(t.name) && !("multiple" in OPTIONS[t.name]))
+          throw new UsageError(`--${t.name} is written twice`);
         written.add(t.name);
       }
     const [name, ...rest] = positionals;
@@ -96,20 +98,23 @@ export function run(args: readonly string[], io: CliIO): number {
     const options: Options = { ...values, format };
     if (name === "check") return command.run(hueke, rest, options, io);
     // The other commands still run; once a result is printed, the problems go to standard error.
-    const unknown = (command.accounts ? unknownAccounts(hueke, rest, command.accounts) : [])
-      .map((a) => `hueke: no account "${a}"\n`)
-      .join("");
+    const unknown = unknownNames(command, hueke, rest);
     let out = "";
+    let warnings = "";
     let status: number;
     try {
-      status = command.run(hueke, rest, options, { ...io, stdout: (text) => (out += text) });
+      status = command.run(hueke, rest, options, {
+        ...io,
+        stdout: (text) => (out += text),
+        stderr: (text) => (warnings += text),
+      });
     } catch (e) {
       // A mistyped account may be what the error is about.
       if (unknown) io.stderr(unknown);
       throw e;
     }
     io.stdout(out);
-    const text = unknown + problems(hueke);
+    const text = unknown + warnings + problems(hueke);
     if (text) io.stderr(text);
     return status;
   } catch (e) {

@@ -41,6 +41,10 @@ export const OPTIONS = {
   balance: { type: "boolean" },
   statement: { type: "string" },
   overdue: { type: "boolean" },
+  in: { type: "string" },
+  value: { type: "string" },
+  price: { type: "string", multiple: true },
+  "convert-costs": { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean" },
 } as const;
@@ -52,7 +56,9 @@ export const COMMON: ReadonlySet<string> = new Set(COMMON_OPTIONS);
 type Values = {
   readonly [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean"
     ? boolean
-    : string;
+    : (typeof OPTIONS)[K] extends { readonly multiple: true }
+      ? string[]
+      : string;
 };
 
 /** What a command reads: the format, and the options of its own that are written. */
@@ -60,11 +66,19 @@ export interface Options extends Omit<Values, (typeof COMMON_OPTIONS)[number]> {
   readonly format: Format;
 }
 
+/** The arguments of `trades` and `holdings` (docs/cli.md, "`trades` and `holdings`"). */
+export interface HeldArguments {
+  readonly commodity?: Id;
+  readonly accounts: readonly Id[];
+}
+
 export interface Command {
   readonly usage: string;
   readonly options: readonly string[]; // besides the common ones
   /** Set when the arguments are accounts: read as a query's filter, or as account IDs only. */
   readonly accounts?: "filter" | "ids";
+  /** Set when only some arguments are accounts: the commodity asked about, and the accounts. */
+  held?(hueke: Hueke, args: readonly string[]): HeldArguments;
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number;
 }
 
@@ -142,11 +156,7 @@ function statusOf(text: string): Status {
  * The account arguments that name no account of the ledger, each once (docs/cli.md, "Commands").
  * A filter also takes the merged income and expense root and its accounts.
  */
-export function unknownAccounts(
-  hueke: Hueke,
-  args: readonly string[],
-  kind: "filter" | "ids",
-): string[] {
+function unknownAccounts(hueke: Hueke, args: readonly string[], kind: "filter" | "ids"): string[] {
   const names = new Set(hueke.accounts.map((a) => a.id));
   const known = new Set(hueke.roots.map((r) => r.name));
   const merged = hueke.settings.incomeExpenseRoot;
@@ -160,6 +170,25 @@ export function unknownAccounts(
   return [...new Set(args)].filter(
     (arg) => !known.has(arg) && ![...names].some((name) => inAccount(name, arg)),
   );
+}
+
+/**
+ * The names among a command's arguments that the ledger does not have, as lines for standard error
+ * (docs/cli.md, "Commands" and "`trades` and `holdings`").
+ */
+export function unknownNames(command: Command, hueke: Hueke, args: readonly string[]): string {
+  const held = command.held?.(hueke, args);
+  const commodity = held?.commodity;
+  const unused = commodity !== undefined && !hueke.commodities.some((c) => c.id === commodity);
+  const accounts = held
+    ? unknownAccounts(hueke, held.accounts, "ids")
+    : command.accounts
+      ? unknownAccounts(hueke, args, command.accounts)
+      : [];
+  return [
+    ...(unused ? [`hueke: no commodity "${commodity}"\n`] : []),
+    ...accounts.map((a) => `hueke: no account "${a}"\n`),
+  ].join("");
 }
 
 export function noArguments(name: string, args: readonly string[]): void {

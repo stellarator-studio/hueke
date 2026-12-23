@@ -94,6 +94,9 @@ const SEVERITY = {
   "shared.multiple-replacement": "error",
   "path.invalid": "error",
   "path.outside-root": "error",
+  "valuation.missing-price": "warning",
+  "valuation.incomplete-cost": "warning",
+  "valuation.negative-position": "warning",
   "syntax.unsupported": "error",
 } as const satisfies Record<string, Diagnostic["severity"]>;
 

@@ -8,7 +8,6 @@ import { compareTime, matches, timeInput } from "../data/time/time.js";
 import {
   abs,
   add,
-  compareValues,
   decimal,
   div,
   isZero,
@@ -19,6 +18,7 @@ import {
 } from "../data/values/decimal.js";
 import { initialized, sourceOrder, type Hueke } from "../engine/hueke.js";
 import type { TimeInput } from "../engine/query/query.js";
+import { tableOf } from "./price-table.js";
 
 /** One entry of a price table: one unit of `commodity` is worth `unitPrice` of `quote`. */
 export interface PriceEntry {
@@ -161,6 +161,59 @@ function compareRanks(a: readonly number[], b: readonly number[]): number {
   return 0;
 }
 
+/**
+ * The observations of one pair, in either direction, by the local date they end on. `latest[i]` is
+ * the one that comes last in the order of `observations` among those up to `days[i]`: local dates
+ * and that order differ between time zones.
+ */
+interface PairHistory {
+  readonly days: readonly string[];
+  readonly latest: readonly Observation[];
+}
+
+const keptPairs = new WeakMap<Hueke, readonly PairHistory[]>();
+
+function pairHistories(ledger: Hueke): readonly PairHistory[] {
+  const found = keptPairs.get(ledger);
+  if (found) return found;
+  const pairs = new Map<string, { o: Observation; order: number }[]>();
+  observations(ledger).forEach((o, order) => {
+    const key = o.a < o.b ? `${o.a} ${o.b}` : `${o.b} ${o.a}`;
+    const list = pairs.get(key);
+    if (list) list.push({ o, order });
+    else pairs.set(key, [{ o, order }]);
+  });
+  const histories = [...pairs.values()].map((list) => {
+    const days: string[] = [];
+    const latest: Observation[] = [];
+    let last: { o: Observation; order: number } | undefined;
+    const day = (x: { o: Observation }): string => x.o.row.effective.localEnd;
+    for (const x of list.sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0))) {
+      if (!last || x.order > last.order) last = x;
+      if (days.at(-1) === day(x)) latest[latest.length - 1] = last.o;
+      else {
+        days.push(day(x));
+        latest.push(last.o);
+      }
+    }
+    return { days, latest };
+  });
+  if (initialized(ledger)) keptPairs.set(ledger, histories);
+  return histories;
+}
+
+/** A pair's latest observation at the end of a point, as `until` reads it. */
+function latest(pair: PairHistory, at: TimeValue): Observation | undefined {
+  let low = 0;
+  let high = pair.days.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((pair.days[middle] ?? "") <= at.localEnd) low = middle + 1;
+    else high = middle;
+  }
+  return pair.latest[low - 1];
+}
+
 /** An observation read as `commodity` in the other commodity; turned around, not as written. */
 function oriented(o: Observation, commodity: Id): { quote: Id; price: Rational; written: boolean } {
   return o.a === commodity
@@ -223,24 +276,6 @@ function setPair(
 
 const hasPair = (edges: Edges, a: Id, b: Id): boolean => edges.get(a)?.has(b) === true;
 
-/** The entries of a price table, checked (docs/core/valuation.md, "Price tables"). */
-function tableOf(
-  name: string,
-  table: readonly PriceEntry[] | undefined,
-): { a: Id; b: Id; price: Rational }[] {
-  const pairs = new Set<string>();
-  return (table ?? []).map((e) => {
-    if (e.commodity === e.quote) throw new Error(`${name}: ${e.commodity} is priced in itself`);
-    if (compareValues(e.unitPrice, "0") <= 0)
-      throw new Error(`${name}: the price of ${e.commodity} must be positive`);
-    const pair = [e.commodity, e.quote].sort(compareText).join(" ");
-    if (pairs.has(pair))
-      throw new Error(`${name}: ${e.commodity} and ${e.quote} have more than one entry`);
-    pairs.add(pair);
-    return { a: e.commodity, b: e.quote, price: rational(e.unitPrice) };
-  });
-}
-
 /**
  * The path with the fewest steps from `from` to `to`; among paths of one length, the one whose
  * commodity codes sort first, step by step. Breadth first, each commodity's neighbors in code
@@ -284,10 +319,12 @@ export function priceAt(ledger: Hueke, options: PriceAtOptions): PriceQuote | un
   if (commodity === quote)
     return { commodity, quote, at, unitPrice: "1", basis: "ledger", steps: [] };
 
-  // The latest price of each pair at the point; later observations replace earlier ones.
+  // The latest price of each pair at the point.
   const edges: Edges = new Map();
-  for (const o of observations(ledger))
-    if (matches(o.row.effective, "until", at)) setPair(edges, o.a, o.b, o.price, o.written, o.row);
+  for (const pair of pairHistories(ledger)) {
+    const o = latest(pair, at);
+    if (o) setPair(edges, o.a, o.b, o.price, o.written, o.row);
+  }
   for (const e of override) setPair(edges, e.a, e.b, e.price, true, { basis: "override" });
   let steps = shortestPath(edges, commodity, quote);
   if (!steps && fallback.length > 0) {

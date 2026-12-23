@@ -258,6 +258,71 @@ describe("priceAt", () => {
     expect(at("2026-10-20")?.unitPrice).toBe("32.2");
     expect(at("2026-10")?.unitPrice).toBe("32.3");
   });
+  it("agrees with the last row of prices on every day", () => {
+    const cases: Record<string, [string, readonly (string | undefined)[]]> = {
+      // Each list is the price on 2026-10-14, 15, 16, 17 and 18.
+      "on and between days": [
+        "2026-10-15 price USD 31 NTD\n2026-10-17 price USD 32 NTD\n",
+        [undefined, "31", "31", "32", "32"],
+      ],
+      "several on one day, not in order": [
+        "2026-10-15T18:00 price USD 33 NTD\n2026-10-15T09:00 price USD 31 NTD\n" +
+          "2026-10-15T12:00 price USD 32 NTD\n",
+        [undefined, "33", "33", "33", "33"],
+      ],
+      "a pair written in both directions": [
+        "2026-10-15 price USD 32 NTD\n2026-10-16 price NTD 0.04 USD\n2026-10-18 price USD 33 NTD\n",
+        [undefined, "32", "25", "25", "33"],
+      ],
+      "a record against postings on one day": [
+        `2026-10-15 price USD 32.5 NTD
+
+2026-10-15T09:00 * "Early"
+    Bank:USD         100 USD @ 31 NTD
+    Bank:Checking  -3100 NTD
+
+2026-10-15 * "Exchange"
+    Bank:USD         100 USD @ 32 NTD
+    Bank:Checking  -3200 NTD
+
+2026-10-17T10:00 price USD 34 NTD
+
+2026-10-17T11:00 * "After the record"
+    Bank:USD         100 USD @ 35 NTD
+    Bank:Checking  -3500 NTD
+`,
+        [undefined, "32.5", "32.5", "35", "35"],
+      ],
+      // New York's 15th at 23:00 comes after Tokyo's 16th at 08:00.
+      "local dates and moments in opposite orders": [
+        "2026-10-15T23:00[America/New_York] price USD 31 NTD\n" +
+          "2026-10-16T08:00[Asia/Tokyo] price USD 32 NTD\n" +
+          "2026-10-17T08:00[Asia/Tokyo] price USD 33 NTD\n",
+        [undefined, "31", "31", "33", "33"],
+      ],
+    };
+    const days = ["2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18"];
+    for (const [name, [text, expected]] of Object.entries(cases)) {
+      const h = ledger(text);
+      expect(codes(h), name).toEqual([]);
+      const found = days.map((at) => priceAt(h, { commodity: "USD", quote: "NTD", at })?.unitPrice);
+      expect(found, name).toEqual(expected);
+      const last = days.map(
+        (day) =>
+          prices(h, { commodity: "USD", quote: "NTD", range: `2026-01-01..${day}` }).at(-1)
+            ?.unitPrice,
+      );
+      expect(found, name).toEqual(last);
+    }
+  });
+  it("keeps the prices of each pair apart", () => {
+    const h = ledger(
+      "2026-10-15 price USD 32 NTD\n2026-10-16 price USD 150 JPY\n2026-10-17 price JPY 0.2 NTD\n",
+    );
+    const at = (commodity: string, quote: string) =>
+      priceAt(h, { commodity, quote, at: "2026-10-18" })?.unitPrice;
+    expect([at("USD", "NTD"), at("USD", "JPY"), at("JPY", "NTD")]).toEqual(["32", "150", "0.2"]);
+  });
   it("gives the step's price row", () => {
     const q = priceAt(ledger(EXAMPLE), { commodity: "USD", quote: "NTD", at: "2026-10-16" });
     expect(q?.basis).toBe("ledger");

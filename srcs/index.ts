@@ -65,6 +65,8 @@ export {
 export { pairedPostings } from "./engine/query/pairs.js";
 export type * from "./finance/valuation.js";
 export { convert, priceAt, prices } from "./finance/valuation.js";
+export type * from "./finance/holdings.js";
+export { holdings, trades } from "./finance/holdings.js";
 export {
   obligationPlace,
   obligations,

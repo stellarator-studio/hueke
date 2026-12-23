@@ -9,7 +9,7 @@ A **diagnostic** reports one problem in a ledger. Every problem is a diagnostic 
 | Diagnostics and severities | `implemented` |
 | Codes | Per code, in the table below |
 | Codes used only by the API | `implemented` |
-| Codes returned with results | `specified` |
+| Codes returned with results | `implemented` |
 | Unsupported syntax | `implemented` |
 
 ## Concepts
@@ -166,14 +166,14 @@ Some API calls reject what they are given by throwing an error whose message nam
 
 ### Codes returned with results
 
-Status: `specified`
+Status: `implemented`
 
 Some views return diagnostics with their result, about that result only. They depend on what was asked, so `check` never returns them.
 
 | Code | Severity | When | Result |
 | --- | --- | --- | --- |
 | `valuation.missing-price` | warning | No price path leads from a commodity to the quote (see [valuation.md](valuation.md), "Prices from the ledger") | That commodity is not valued |
-| `valuation.incomplete-cost` | warning | A posting's cost is not in the quote, or cannot be known, and is not converted (see [valuation.md](valuation.md), "Cost and gains") | Cost and average cost are absent until the quantity returns to zero |
+| `valuation.incomplete-cost` | warning | A posting's price or cost is not in the quote and is not converted, or a purchase has neither (see [valuation.md](valuation.md), "Cost and gains") | For a purchase, or a sale's written cost, the cost held and average cost are absent until the quantity returns to zero; for a sale's price, only its realized gain is absent |
 | `valuation.negative-position` | warning | The quantity held is below zero (see [valuation.md](valuation.md), "Cost and gains") | No cost or gain while it is |
 
 ### Unsupported syntax

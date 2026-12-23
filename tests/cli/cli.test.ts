@@ -2,6 +2,7 @@
 import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { writer } from "../../srcs/cli/io.js";
+import { roundedText } from "../../srcs/cli/output.js";
 import { run } from "../../srcs/cli/run.js";
 
 const MAIN = `option timezone Asia/Taipei
@@ -1620,5 +1621,409 @@ describe("unknown accounts", () => {
     const r = hueke("reconcile Bank:Cheking --at 2026-10-25 --overdue --file main.hueke");
     expect(r).toMatchObject({ status: 2, stdout: "" });
     expect(r.stderr).toMatch(/^hueke: no account "Bank:Cheking"\nhueke: .*no billing cycle/);
+  });
+});
+
+const HELD = `${MAIN}
+commodity USD
+    precision 2
+commodity AAPL
+    precision 0
+
+2026-10-01 * %buy "Buy"
+    Assets:Broker    10 AAPL @ 150 USD
+    Bank:USD       -1500 USD
+
+2026-10-10 * %sell "Sell"
+    Assets:Broker    -5 AAPL @ 180 USD
+    Bank:USD         900 USD
+
+2026-10-28 * "Rent"
+    ;; memo: October rent
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+`;
+const withHeld = (extra = "") => ({ "/ledger/main.hueke": `${HELD}${extra}` });
+const onHeld = (args: string, extra = ""): Result =>
+  hueke(`${args} --file main.hueke`, withHeld(extra));
+
+const HOLDINGS_CSV =
+  "commodity,quantity,cost,average_cost,unit_price,value,unrealized,value_source,quote\n";
+const TRADES_CSV =
+  "date,transaction,posting,quantity,commodity,unit_price,total,cost,realized,average_cost,quote\n";
+
+describe("trades", () => {
+  it("lists the example in CSV", () => {
+    expect(onHeld("trades AAPL Assets:Broker --in USD --format csv")).toEqual({
+      status: 0,
+      stdout:
+        `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,150,1500,1500,,150,USD\n` +
+        "2026-10-10,sell,sell.1,-5,AAPL,180,900,750,150,150,USD\n",
+      stderr: "",
+    });
+  });
+  it("lists the example as a table under headings", () => {
+    expect(onHeld("trades AAPL Assets:Broker --in USD")).toEqual({
+      status: 0,
+      stdout: `date        transaction  posting  quantity  unit price         total          cost    realized  average cost
+2026-10-01  buy          buy.1     10 AAPL  150.00 USD  1,500.00 USD  1,500.00 USD                150.00 USD
+2026-10-10  sell         sell.1    -5 AAPL  180.00 USD    900.00 USD    750.00 USD  150.00 USD    150.00 USD
+`,
+      stderr: "",
+    });
+  });
+  it("reads every asset account without accounts", () => {
+    expect(onHeld("trades AAPL --in USD")).toEqual(onHeld("trades AAPL Assets:Broker --in USD"));
+  });
+  it("--period limits the rows, not the average cost", () => {
+    expect(onHeld("trades AAPL --in USD --period 2026-10-10 --format csv").stdout).toBe(
+      `${TRADES_CSV}2026-10-10,sell,sell.1,-5,AAPL,180,900,750,150,150,USD\n`,
+    );
+  });
+  it("prints nothing as a table, and a header in CSV, without rows", () => {
+    const args = "trades AAPL --in USD --period 2025";
+    expect(onHeld(args)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(onHeld(`${args} --format csv`).stdout).toBe(TRADES_CSV);
+  });
+  it("--convert-costs converts at the price of each posting's own day", () => {
+    const rates = "\n2026-10-01 price USD 30 NTD\n2026-10-10 price USD 32 NTD\n";
+    const args = "trades AAPL --in NTD --format csv";
+    const plain = onHeld(args, rates);
+    expect(plain.stdout).toBe(
+      `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,,,,,,NTD\n2026-10-10,sell,sell.1,-5,AAPL,,,,,,NTD\n`,
+    );
+    expect(plain.stderr).toMatch(/^warning valuation\.incomplete-cost: [^\n]*buy\.1[^\n]*\n$/);
+    expect(onHeld(`${args} --convert-costs`, rates)).toEqual({
+      status: 0,
+      stdout:
+        `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,4500,45000,45000,,4500,NTD\n` +
+        "2026-10-10,sell,sell.1,-5,AAPL,5760,28800,22500,6300,4500,NTD\n",
+      stderr: "",
+    });
+  });
+  it("needs a commodity and --in", () => {
+    for (const args of ["trades --in USD", "trades AAPL", "trades"]) {
+      const r = onHeld(args);
+      expect(r).toMatchObject({ status: 2, stdout: "" });
+      expect(r.stderr).toMatch(/^hueke: trades needs /);
+    }
+  });
+  it("does not take the options of holdings alone", () => {
+    for (const option of ["at 2026-10-31", "value cost", "price AAPL=1"])
+      expect(onHeld(`trades AAPL --in USD --${option}`)).toEqual({
+        status: 2,
+        stdout: "",
+        stderr: `hueke: --${option.split(" ")[0] ?? ""} does not apply to trades\n`,
+      });
+  });
+  it("is a usage error for a time the API rejects, or the quote as the commodity", () => {
+    expect(onHeld("trades AAPL --in USD --period 2026-13")).toMatchObject({
+      status: 2,
+      stderr: expect.stringMatching(/^hueke: parse\.invalid-time: /) as unknown,
+    });
+    expect(onHeld("trades USD --in USD")).toMatchObject({ status: 2, stdout: "" });
+  });
+});
+
+describe("holdings", () => {
+  const AT = "--in USD --at 2026-10-31";
+
+  it("shows quantity and cost of the example, as a table and in CSV", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT}`)).toEqual({
+      status: 0,
+      stdout: "quantity        cost  average cost\n  5 AAPL  750.00 USD    150.00 USD\n",
+      stderr: "",
+    });
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --format csv`)).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\n`,
+      stderr: "",
+    });
+  });
+  it("adds the value with --value ledger", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --value ledger`)).toEqual({
+      status: 0,
+      stdout: `quantity        cost  average cost  unit price       value  unrealized  source
+  5 AAPL  750.00 USD    150.00 USD  180.00 USD  900.00 USD  150.00 USD  ledger
+`,
+      stderr: "",
+    });
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --value ledger --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,180,900,150,ledger,USD\n`,
+    );
+  });
+  it("values at cost with --value cost", () => {
+    expect(onHeld(`holdings AAPL ${AT} --value cost --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,150,750,0,cost,USD\n`,
+    );
+  });
+  it("values at the price given with --price", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --price AAPL=200`)).toEqual({
+      status: 0,
+      stdout: `quantity        cost  average cost  unit price         value  unrealized  source
+  5 AAPL  750.00 USD    150.00 USD  200.00 USD  1,000.00 USD  250.00 USD  override
+`,
+      stderr: "",
+    });
+  });
+  it("takes --price several times, and values the rest from the ledger", () => {
+    const more = `
+2026-10-11 * "More"
+    Assets:Broker    2 VT @ 100 USD
+    Assets:Broker    4 BND @ 70 USD
+    Bank:USD      -480 USD
+`;
+    const args = `holdings Assets:Broker ${AT} --price AAPL=200 --price VT=110.5 --format csv`;
+    expect(onHeld(args, more)).toEqual({
+      status: 0,
+      stdout:
+        `${HOLDINGS_CSV}AAPL,5,750,150,200,1000,250,override,USD\n` +
+        "BND,4,280,70,70,280,0,ledger,USD\nVT,2,200,100,110.5,221,21,override,USD\n",
+      stderr: "",
+    });
+  });
+  it.each([
+    "AAPL",
+    "AAPL=",
+    "=200",
+    "AAPL=abc",
+    "AAPL=-1",
+    "AAPL=0",
+    "AAPL=1,000",
+    "AAPL=1/3",
+    "USD=1",
+    "AAPL=200 --price AAPL=210",
+  ])("is a usage error with --price %s", (price) => {
+    const r = onHeld(`holdings AAPL ${AT} --price ${price}`);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+  it("reads --price with a period, whatever the ledger's decimal mark", () => {
+    const files = {
+      "/ledger/main.hueke": `option decimal-mark ,\noption group-mark .\n${HELD}`,
+    };
+    const args = `holdings AAPL ${AT} --file main.hueke --format csv --price`;
+    expect(hueke(`${args} AAPL=200.5`, files).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,200.5,1002.5,252.5,override,USD\n`,
+    );
+    expect(hueke(`${args} AAPL=200,5`, files)).toMatchObject({ status: 2, stdout: "" });
+  });
+  it("does not take --price with --value, nor an unknown --value", () => {
+    for (const value of ["ledger", "cost"])
+      expect(onHeld(`holdings AAPL ${AT} --value ${value} --price AAPL=200`)).toMatchObject({
+        status: 2,
+        stdout: "",
+      });
+    expect(onHeld(`holdings AAPL ${AT} --value market`)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: 'hueke: unknown value "market"\n',
+    });
+  });
+  it("needs --in and --at", () => {
+    expect(onHeld("holdings AAPL --in USD")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: holdings needs --at\n",
+    });
+    expect(onHeld("holdings AAPL --at 2026-10-31")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: holdings needs --in\n",
+    });
+  });
+  it("does not take --period", () => {
+    expect(onHeld(`holdings AAPL ${AT} --period 2026-10`)).toMatchObject({
+      status: 2,
+      stderr: "hueke: --period does not apply to holdings\n",
+    });
+  });
+  it("reads the first argument as an account when its first segment starts one", () => {
+    const row = onHeld(`holdings AAPL Assets:Broker ${AT}`);
+    expect(onHeld(`holdings Assets:Broker ${AT}`)).toEqual(row);
+    expect(onHeld(`holdings Assets ${AT} --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\n`,
+    );
+    // A root the ledger knows, though no account is under it.
+    expect(onHeld(`holdings Income ${AT}`)).toEqual({ status: 0, stdout: "", stderr: "" });
+    // The first segment of an account whose root the ledger does not know.
+    const wallet = `
+2026-10-12 * "Pocket"
+    Wallet:Coins    1 AAPL @ 190 USD
+    Bank:USD     -190 USD
+`;
+    expect(onHeld(`holdings Wallet:Coins ${AT} --format csv`, wallet).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,1,190,190,,,,,USD\n`,
+    );
+  });
+  it("lists every commodity held but the quote without arguments", () => {
+    const r = onHeld("holdings --in USD --at 2026-10-31 --format csv");
+    expect(r.stdout).toBe(`${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\nNTD,-5900,,,,,,,USD\n`);
+    expect(r.stderr).toMatch(/^warning valuation\.negative-position: NTD[^\n]*\n$/);
+  });
+  it("--convert-costs converts costs", () => {
+    const rate = "\n2026-10-01 price USD 30 NTD\n";
+    expect(
+      onHeld("holdings AAPL --in NTD --at 2026-10-31 --convert-costs --format csv", rate),
+    ).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}AAPL,5,22500,4500,,,,,NTD\n`,
+      stderr: "",
+    });
+  });
+  it("leaves the cells of absent fields empty", () => {
+    const r = onHeld("holdings AAPL --in NTD --at 2026-10-31 --value ledger");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe(
+      "quantity  cost  average cost  unit price  value  unrealized  source\n  5 AAPL\n",
+    );
+    expect(r.stderr).toMatch(
+      /^warning valuation\.incomplete-cost: [^\n]*\nwarning valuation\.missing-price: [^\n]*\n$/,
+    );
+  });
+});
+
+describe("rounding in trades and holdings", () => {
+  it("rounds amounts to two places past the precision and unit prices to four, in tables only", () => {
+    const files = {
+      "/ledger/main.hueke": `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+commodity USD
+    precision 2
+commodity X
+    precision 0
+
+2026-10-01 * %a "Buy"
+    Assets:Broker   3 X @@ 100 NTD
+    Assets:Cash  -100 NTD
+
+2026-10-02 * %b "Sell at a loss"
+    Assets:Broker  -1 X @ 30 NTD
+    Assets:Cash    30 NTD
+
+2026-10-03 * %c "Buy in dollars"
+    Assets:Dollars   7 X @@ 10 USD
+    Assets:Cash    -10 USD
+`,
+    };
+    expect(hueke("trades X Assets:Broker --in NTD --file main.hueke", files)).toEqual({
+      status: 0,
+      stdout: `date        transaction  posting  quantity   unit price    total       cost   realized  average cost
+2026-10-01  a            a.1           3 X  33.3333 NTD  100 NTD    100 NTD              33.3333 NTD
+2026-10-02  b            b.1          -1 X       30 NTD   30 NTD  33.33 NTD  -3.33 NTD   33.3333 NTD
+`,
+      stderr: "",
+    });
+    expect(hueke("trades X Assets:Broker --in NTD --file main.hueke --format csv", files).stdout)
+      .toBe(`${TRADES_CSV}2026-10-01,a,a.1,3,X,100/3,100,100,,100/3,NTD
+2026-10-02,b,b.1,-1,X,30,30,33.333333333333,-3.333333333333,33.3333333333335,NTD
+`);
+    expect(
+      hueke(
+        "holdings X Assets:Dollars --in USD --at 2026-10-31 --price X=1.23456789 --file main.hueke",
+        files,
+      ).stdout,
+    ).toBe(`quantity       cost  average cost    unit price      value  unrealized  source
+     7 X  10.00 USD  1.428571 USD  1.234568 USD  8.642 USD  -1.358 USD  override
+`);
+  });
+  it.each([
+    ["1500", 2, "1500"],
+    ["-1500", 0, "-1500"],
+    ["1.25", 2, "1.25"],
+    ["1.5", 0, "2"],
+    ["-1.5", 0, "-2"],
+    ["0.125", 2, "0.13"],
+    ["-0.125", 2, "-0.13"],
+    ["0.1249", 2, "0.12"],
+    ["9.995", 2, "10"],
+    ["-99.996", 2, "-100"],
+    ["1.0999", 3, "1.1"],
+    ["0.004", 2, "0"],
+    ["-0.004", 2, "0"],
+    ["0.0051", 2, "0.01"],
+    ["1/3", 4, "0.3333"],
+    ["2/3", 4, "0.6667"],
+    ["-2/3", 2, "-0.67"],
+    ["2999/3", 0, "1000"],
+    ["-1/3000", 2, "0"],
+    ["100000000000000000000/3", 2, "33333333333333333333.33"],
+  ])("rounds %s to at most %i places as %s", (value, places, rounded) => {
+    expect(roundedText(value, places)).toBe(rounded);
+  });
+});
+
+describe("unknown names in trades and holdings", () => {
+  it("reports a commodity the ledger never uses", () => {
+    expect(onHeld("trades APPL --in USD")).toEqual({
+      status: 0,
+      stdout: "",
+      stderr: 'hueke: no commodity "APPL"\n',
+    });
+    const r = onHeld("holdings APPL --in USD --at 2026-10-31 --format csv");
+    expect(r).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}APPL,0,0,,,,,,USD\n`,
+      stderr: 'hueke: no commodity "APPL"\n',
+    });
+  });
+  it("reports accounts, each once", () => {
+    const stderr = 'hueke: no account "Assets:Brokr"\n';
+    expect(onHeld("trades AAPL Assets:Brokr Assets:Brokr --in USD")).toEqual({
+      status: 0,
+      stdout: "",
+      stderr,
+    });
+    expect(onHeld("holdings Assets:Brokr --in USD --at 2026-10-31").stderr).toBe(stderr);
+    expect(onHeld("holdings AAPL Assets:Brokr Income --in USD --at 2026-10-31").stderr).toBe(
+      stderr,
+    );
+  });
+  it("reports merged income and expense names", () => {
+    const files = { "/ledger/main.hueke": `option income-expense on\n${HELD}` };
+    const args = "IncomeExpenses:Other --in USD --file main.hueke";
+    const stderr = 'hueke: no account "IncomeExpenses:Other"\n';
+    expect(hueke(`trades AAPL ${args}`, files).stderr).toBe(stderr);
+    expect(hueke(`holdings AAPL ${args} --at 2026-10-31`, files).stderr).toBe(stderr);
+  });
+  it("come first, then the result's warnings, then the ledger's diagnostics", () => {
+    const broken = "\n2026-10-30 balance Bank:USD 1 USD\n";
+    const problems = hueke("check --file main.hueke", withHeld(broken)).stdout;
+    expect(problems).toMatch(/^main\.hueke:\d+:1: error balance\.mismatch: /);
+    const args = "AAPL Assets:Broker Assets:Brokr --in NTD";
+    const line = "warning valuation\\.incomplete-cost: [^\\n]*\\n";
+    for (const command of [`trades ${args}`, `holdings ${args} --at 2026-10-31`]) {
+      const r = onHeld(command, broken);
+      expect(r.status).toBe(0);
+      expect(r.stdout).not.toBe("");
+      expect(r.stderr).toMatch(new RegExp(`^hueke: no account "Assets:Brokr"\\n${line}main`));
+      expect(r.stderr.endsWith(problems)).toBe(true);
+    }
+  });
+  it("come before the error when the command fails", () => {
+    const r = onHeld("holdings APPL Assets:Brokr --in USD");
+    expect(r).toEqual({
+      status: 2,
+      stdout: "",
+      stderr:
+        'hueke: no commodity "APPL"\nhueke: no account "Assets:Brokr"\nhueke: holdings needs --at\n',
+    });
+  });
+});
+
+describe("options of trades and holdings written twice", () => {
+  it.each([
+    ["trades AAPL --in USD --in NTD", "in"],
+    ["trades AAPL --in USD --period 2026-10 --period 2026-11", "period"],
+    ["trades AAPL --in USD --convert-costs --convert-costs", "convert-costs"],
+    ["holdings AAPL --in USD --at 2026-10-31 --at 2026-11-30", "at"],
+    ["holdings AAPL --in USD --at 2026-10-31 --value cost --value cost", "value"],
+  ])("%s is a usage error", (args, option) => {
+    expect(onHeld(args)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: `hueke: --${option} is written twice\n`,
+    });
   });
 });

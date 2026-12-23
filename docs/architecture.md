@@ -88,7 +88,7 @@ Each subdirectory of `srcs/` is one module. Unit tests in `tests/` mirror `srcs/
 | `srcs/engine/hueke.ts` | Ledger engine | `Hueke` (`load`, `init`, its options) and `check` |
 | `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, billing cycles and period anchors (`cycles.ts`), records, anchors and tags, group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus one file of helpers the steps share, which the query code and the financial modules also use |
 | `srcs/engine/query/` | Ledger engine | Query filters, grouping, the account tree, `balance` and `register` with settled obligations left out, and the progress of obligations they need for that; `reconcile` |
-| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; valuation (`valuation.ts`): `prices`, `priceAt` and `convert`, and `trades` and `holdings` once written |
+| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; valuation: `prices`, `priceAt` and `convert` (`valuation.ts`), `trades` and `holdings` (`holdings.ts`), and the price tables they take (`price-table.ts`) |
 | `srcs/io/parser/` | File I/O | ANTLR grammar, hand-written lexer, error recovery, `parse` |
 | `srcs/io/format/` | File I/O | `serialize`; the functions that return text patches: `setOption` (`option.ts`), `addPrice` (`price.ts`), `addRecords`, `addTransaction`, `replaceTransaction`, `removeTransaction` and `addBalance` (`record.ts`), `markStatus` and `setOccurrence` (`marks.ts`) |
 | `srcs/cli/` | CLI | `main.ts` (the `hueke` binary); argument handling and loading, including following `referencedSources`; one file per subcommand; output formats |
@@ -117,7 +117,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | [core/generators.md](core/generators.md) | `srcs/data/model/`, `srcs/engine/normalize/generate.ts` (once written), `srcs/engine/normalize/shared.ts` (tolerance), `srcs/engine/normalize/records.ts` (omitted amounts), `srcs/engine/normalize/validate.ts` | `tests/cases/generators.test.ts` (once written); the tolerance in `tests/cases/group-ledgers.test.ts` |
 | [core/group-ledgers.md](core/group-ledgers.md) | `srcs/data/model/`, `srcs/engine/normalize/modules.ts`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/groups.ts`, `srcs/engine/query/pairs.ts` | `tests/cases/group-ledgers.test.ts` |
 | [core/query.md](core/query.md) | `srcs/engine/query/`, `srcs/data/time/` (predicates) | `tests/cases/query.test.ts` |
-| [core/valuation.md](core/valuation.md) | `srcs/finance/valuation.ts`, `srcs/engine/normalize/records.ts` (price records), `srcs/engine/hueke.ts` (`prices`, `price.duplicate`), `srcs/io/format/price.ts` (`addPrice`) | `tests/cases/valuation.test.ts` |
+| [core/valuation.md](core/valuation.md) | `srcs/finance/valuation.ts`, `srcs/finance/holdings.ts`, `srcs/finance/price-table.ts`, `srcs/engine/normalize/records.ts` (price records), `srcs/engine/hueke.ts` (`prices`, `price.duplicate`), `srcs/io/format/price.ts` (`addPrice`) | `tests/cases/valuation.test.ts`, `tests/cases/holdings.test.ts` |
 | [core/ledger.md](core/ledger.md) | `srcs/engine/hueke.ts`, `srcs/engine/normalize/`, `srcs/data/source/` (source positions, text patches), `srcs/io/format/` (writing records), `srcs/io/parser/` (the module's text), `srcs/data/model/order.ts` (`compareText`) | `tests/cases/ledger.test.ts`; writing records in `tests/cases/transactions.test.ts` |
 | [core/modules.md](core/modules.md) | `srcs/engine/normalize/modules.ts`, `srcs/data/source/` (paths), `srcs/data/raw/` (`referencedSources`, including `source`) | `tests/cases/modules.test.ts`, `tests/data/source/paths.test.ts`, `tests/data/raw/include.test.ts` |
 | [core/settings.md](core/settings.md) | `srcs/data/model/` (setting values), `srcs/engine/normalize/declarations.ts`, `srcs/io/format/` (`setOption`) | `tests/cases/settings.test.ts` |
@@ -152,7 +152,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | `periods`, `periodRange` | [core/cycles.md](core/cycles.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |
-| `prices`, `priceAt`, `convert`, `addPrice`; `trades`, `holdings` (once written) | [core/valuation.md](core/valuation.md), "API" |
+| `prices`, `priceAt`, `convert`, `addPrice`, `trades`, `holdings` | [core/valuation.md](core/valuation.md), "API" |
 | `refunds` | [core/anchors.md](core/anchors.md), "API" |
 | `serialize` | [dsl/formatting.md](dsl/formatting.md), "API" |
 | `setOption` | [core/settings.md](core/settings.md), "API" |

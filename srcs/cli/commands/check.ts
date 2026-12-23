@@ -39,7 +39,7 @@ function located(hueke: Hueke, d: Diagnostic): Located {
 }
 
 /** `<source>:<line>:<column>: <severity> <code>: <message>`, as a table row of `check`. */
-function diagnosticLine(d: Located): string {
+export function diagnosticLine(d: Located): string {
   const where = [d.source, d.line, d.column].filter((x) => x !== undefined).join(":");
   return `${where ? `${where}: ` : ""}${d.severity} ${d.code}: ${d.message}\n`;
 }

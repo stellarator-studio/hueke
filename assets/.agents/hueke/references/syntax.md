@@ -223,6 +223,6 @@ These are reserved or specified but not implemented; `check` reports them as `sy
 - `schedule`, `installment`; a period after an anchor other than a card's (`%rent/2026-11`).
 - `allow`, `deny`, `active` under an account.
 
-The commands `trades` and `holdings` and the option `--meta` do not work yet either: using them is a usage error.
+The option `--meta` does not work yet either: using it is a usage error.
 
 Splitting a bill today: write each person's share as a receivable posting (see `recipes.md`).
