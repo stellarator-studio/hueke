@@ -1,6 +1,14 @@
 // docs/core/time.md
 import { describe, expect, it } from "vitest";
-import { balance, obligations, query, reconcile, timeOnAxis, timeText } from "../../srcs/index.js";
+import {
+  balance,
+  compareTime,
+  obligations,
+  query,
+  reconcile,
+  timeOnAxis,
+  timeText,
+} from "../../srcs/index.js";
 import {
   balanceOf,
   codes,
@@ -375,6 +383,39 @@ describe("writing a time for display", () => {
     expect(codes(h)).toEqual([]);
     const tx = h.transactions[0];
     expect(tx && timeText(tx.accounting, given)).toBe(shown);
+  });
+});
+
+describe("comparing times", () => {
+  // Read in Asia/Taipei unless the time names a zone.
+  it.each([
+    ["a day and the next one", "2026-10-12", "2026-10-13"],
+    ["a time of day and the date alone", "2026-10-12T23:59", "2026-10-12"],
+    ["a day in the month and the month", "2026-10-12", "2026-10"],
+    ["the last day of a month and the month", "2026-10-31", "2026-10"],
+    ["a month and a point at its end", "2026-10", "2026-11-01T00:00"],
+    ["a later local time in Tokyo", "2026-10-21T00:30[Asia/Tokyo]", "2026-10-20T23:45"],
+    ["the same date in Tokyo", "2026-10-12[Asia/Tokyo]", "2026-10-12"],
+  ])("%s: %s comes before %s", (_, first, second) => {
+    const h = ledger(`${second} "Second"\n\n${first} "First"\n`);
+    expect(codes(h)).toEqual([]);
+    const time = (description: string) => {
+      const found = h.transactions.find((t) => t.description === description);
+      if (!found) throw new Error(`no transaction ${description}`);
+      return found.effective;
+    };
+    expect(compareTime(time("First"), time("Second"))).toBeLessThan(0);
+    expect(compareTime(time("Second"), time("First"))).toBeGreaterThan(0);
+  });
+  it.each([
+    ["2026-10", "2026-10-01..2026-10-31"],
+    ["2026-10-21T00:30[Asia/Tokyo]", "2026-10-20T23:30"],
+  ])("does not tell %s and %s apart", (a, b) => {
+    const h = ledger(`${a} "A"\n\n${b} "B"\n`);
+    expect(codes(h)).toEqual([]);
+    const [first, second] = h.transactions;
+    expect(first && second && compareTime(first.effective, second.effective)).toBe(0);
+    expect(first && second && compareTime(second.effective, first.effective)).toBe(0);
   });
 });
 

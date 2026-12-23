@@ -162,6 +162,7 @@ Status: `implemented`
 ## API
 
 - `timeOnAxis(transaction, posting, axis)` returns the time a posting has on an axis (see "Time axes"). Queries order and filter postings by this time.
+- `compareTime(a, b)` compares two time values in the order of transactions: negative when `a` comes first, positive when `b` does, and 0 when their times do not tell them apart, which leaves the order to whether the record is generated and to source position (see [transactions.md](transactions.md), "Order of transactions").
 - `timeText(value, timezone)` writes a time value for display: as written, except that when it was read in a zone other than `timezone` and its text names no zone, each of its points is followed by its zone in brackets, as a time value is written (see [../dsl/records.md](../dsl/records.md), "Time values"). A time whose text names a zone is written as it is. Given the ledger's `settings.timezone`, it shows which times are read in another zone, such as those of a group ledger with its own `timezone` (see [group-ledgers.md](group-ledgers.md)).
 
 | `timeText` of a value written | Read in | `timezone` | Result |
