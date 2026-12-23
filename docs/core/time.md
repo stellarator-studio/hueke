@@ -9,6 +9,7 @@ Every time written in a ledger is a **time value**: a point or an interval at so
 | Time values | `implemented` |
 | Daylight saving time | `implemented` |
 | Default time zone | `implemented` |
+| Today | `implemented` |
 | Weeks | `implemented` |
 | Time axes | `implemented` |
 | Comparing times | `implemented` |
@@ -77,6 +78,14 @@ Status: `implemented`
 
 - See [settings.md](settings.md), "Errors in settings", for errors in the setting itself.
 - The `timezone` option given when creating the ledger is not checked. When it is not a known zone and the ledger sets none, every time without its own zone is `parse.invalid-time`.
+
+### Today
+
+Status: `implemented`
+
+- Core never reads a clock. `now`, given when creating the ledger, says what time it is: an instant in ISO 8601 with its offset from UTC, `2026-11-05T09:00:00+08:00` or `2026-11-05T01:00:00Z`; seconds may be left out or have decimals; or a day, `2026-11-05`, which is that day in any time zone. Anything else throws.
+- `today` on the ledger is the local date of `now` in the ledger's time zone, not the device's, so that the same moment is the same day on every device. It is absent when `now` is not given.
+- Only schedules and installment plans depend on it: which periods are posted, and which are overdue (see [schedules.md](schedules.md), "Automatic posting" and "Fulfilling a period"). No query takes it as its time.
 
 ### Weeks
 

@@ -12,6 +12,7 @@ process.exitCode = run(process.argv.slice(2), {
     const text = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
     return (JSON.parse(text) as { version: string }).version;
   },
+  now: () => new Date().toISOString(),
   readFile: (path) => readFileSync(path, "utf8"),
   stdout: writer(process.stdout),
   stderr: writer(process.stderr),

@@ -19,6 +19,7 @@ export const OPTIONS = {
   root: { type: "string" },
   file: { type: "string" },
   strict: { type: "boolean" },
+  now: { type: "string" },
   format: { type: "string" },
   at: { type: "string" },
   period: { type: "string" },
@@ -50,7 +51,7 @@ export const OPTIONS = {
 } as const;
 
 /** The options every command takes; `run` reads them, and `Options` shows only the format. */
-const COMMON_OPTIONS = ["root", "file", "strict", "format", "help"] as const;
+const COMMON_OPTIONS = ["root", "file", "strict", "now", "format", "help"] as const;
 export const COMMON: ReadonlySet<string> = new Set(COMMON_OPTIONS);
 
 type Values = {

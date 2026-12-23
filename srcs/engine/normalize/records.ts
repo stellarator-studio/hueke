@@ -24,6 +24,7 @@ import type {
   AnchorRef,
   BalanceData,
   BreakdownLine,
+  ItemData,
   PostingData,
   PriceData,
   PriceRecordData,
@@ -67,6 +68,11 @@ export interface RecordContext {
   readonly label?: (anchor: AnchorRef) => string | undefined;
   /** What a slot of a template stands for. */
   readonly slot?: (slot: NonNullable<PostingData["slot"]>) => Amount;
+  /**
+   * What is taken from a template: the lines, and the references of the header. What is wrong with
+   * them is reported on the template.
+   */
+  readonly given?: { readonly lines: ReadonlySet<PostingData>; readonly refs: boolean };
   readonly out: Diagnostic[];
   /** Digits after the decimal mark of each written posting amount, for precision checks. */
   readonly decimals: Map<Posting, number>;
@@ -176,6 +182,7 @@ function totalOf(
 
 interface Draft {
   readonly data: PostingData;
+  readonly given: boolean; // from a template
   readonly id: Id;
   amount?: Amount;
   decimals?: number;
@@ -217,7 +224,11 @@ function transaction(
   const occurrence = data.mark === "!" ? "planned" : data.mark === "#" ? "cancelled" : "occurred";
   const status: Status = data.mark === "*" ? "cleared" : "none";
 
+  const templateOf = (given: boolean | undefined): RecordContext =>
+    given ? { ...ctx, out: [] } : ctx;
   const drafts: Draft[] = data.postings.map((p, i) => {
+    const given = ctx.given?.lines.has(p) ?? false;
+    const at = templateOf(given);
     let decimals: number | undefined;
     const amount =
       p.amount === undefined
@@ -252,6 +263,7 @@ function transaction(
       );
     const draft: Draft = {
       data: p,
+      given,
       id: p.anchor && ctx.defines(p.anchor) ? anchorKey(p.anchor) : `${id}.${String(i + 1)}`,
       effective: own ?? effective,
       status: p.cleared ? "cleared" : status,
@@ -260,14 +272,14 @@ function transaction(
       ...(decimals !== undefined && { decimals }),
     };
     if (amount) {
-      if (p.cost) draft.cost = totalOf(ctx, p.cost, amount, p.span);
-      if (p.price) draft.price = totalOf(ctx, p.price, amount, p.span);
+      if (p.cost) draft.cost = totalOf(at, p.cost, amount, p.span);
+      if (p.price) draft.price = totalOf(at, p.price, amount, p.span);
       written.push([amount.commodity, decimals ?? 0]);
     }
     // Without a written amount, a line has no posting commodity to agree with.
     const onPosting =
       amount === undefined ? [] : [amount.commodity, draft.price?.commodity, draft.cost?.commodity];
-    draft.breakdown = breakdownOf(ctx, p, onPosting);
+    draft.breakdown = breakdownOf(at, p, onPosting);
     return draft;
   });
 
@@ -307,8 +319,7 @@ function transaction(
   const postings = drafts.map((d): Posting => {
     const posting: Posting = {
       id: d.id,
-      ...(d.data.span && { span: d.data.span }),
-      origin: d.data,
+      ...(!d.given && { ...(d.data.span && { span: d.data.span }), origin: d.data }),
       transaction: id,
       account: d.data.account,
       // Every amount is written or filled in: a transaction that cannot fill one in has failed.
@@ -318,11 +329,11 @@ function transaction(
       status: d.status,
       effective: d.effective,
       tags: [], // resolved with every anchor known (anchors.ts, resolveTags)
-      refs: referencesOf(ctx, d.data.refs, d.data.span),
+      refs: referencesOf(templateOf(d.given), d.data.refs, d.data.span),
       meta: metaFrom(d.data.lines, d.data.trailer),
       breakdown: d.breakdown,
     };
-    if (d.decimals !== undefined) ctx.decimals.set(posting, d.decimals);
+    if (d.decimals !== undefined && !d.given) ctx.decimals.set(posting, d.decimals);
     return posting;
   });
 
@@ -338,7 +349,7 @@ function transaction(
     status,
     ...(data.primaryTag && { primaryTag: anchorKey(data.primaryTag.ref) }),
     tags: [], // resolved with every anchor known (anchors.ts, resolveTags)
-    refs: referencesOf(ctx, data.refs, data.span),
+    refs: referencesOf(templateOf(ctx.given?.refs), data.refs, data.span),
     meta: metaFrom(data.lines, data.trailer),
     postings,
   };
@@ -500,13 +511,13 @@ export interface Records {
  */
 export function buildRecords(
   items: readonly SourcedItem[],
-  ctx: (source: SourcePath) => RecordContext,
+  ctx: (source: SourcePath, item: ItemData) => RecordContext,
 ): Records {
   let auto = 0;
   const out: Records = { transactions: [], balances: [], prices: [], records: [] };
   for (const { item, source, dropped } of items) {
     if (item.kind === "transaction") {
-      const c = ctx(source);
+      const c = ctx(source, item);
       const id =
         item.anchor && c.defines(item.anchor)
           ? (c.key ?? anchorKey)(item.anchor)
@@ -517,12 +528,12 @@ export function buildRecords(
       out.transactions.push(t);
       out.records.push(t);
     } else if (item.kind === "balance") {
-      const b = buildBalance(item, ctx(source));
+      const b = buildBalance(item, ctx(source, item));
       if (!b) continue;
       out.balances.push(b);
       out.records.push(b);
     } else if (item.kind === "price") {
-      const p = buildPrice(item, ctx(source));
+      const p = buildPrice(item, ctx(source, item));
       if (!p) continue;
       out.prices.push(p);
       out.records.push(p);

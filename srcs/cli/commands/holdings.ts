@@ -35,7 +35,7 @@ function holdingsArguments(hueke: Hueke, args: readonly string[]): HeldArguments
 export const tradesCommand: Command = {
   usage:
     "trades <commodity> [account...] --in <commodity> --file <path> [--period <time>]\n" +
-    "  [--convert-costs] [--strict] [--format table|csv]",
+    "  [--convert-costs] [--strict] [--now <time>] [--format table|csv]",
   options: ["in", "period", "convert-costs"],
   held: tradesArguments,
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
@@ -122,7 +122,7 @@ export const holdingsCommand: Command = {
   usage:
     "holdings [commodity] [account...] --in <commodity> --at <time> --file <path>\n" +
     "  [--value ledger|cost] [--price <commodity>=<unit price>]... [--convert-costs]\n" +
-    "  [--strict] [--format table|csv]",
+    "  [--strict] [--now <time>] [--format table|csv]",
   options: ["in", "at", "value", "price", "convert-costs"],
   held: holdingsArguments,
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

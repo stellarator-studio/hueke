@@ -42,6 +42,7 @@ import { parseAmount, parseNumber } from "../../data/values/number.js";
 import { writtenAnchors } from "./anchors.js";
 import { cycleOf } from "./cycles.js";
 import { planFigures, type PlanFigures } from "./installment-plan.js";
+import type { PeriodLines } from "./fill.js";
 import { buildTransaction, loaded, type RecordContext } from "./records.js";
 import { templatePosting } from "./schedules.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
@@ -319,6 +320,15 @@ const periodData = (plan: PlanDates, postings: readonly PostingData[]): Transact
   postings,
 });
 
+/** A plan whose figures are worked out. */
+interface PlanRead {
+  /** The plan, once its template's tags are resolved. */
+  readonly plan: (template: Transaction) => Installment;
+  readonly transactions: Transaction[];
+  /** The template lines of period `n`, and what their slots stand for. */
+  readonly lines: (n: number) => PeriodLines | undefined;
+}
+
 /**
  * The plan, from its draft and the precision of its commodity: complete once it is given its
  * template with its tags resolved. With the transactions of its periods, to be checked for balance.
@@ -327,7 +337,7 @@ export function planOf(
   draft: PlanDraft,
   precision: number,
   ctx: RecordContext,
-): { plan: (template: Transaction) => Installment; transactions: Transaction[] } | undefined {
+): PlanRead | undefined {
   const { of, principal, rate, fee } = draft;
   const { data } = of;
   const fail = (code: Code, message: string): ReturnType<typeof planOf> => {
@@ -359,24 +369,30 @@ export function planOf(
   const { commodity } = principal;
   // Periods with the same figures have the same transaction.
   const built = new Map<string, Transaction>();
+  const lines = new Map<number, PeriodLines>();
   const periods: (Omit<InstallmentPeriod, "postings"> & { postings: readonly Posting[] })[] = [];
   for (const [i, f] of figures.entries()) {
     const date = of.dates[i];
     if (!date) return undefined;
     // A line for interest or a fee is left out of a period that has none.
-    const lines = data.postings.filter(
+    const postings = data.postings.filter(
       (p) => p.slot === undefined || p.slot.name === "amount" || f[p.slot.name].n !== 0n,
     );
+    const slot: PeriodLines["slot"] = (s) => ({
+      value: decimal(s.negated ? neg(f[s.name]) : f[s.name]),
+      commodity,
+    });
+    lines.set(date.n, { postings, slot });
     // What is wrong with the lines themselves is reported once, on the template.
     const key = [f.amount, f.interest, f.fee].map(decimal).join(" ");
     const t =
       built.get(key) ??
-      buildTransaction(periodData(of, lines), of.id, {
+      buildTransaction(periodData(of, postings), of.id, {
         ...ctx,
         out: [],
         decimals: new Map(),
         usedDecimals: new Map(),
-        slot: (s) => ({ value: decimal(s.negated ? neg(f[s.name]) : f[s.name]), commodity }),
+        slot,
       });
     if (!t) return undefined;
     built.set(key, t);
@@ -412,6 +428,7 @@ export function planOf(
       ...(of.cycle && { cycle: of.cycle }),
       ...(of.follows && { follows: of.follows }),
       liability: liabilityOf(data) ?? "",
+      automatic: data.mark === undefined,
       ...(description !== undefined && { description }),
       refs,
       ...(primaryTag !== undefined && { primaryTag }),
@@ -426,7 +443,7 @@ export function planOf(
       meta: metaFrom(data.lines, data.trailer),
     };
   };
-  return { plan, transactions: [...built.values()] };
+  return { plan, transactions: [...built.values()], lines: (n) => lines.get(n) };
 }
 
 /** What was borrowed under a plan and what was repaid, up to `at` when it is given. */
@@ -460,7 +477,13 @@ export function planTotals(
 
 /** Whether a transaction defines a period of the schedule or plan `id`: its ID is the period's. */
 export function definesPeriodOf(id: string, t: Transaction): boolean {
-  const ref = t.origin?.anchor;
+  if (!t.origin)
+    return (
+      t.tags.some(
+        (g) => g.scope === "system" && (g.ref.name === "schedule" || g.ref.name === "installment"),
+      ) && t.id.startsWith(`${id}/`)
+    );
+  const ref = t.origin.anchor;
   return (
     ref?.period !== undefined &&
     ref.scope === undefined &&

@@ -19,7 +19,7 @@ type Line = [role: string, date: string, kind: string, id: string, description: 
 
 export const groupCommand: Command = {
   usage:
-    "group <#scope:anchor | ^anchor | ^shared:name> --file <path> [--strict] [--format table|csv]",
+    "group <#scope:anchor | ^anchor | ^shared:name> --file <path> [--strict] [--now <time>] [--format table|csv]",
   options: [],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const [written, ...extra] = args;

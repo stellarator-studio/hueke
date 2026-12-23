@@ -60,6 +60,10 @@ export function markStatus(ledger: RecordLedger, options: MarkStatusOptions): Te
       if (!header) cleared = origin.postings.map((p, i) => own[i] === true || postings.has(p));
     } else if (header) {
       // The header's `*` goes; every other posting keeps being cleared by its own.
+      if (transaction.postings.some((p) => !p.origin))
+        throw new Error(
+          `${fn}(): ${transaction.id} takes postings from its template, which have no mark of their own`,
+        );
       clearedHeader = false;
       cleared = origin.postings.map((p) => !postings.has(p));
     } else cleared = origin.postings.map((p, i) => own[i] === true && !postings.has(p));

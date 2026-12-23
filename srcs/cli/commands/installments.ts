@@ -20,7 +20,7 @@ const COLUMNS = [
 
 export const installmentsCommand: Command = {
   usage:
-    "installments [installment...] --at <time> --file <path> [--all] [--strict]\n" +
+    "installments [installment...] --at <time> --file <path> [--all] [--strict] [--now <time>]\n" +
     "  [--format table|csv]",
   options: ["at", "all"],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

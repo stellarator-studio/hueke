@@ -138,14 +138,17 @@ export function run(args: readonly string[], io: CliIO): number {
  * read is left out; Core reports module.missing, or shared.unknown-module for a group ledger.
  * A relative --file starts from the current directory, and must be inside --root.
  */
-function load(values: { root?: string; file?: string; strict?: boolean }, io: CliIO): Hueke {
+function load(
+  values: { root?: string; file?: string; strict?: boolean; now?: string },
+  io: CliIO,
+): Hueke {
   if (values.file === undefined) throw new UsageError("--file is required");
   const root = resolve(io.cwd, values.root ?? ".");
   const file = resolve(io.cwd, values.file);
   const key = relative(root, file).split(sep).join("/");
   if (key === "" || key === ".." || key.startsWith("../") || isAbsolute(key))
     throw new UsageError(`${values.file} is outside --root ${root}`);
-  const hueke = new Hueke(values.strict ? { strict: true } : {});
+  const hueke = new Hueke({ now: values.now ?? io.now(), ...(values.strict && { strict: true }) });
   const queue = [key];
   const seen = new Set(queue);
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {

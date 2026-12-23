@@ -8,7 +8,7 @@ import { list, shownName, type Command, type Options } from "./command.js";
 export const obligationsCommand: Command = {
   usage:
     "obligations [account...] --file <path> [--at <time>] [--who <entity>] [--all] [--name]\n" +
-    "  [--strict] [--format table|csv]",
+    "  [--strict] [--now <time>] [--format table|csv]",
   options: ["at", "who", "all", "name"],
   accounts: "ids",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

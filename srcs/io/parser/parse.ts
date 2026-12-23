@@ -634,11 +634,16 @@ class Builder {
         throw new BlockError("parse.syntax", "a definition needs %anchor");
       const kind = this.text(keyword) as DeclarationKind;
       const rest = toks.slice(2);
-      // Marks and an anchor stand before the description; a definition has neither.
-      const bad = rest.find((t) => (HEADER_ORDER.get(t.type) ?? Infinity) <= 1);
+      // Marks and an anchor stand before the description; a definition has neither, but for the `!`
+      // of a schedule or an installment plan that does not post its periods.
+      const posts = kind !== "rule";
+      const bad = rest.find(
+        (t) => (HEADER_ORDER.get(t.type) ?? Infinity) <= 1 && !(posts && t.type === P.BANG),
+      );
       if (bad) throw new BlockError("parse.syntax", `${kind} cannot have "${this.text(bad)}"`);
       return args(kind, [], {
         anchor: definedAnchor(this.text(anchorToken), false),
+        ...(rest.some((t) => t.type === P.BANG) && { mark: "!" as const }),
         tail: this.header(rest).tail,
       });
     }

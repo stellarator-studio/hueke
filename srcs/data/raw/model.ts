@@ -193,6 +193,7 @@ export interface DeclarationData extends Line {
   readonly kind: DeclarationKind;
   readonly args: readonly string[]; // declaration-line arguments, e.g. ["timezone", "Asia/Taipei"], ["2026.hueke"]
   readonly anchor?: AnchorRef; // account, schedule, installment, rule
+  readonly mark?: "!"; // schedule, installment: its periods do not post themselves
   readonly tail?: HeaderTailData; // schedule, installment, rule
   readonly description?: string; // module
   readonly lines: readonly ItemChild[];

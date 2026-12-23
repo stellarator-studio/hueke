@@ -31,7 +31,7 @@ const COLUMNS = [
 
 export const periodsCommand: Command = {
   usage:
-    "periods <anchor> --at <time> --file <path> [--period <time>] [--overdue] [--strict]\n" +
+    "periods <anchor> --at <time> --file <path> [--period <time>] [--overdue] [--strict] [--now <time>]\n" +
     "  [--format table|csv]",
   options: ["at", "period", "overdue"],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

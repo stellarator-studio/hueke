@@ -44,6 +44,7 @@ A **module** is the parsed text of one file, identified by a **logical path** (s
 | `entities` | Every entity, declared ones first, then those used without a declaration (see [entities.md](entities.md)). |
 | `transactions` | Every transaction, in order (see [transactions.md](transactions.md), "Order of transactions"), including generated ones. |
 | `balances` | Every Balance assertion (see [balance.md](balance.md)). |
+| `today` | The day it is, when `now` was given (see [time.md](time.md), "Today"). |
 | `prices` | Every price record, in ledger order: module order, then source position (see [valuation.md](valuation.md), "Price records"). |
 | `rules` | Every rule, in source order (see [generators.md](generators.md)). [specified] |
 | `schedules` | Every schedule that loads, in source order (see [schedules.md](schedules.md)). |
@@ -75,7 +76,7 @@ The platform reads each file, parses its text into a module, and loads it under 
 - After initialization, nothing more can be loaded. When sources change, create a new ledger.
 - A root that was never loaded is `module.missing`, and the ledger is empty: no records, no accounts, commodities or roots (not even the built-in ones), and `settings` at their defaults with the time zone UTC, whatever the creation options say.
 - Modules are immutable, so several ledgers can share the same parsed modules, each with its own root, giving different views of the same files.
-- The result depends only on the modules loaded, not on the order of loading.
+- The result depends only on the modules loaded and the options given when creating the ledger, `now` among them, not on the order of loading or on a clock.
 
 ### Declarations and strict mode
 
@@ -111,8 +112,8 @@ Initialization turns the Raw models into the derived model in fixed steps. The r
 | --- | --- |
 | 1. Modules | Find the root, follow its `include`s, and find the group ledgers its shared accounts refer to (see [modules.md](modules.md)); collect parse diagnostics, and drop unsupported syntax (see [diagnostics.md](diagnostics.md), "Unsupported syntax"). |
 | 2. Declarations | Read the root module's account roots (built-in and declared), then its ledger settings; then its commodities with their aliases, its accounts, with what obligation sub-accounts inherit, its entities, its schedules, its installment plans and its rules. Each group ledger's declarations are read the same way, in its own namespace (see [group-ledgers.md](group-ledgers.md)). |
-| 3–5. Records | Read numbers, amounts and times now that the settings are known. Resolve names and roles. Collect anchors and resolve tags and primary tags, skipping tags with scope errors (see [anchors.md](anchors.md)). Inherit times, status and tags. Turn prices and costs into totals. The same for each group ledger's transactions. |
-| 6. Expansion | In this order: convert group transactions (see [group-ledgers.md](group-ledgers.md), "Conversion"); expand splits, then rules (see [generators.md](generators.md)); fill in omitted amounts (see [transactions.md](transactions.md), "Filling in an omitted amount"); expand `pad` Balances point by point (see [balance.md](balance.md)). Sort transactions. Create undeclared accounts, commodities and entities, and infer precisions; report accounts in use whose root is not known (see [accounts.md](accounts.md), "Untyped accounts") and what strict mode forbids (see "Declarations and strict mode"). Last, a merged income and expense root whose name an account already uses is reported (`option.invalid-root`) and dropped from the settings (see [accounts.md](accounts.md), "Combined income and expense"). |
+| 3–5. Records | Read numbers, amounts and times now that the settings are known. Resolve names and roles. Collect anchors and resolve tags and primary tags, skipping tags with scope errors (see [anchors.md](anchors.md)). Inherit times, status and tags. Turn prices and costs into totals. Fill in what a period's transaction leaves out from its template (see [schedules.md](schedules.md), "Writing only what differs"). The same for each group ledger's transactions. |
+| 6. Expansion | In this order: post the periods of schedules and installment plans up to today (see [schedules.md](schedules.md), "Automatic posting"); convert group transactions (see [group-ledgers.md](group-ledgers.md), "Conversion"); expand splits, then rules (see [generators.md](generators.md)); fill in omitted amounts (see [transactions.md](transactions.md), "Filling in an omitted amount"); expand `pad` Balances point by point (see [balance.md](balance.md)). Sort transactions. Create undeclared accounts, commodities and entities, and infer precisions; report accounts in use whose root is not known (see [accounts.md](accounts.md), "Untyped accounts") and what strict mode forbids (see "Declarations and strict mode"). Last, a merged income and expense root whose name an account already uses is reported (`option.invalid-root`) and dropped from the settings (see [accounts.md](accounts.md), "Combined income and expense"). |
 | 7. Validation | Balancing, precision, item rules, `hard` Balance assertions; obligation postings and refunds; allowed commodities and active periods. |
 
 - Splits and rules in these steps, filling in omitted amounts after them, and the checks of allowed commodities and active periods are not implemented yet. [specified]
@@ -132,9 +133,10 @@ Status: `implemented`
 | Posting without one | `<transaction ID>.<n>`, numbered within the transaction from 1 |
 | Transaction generated by `pad` | `~balance.<n>`, numbered in expansion order; its postings `~balance.<n>.<k>` |
 | Posting generated by a split or a rule | `<transaction ID>.<n>`, numbered after the transaction's written postings (see [generators.md](generators.md), "Generated postings") [specified] |
+| Transaction of a period posted by itself | The period anchor, such as `rent/2026-11` or `phone/n2` (see [schedules.md](schedules.md), "Automatic posting"); its postings `rent/2026-11.<n>` |
 | Transaction converted from a group ledger | `shared:<group ledger name>:<anchor>`, or `shared:<group ledger name>:~<n>` for one without an anchor; its postings numbered under it (see [group-ledgers.md](group-ledgers.md), "Conversion") |
 
-- Generated IDs start with `~`, which an anchor cannot contain, so they never collide with anchors.
+- The IDs that start with `~` never collide with anchors, which cannot contain it. A converted transaction is in the `shared` namespace, and a period is posted by itself only when no transaction is written with its anchor.
 - A transaction dropped while loading still takes its number, whether it is dropped during normalization, such as one with `txn.amount-not-inferable`, or for syntax reported as `syntax.unsupported`. A block that could not be parsed takes none.
 - IDs without an anchor change when records are added before them. To keep an ID, write an anchor.
 - An anchor defined more than once is no record's ID: those records take the IDs they would have without it (see [anchors.md](anchors.md), "Anchors").
@@ -176,7 +178,7 @@ The functions that add, replace or remove records, `addRecords` (see "API"), `ad
 ## API
 
 - `parse(path, text)` reads one file's text into a module (its Raw model, with parse diagnostics). The path is used only as the `source` of its diagnostics.
-- `new Hueke(options)` creates an empty ledger. Options: `timezone` (see [time.md](time.md), "Default time zone"), and `strict` (see "Declarations and strict mode").
+- `new Hueke(options)` creates an empty ledger. Options: `timezone` (see [time.md](time.md), "Default time zone"), `strict` (see "Declarations and strict mode"), and `now`, the time it is (see [time.md](time.md), "Today"). It throws when `now` cannot be read.
 - `load(path, module)` stores a module. It throws after initialization.
 - `init(root)` initializes the ledger from the root path. It throws when called twice, even when the root was missing.
 - `check(ledger)` returns every diagnostic of the ledger (see "Normalization"). It throws before initialization.

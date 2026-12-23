@@ -287,7 +287,7 @@ Status: `implemented`
 A schedule is a declaration: a header, its cycle, then a posting template.
 
 ```text
-schedule %<id> ["description"] [@entity …] [^anchor] [#tag …]
+schedule %<id> [!] ["description"] [@entity …] [^anchor] [#tag …]
     from <date>
     every <n> <unit>
     [from <date>
@@ -308,13 +308,13 @@ schedule %power "Electricity" @TAIPOWER
     Bank:Checking
 ```
 
-- The `%id` is required; without it, `parse.syntax`. The header takes no time and no mark (`*`, `!`, `#`), which are `parse.syntax`.
+- The `%id` is required; without it, `parse.syntax`. The header takes no time, and no mark but `!`, which says that its periods are not posted by themselves (see [../core/schedules.md](../core/schedules.md), "Automatic posting"); a time, `*` or `#` is `parse.syntax`.
 - `from`, `every`, `count`, `until` and the selectors are written as in "Billing cycles", and repeat as they do there. `skip` may repeat, and takes one selector.
 - `override` takes the parameter `date`, followed by a date; `close` and `due` belong to a statement and are `parse.syntax` here.
 - `due` is `parse.unexpected-property`. `follows` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - **Template lines** are written as those of a rule (see "Rules"), without slots: a slot is `template.unknown-slot`. A schedule without template lines is `parse.syntax`.
 - Metadata before the first template line is the schedule's own; metadata under a template line is that posting's.
-- The transaction of a period is written with the period after the header's `%anchor`, `%power/2026-11` or `%power/n4`. The label is the canonical form.
+- The transaction of a period is written with the period after the header's `%anchor`, `%power/2026-11` or `%power/n4`. The label is the canonical form. It may write only what differs from the template, down to no postings at all (see [../core/schedules.md](../core/schedules.md), "Writing only what differs").
 - What a schedule means is described in [../core/schedules.md](../core/schedules.md).
 
 ### Installments
@@ -324,7 +324,7 @@ Status: `implemented`
 An installment plan is a declaration: a header, properties, then a posting template.
 
 ```text
-installment %<id> ["description"] [@entity …] [^anchor] [#tag …]
+installment %<id> [!] ["description"] [@entity …] [^anchor] [#tag …]
     principal <amount>
     count <n>
     method zero-rate | amortized

@@ -1,5 +1,6 @@
 // The periods of schedules and installment plans (docs/core/schedules.md, installments.md): what
-// became of each, judged at a point, and the transaction of a period from the template.
+// became of each, judged at a point; the transaction of a period from the template; and the periods
+// posted by themselves, up to today.
 
 import {
   closingsOf,
@@ -18,6 +19,7 @@ import type {
   Period,
   Posting,
   Schedule,
+  Tag,
   TemplatePosting,
   TimeValue,
   Transaction,
@@ -32,6 +34,8 @@ export interface RecurringLedger {
   readonly transactions: readonly Transaction[];
   readonly schedules: readonly Schedule[];
   readonly installments: readonly Installment[];
+  /** The day it is, in the ledger's time zone; periods are posted by themselves only with it. */
+  readonly today?: string;
 }
 
 /** A period of a schedule, and the transaction in the ledger that says what became of it. */
@@ -43,6 +47,8 @@ interface Judged {
 /** What a schedule and an installment plan have in common at query time. */
 export interface Recurring {
   readonly id: string;
+  /** Whether a period is posted by itself on its date. */
+  readonly automatic: boolean;
   /** The periods in order; those of a schedule without an end are many, and callers stop. */
   readonly walk: () => Iterable<PeriodDate>;
   /** The period a label or `n<number>` names. */
@@ -59,6 +65,7 @@ function ofSchedule(ledger: RecurringLedger, schedule: Schedule): Recurring {
   const { weekStart } = ledger.settings;
   return {
     id,
+    automatic: schedule.automatic,
     walk: () => periodDates(cycle, weekStart),
     find: (period) => findPeriod(cycle, weekStart, period),
     skipped: skippedPeriods(cycle, weekStart),
@@ -73,6 +80,7 @@ export function ofPlan(ledger: RecurringLedger, plan: Installment, at: TimeValue
   for (const p of periods) if (p.date !== undefined) dates.set(p.n, p.date);
   return {
     id: plan.id,
+    automatic: plan.automatic,
     walk: () => periods,
     find: (period) => findPlanPeriod(periods, period),
     skipped: new Set(periods.filter((p) => p.skipped).map((p) => p.n)),
@@ -122,7 +130,7 @@ export class RecurringView {
   readonly #defined = new Map<number, { p: PeriodDate; t: Transaction }>();
 
   constructor(
-    ledger: RecurringLedger,
+    private readonly ledger: RecurringLedger,
     private readonly of: Recurring,
     private readonly at: TimeValue,
   ) {
@@ -148,6 +156,9 @@ export class RecurringView {
           : t.occurrence === "cancelled"
             ? "skipped"
             : "planned";
+    // A period still to come is posted on its date, whatever is asked about the time after it.
+    const { today } = this.ledger;
+    const awaited = this.of.automatic && !t && today !== undefined && date > today;
     return {
       period: {
         cycle: this.of.id,
@@ -157,7 +168,7 @@ export class RecurringView {
         date,
         realization,
         ...(t && { transaction: t.id }),
-        overdue: realization === "planned" && this.at.localEnd > date,
+        overdue: realization === "planned" && !awaited && this.at.localEnd > date,
       },
       ...(t && { transaction: t }),
     };
@@ -240,4 +251,37 @@ function generated(
       effective,
     })),
   };
+}
+
+/**
+ * The transactions of the periods that post themselves (docs/core/schedules.md, "Automatic
+ * posting"): those dated up to today that nothing written says anything about. `written` holds the
+ * keys of the period anchors written on transactions, whether or not they define their period.
+ */
+export function automaticTransactions(
+  ledger: RecurringLedger,
+  written: ReadonlySet<string>,
+): Transaction[] {
+  const posting = [...ledger.schedules, ...ledger.installments].filter((r) => r.automatic);
+  if (ledger.today === undefined || posting.length === 0) return [];
+  const at = parseTime(ledger.today, ledger.settings);
+  return posting.flatMap(({ id }) => {
+    const of = recurring(ledger, id, at);
+    if (!of) return [];
+    const system: Tag = {
+      scope: "system",
+      ref: { name: ledger.schedules.some((s) => s.id === id) ? "schedule" : "installment" },
+    };
+    return new RecurringView(ledger, of, at)
+      .upTo(at.localEnd)
+      .filter((j) => j.period.realization === "planned" && !j.transaction)
+      .map((j) => of.planned(j.period))
+      .filter((t) => !written.has(t.id))
+      .map((t) => ({
+        ...t,
+        occurrence: "occurred" as const,
+        tags: [...t.tags, system],
+        postings: t.postings.map((p) => ({ ...p, tags: [...p.tags, system] })),
+      }));
+  });
 }

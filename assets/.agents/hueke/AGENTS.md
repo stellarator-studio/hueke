@@ -30,7 +30,7 @@ hueke <command> [arguments] --file <root file> [--root <dir>] [options]
 | `obligations [account…]` | What others owe the user and what the user owes: original, repaid, remaining |
 | `periods <anchor> --at <day>` | A card's statements: closing and due dates, amount, paid, remaining, overdue. For a schedule's or an installment plan's anchor, its periods: paid, skipped, planned or overdue |
 | `installments [<plan>…] --at <day>` | Installment plans: borrowed, repaid, remaining, periods paid |
-| `planned [<schedule>…] --period <time> --at <day>` | The payments of schedules and installment plans still to come or overdue |
+| `planned [<schedule>…] --period <time> --at <day>` | The payments of schedules and installment plans still to come or overdue; those whose date has passed count in every command unless marked `!`. `--now <day>`, on any command, says which day it is |
 | `trades <commodity> [account…] --in <commodity>` | Purchases and sales of a stock or currency: price, cost, realized gain, average cost |
 | `holdings [commodity] [account…] --in <commodity> --at <day>` | What is held, with its cost; `--value ledger` adds value and unrealized gain at the ledger's prices, `--price AAPL=175` at a given one |
 | `group '#scope:anchor'` or `group '^anchor'` | A record and every record tagged with its anchor |
@@ -91,6 +91,6 @@ When the ledger is open in Obsidian with the Hueke plugin, the plugin reloads wh
 
 1. `hueke reconcile <account> --file … --at <statement date> --balance`: compare the postings with the statement the user gives.
 2. Add what is missing; correct what differs (see the rules above).
-3. Mark the postings that match the statement as cleared with `*` (on the header when every posting is checked, else before the posting's account).
+3. Mark the postings that match the statement as cleared with `*` (on the header when every posting is checked, else before the posting's account). A period of a schedule or an installment plan that counted by itself has no line to mark: write its transaction, `2026-11-05 * %rent/2026-11`.
 4. Add a Balance assertion at the statement date: `2026-10-31 balance Bank:Checking 9,100 NTD`.
 5. `hueke check` must report no `balance.mismatch` for it.

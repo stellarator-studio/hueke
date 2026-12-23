@@ -27,7 +27,7 @@ Every feature carries one status.
 | [architecture.md](architecture.md) | What the package provides, modules, dependency direction, source layout, which document drives which code and tests, rules for the public API |
 | [core/values.md](core/values.md) | Amounts, numbers as written, arithmetic in amounts and on values, prices and costs |
 | [core/commodities.md](core/commodities.md) | Commodities, the commodity hierarchy, aliases, declared and inferred precision, item mode, display names and formats |
-| [core/time.md](core/time.md) | Time values, time zones, weeks, the two time axes, comparing times, time predicates |
+| [core/time.md](core/time.md) | Time values, time zones, today, weeks, the two time axes, comparing times, time predicates |
 | [core/accounts.md](core/accounts.md) | Accounts, the account hierarchy, account roots, account anchors and display names, obligation and pad settings, allowed commodities, active periods, combined income and expense, untyped accounts |
 | [core/anchors.md](core/anchors.md) | Anchors, tags and scopes, primary tags, groups, refunds, looking records up by ID |
 | [core/entities.md](core/entities.md) | Entities, references and roles, display names |
@@ -36,7 +36,7 @@ Every feature carries one status.
 | [core/obligations.md](core/obligations.md) | Obligation accounts, lending and repayment, the entities of an obligation, progress, settling, `obligations` |
 | [core/cycles.md](core/cycles.md) | Cycles, periods and segments, overrides, billing cycles, closing transactions, statement ranges, due dates, statement status, `periods` and `periodRange` |
 | [core/installments.md](core/installments.md) | Installment plans, their dates and amounts, progress, `installments` |
-| [core/schedules.md](core/schedules.md) | Schedules, their templates, fulfilling a period, `plannedTransactions` |
+| [core/schedules.md](core/schedules.md) | Schedules, their templates, automatic posting, fulfilling a period, writing only what differs from the template, `plannedTransactions` |
 | [core/generators.md](core/generators.md) | Splits, `paid-by`, split tables, per-posting rules, posting templates, generated postings |
 | [core/group-ledgers.md](core/group-ledgers.md) | Group ledgers, shared accounts, conversion, actual payments, closing a shared account |
 | [core/query.md](core/query.md) | Filtering, metadata axes, ordering, grouping and period labels, aggregation, listing breakdown lines; the account tree, `balance` and `register` |

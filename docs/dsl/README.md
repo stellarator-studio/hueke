@@ -38,7 +38,7 @@ An index of the symbols; where each may stand, and how symbols that look alike a
 
 | Symbol | Meaning | Written in |
 | --- | --- | --- |
-| `*`, `!`, `#` after a header's time | Header mark: `*` sets the status (cleared); `!` and `#` set the occurrence (planned, cancelled) | [records.md](records.md), "Transaction headers" |
+| `*`, `!`, `#` after a header's time | Header mark: `*` sets the status (cleared); `!` and `#` set the occurrence (planned, cancelled). `!` also after the `%id` of a schedule or an installment plan | [records.md](records.md), "Transaction headers" |
 | `*` at the start of a posting line | This posting is cleared | [records.md](records.md), "Postings" |
 | `=`, `..`, `[Zone]`, `±hh:mm` | Effective and accounting time, an interval, a time zone, a UTC offset | [records.md](records.md), "Time values" |
 | `[time]` after a posting's amount | The posting's own effective time | [records.md](records.md), "Postings" |

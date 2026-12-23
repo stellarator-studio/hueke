@@ -20,7 +20,7 @@ export const registerCommand: Command = {
     "register [account...] --file <path> [--at <time>] [--period <time>] [--overlaps <time>]\n" +
     "  [--covers <time>] [--axis <axis>] [--status <status,...>] [--involves <commodity,...>]\n" +
     "  [--id <id,...>] [--who <entity,...>] [--tag <tag,...>] [--primary <anchor>]\n" +
-    "  [--breakdown <name,...>] [--planned] [--cancelled] [--all] [--name] [--pairs] [--strict]",
+    "  [--breakdown <name,...>] [--planned] [--cancelled] [--all] [--name] [--pairs] [--strict] [--now <time>]",
   options: [...FILTERS, ...OCCURRENCE, "all", "name", "pairs"],
   accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

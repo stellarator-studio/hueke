@@ -182,7 +182,7 @@ Status: `implemented`
 | --- | --- |
 | `@`: price or entity | `@` or `@@` followed by whitespace is a price; followed by a letter or `_`, an entity; anything else is `parse.syntax` |
 | `*`, `×` | `*` at the start of a posting line, or as a lone token after a header's time: cleared. In a breakdown, `*` or `×` comes before the unit price |
-| `!` | Only as a lone token after a header's time: planned. At the start of a posting line: `parse.syntax` |
+| `!` | Only as a lone token: after a header's time, planned; after the `%id` of a schedule or an installment plan, its periods are not posted by themselves. At the start of a posting line: `parse.syntax` |
 | `#` | After a header's time, followed by whitespace or the end of the line: cancelled. Joined to text (`#x`): a tag. `##x`: `parse.syntax`. At the start of a posting line: `parse.syntax`. So `2026-10-12 # "Lunch"` is cancelled, and `2026-10-12 #travel` is an unchecked transaction with a tag |
 | `-` | At the start of a line, not joined to a digit or a word: a breakdown (see "Line classes"). Joined to a number: a minus sign. Inside an identifier: an ordinary character |
 | `%`, `#`, `^`, `@` | Symbols only outside quotes and at the start of a token; `10%` and `AB-1#2` are not affected |

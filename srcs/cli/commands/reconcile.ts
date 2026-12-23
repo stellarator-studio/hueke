@@ -17,7 +17,7 @@ import { mark, postingIndex, postingRows, postingTable } from "./postings.js";
 export const reconcileCommand: Command = {
   usage:
     "reconcile <account> --at <time> --file <path> [--statement <period>] [--overdue]\n" +
-    "  [--balance] [--strict]",
+    "  [--balance] [--strict] [--now <time>]",
   options: ["at", "balance", "statement", "overdue"],
   accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {

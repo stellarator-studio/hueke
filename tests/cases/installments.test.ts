@@ -17,6 +17,7 @@ import type {
   InstallmentProgress,
   Period,
   PlannedTransaction,
+  Transaction,
   TransactionData,
 } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, ledger, modules, SHARED } from "./ledger.js";
@@ -119,10 +120,14 @@ const planned = (h: Ledger, range: string, at = AT, schedules?: readonly string[
     ({ transaction: t }) => `${t.id} ${t.effective.localDate}`,
   );
 
-const amounts = (p: PlannedTransaction | undefined): string[] =>
-  (p?.transaction.postings ?? []).map(
-    (x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`,
-  );
+/** The postings of a transaction as "account value commodity". */
+const lines = (t: Transaction | undefined): string[] =>
+  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
+
+const amounts = (p: PlannedTransaction | undefined): string[] => lines(p?.transaction);
+
+const byId = (h: Ledger, id: string): Transaction | undefined =>
+  h.transactions.find((t) => t.id === id);
 
 const NEXT = '2026-10-12 * "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash\n';
 
@@ -202,6 +207,41 @@ describe("the example", () => {
       "Expenses:Interest 31 NTD",
       "Bank:Checking -1048 NTD",
     ]);
+  });
+});
+
+describe("the example with now", () => {
+  it("posts the period of November, from the card to the debt", () => {
+    const h = ledger(EXAMPLE, { now: "2026-12-01" });
+    expect(codes(h)).toEqual([]);
+    const n2 = byId(h, "phone/n2");
+    expect(n2).toMatchObject({
+      status: "none",
+      occurrence: "occurred",
+      effective: { localDate: "2026-11-25" },
+    });
+    expect(lines(n2)).toEqual([
+      "Liabilities:Installments 3000 NTD",
+      "Liabilities:CreditCard -3000 NTD",
+    ]);
+    expect(phoneAt(h, "2026-12-01")).toBe("phone 36000 6000 30000 2/12");
+    expect(planned(h, "2026-11..2026-12", "2026-12-01")).toEqual(["phone/n3 2026-12-25"]);
+  });
+  it("dates period 4 on the day the card closes, and posts it then", () => {
+    const text = `${card(["override 2027-01 close 2027-02-02"])}${bought()}${phone()}`;
+    const last = (now: string) => ledger(text, { now }).transactions.at(-1)?.id;
+    expect(last("2027-02-01")).toBe("phone/n3");
+    expect(last("2027-02-02")).toBe("phone/n4");
+  });
+  it("posts nothing more once paid off early with the periods left skipped", () => {
+    const text = (skip: readonly string[]) =>
+      `${card()}${bought()}${phone(skip)}${repaid('2027-01-15 * "Paid off" #installment:phone', "27000")}`;
+    const h = ledger(text(["skip n4..n12"]), { now: "2028-12-31" });
+    expect(codes(h)).toEqual([]);
+    expect(phoneAt(h, "2028-12-31")).toBe("phone 36000 36000 0 3/12 settled");
+    // Without the skip, they are still posted on their dates.
+    const more = ledger(text([]), { now: "2028-12-31" });
+    expect(phoneAt(more, "2028-12-31")).toBe("phone 36000 63000 -27000 12/12");
   });
 });
 
@@ -1191,6 +1231,8 @@ describe("parse errors", () => {
     ["a planned mark on the header", header('! %loan "Loan"')],
     ["a cancelled mark on the header", header('# %loan "Loan"')],
     ["a time on the header", header('2026-11-05 %loan "Loan"')],
+    ["a cleared mark after the anchor", header('%loan * "Loan"')],
+    ["a cancelled mark after the anchor", header('%loan # "Loan"')],
     ["no principal", without("principal")],
     ["no count", without("count")],
     ["no method", without("method")],
@@ -1441,6 +1483,187 @@ describe("the transaction of a period", () => {
     const text =
       '2026-10-12 "Phone" #installment:phone\n    Assets:Cash  1 NTD\n    Bank:Checking\n';
     expect(serialize(with_(""), raw(text))).toBe(text);
+  });
+});
+
+describe("the mark of a plan", () => {
+  const header = (text: string, now?: string) =>
+    ledger(loan([], LOAN_TERMS, LOAN_TEMPLATE, text), now === undefined ? {} : { now });
+  it("is `!` after the anchor, and leaves its periods to be written", () => {
+    const h = header('%loan ! "Loan" @lender', "2026-12-31");
+    expect(codes(h)).toEqual([]);
+    expect(h.installments[0]?.automatic).toBe(false);
+    expect(h.transactions).toEqual([]);
+    expect(periodOf(h, 1, "2026-12-31", "loan")).toMatchObject({
+      realization: "planned",
+      overdue: true,
+    });
+    expect(header('%loan "Loan"').installments[0]?.automatic).toBe(true);
+  });
+  it.each(['%loan ! ! "Loan"', '%loan "Loan" !'])(
+    "is written once, before the description: %s is not loaded",
+    (text) => {
+      const h = header(text);
+      expect(codes(h)).toEqual(["parse.token-order"]);
+      expect(h.installments).toEqual([]);
+    },
+  );
+});
+
+describe("automatic posting", () => {
+  it("gives a period its figures, its number and the tag of a plan", () => {
+    const h = ledger(loan([], LOAN_TERMS, LOAN_TEMPLATE, '%loan "Loan" @lender #fixed'), {
+      now: "2026-12-05",
+    });
+    expect(codes(h)).toEqual([]);
+    expect(h.transactions.map((t) => t.id)).toEqual(["loan/n1", "loan/n2"]);
+    const t = byId(h, "loan/n2");
+    expect(lines(t)).toEqual([
+      "Liabilities:Loan 955 NTD",
+      "Expenses:Interest 111 NTD",
+      "Bank:Checking -1066 NTD",
+    ]);
+    expect(t).toMatchObject({
+      source: "main.hueke",
+      span: h.installments[0]?.span,
+      description: "Loan",
+      refs: [{ role: "person", entity: "lender" }],
+      occurrence: "occurred",
+      status: "none",
+      effective: { localDate: "2026-12-05" },
+      accounting: { literal: "2026-12" },
+      tags: [
+        { scope: "tag", ref: { name: "fixed" } },
+        { scope: "system", ref: { name: "installment" } },
+      ],
+    });
+    expect(t).not.toHaveProperty("origin");
+  });
+  it("counts in the progress of the plan from each date on", () => {
+    const h = ledger(`${card()}${bought()}${phone()}`, { now: "2026-11-25" });
+    expect(phoneAt(h, "2026-10-24")).toBe("phone 36000 0 36000 0/12");
+    expect(phoneAt(h, "2026-10-25")).toBe("phone 36000 3000 33000 1/12");
+    expect(phoneAt(h, "2026-11-24")).toBe("phone 36000 3000 33000 1/12");
+    expect(phoneAt(h, "2026-11-25")).toBe("phone 36000 6000 30000 2/12");
+    // After today nothing more is posted, and nothing is overdue.
+    expect(phoneAt(h, "2027-01-31")).toBe("phone 36000 6000 30000 2/12");
+    expect(periodOf(h, 3, "2027-01-31")).toMatchObject({
+      date: "2026-12-25",
+      realization: "planned",
+      overdue: false,
+    });
+  });
+  it("leaves out what skip names or a transaction stands for", () => {
+    const h = ledger(
+      `${loan(["skip n2", "override n4 date 2027-01-31"])}2026-11-05 ! %loan/2026-11\n`,
+      { now: "2027-01-31" },
+    );
+    expect(codes(h)).toEqual([]);
+    const posted = h.transactions.filter((t) => t.occurrence === "occurred");
+    expect(posted.map((t) => `${t.id} ${t.effective.localDate}`)).toEqual([
+      "loan/n3 2027-01-05",
+      "loan/n4 2027-01-31",
+    ]);
+  });
+
+  const closed = (date: string, now?: string) =>
+    ledger(
+      `${card()}${bought()}${phone()}${date} * %card/2026-11 "Closed"\n`,
+      now === undefined ? {} : { now },
+    );
+  it("goes by the day the card closed, once that is known", () => {
+    const n2 = (h: Ledger) => byId(h, "phone/n2")?.effective.localDate;
+    const early = closed("2026-11-23", "2026-11-23");
+    expect(codes(early)).toEqual([]);
+    expect(n2(early)).toBe("2026-11-23");
+    expect(n2(closed("2026-11-27", "2026-11-27"))).toBe("2026-11-27");
+    expect(phoneAt(closed("2026-11-27", "2026-11-27"), "2026-11-27")).toBe(
+      "phone 36000 6000 30000 2/12",
+    );
+  });
+  it("does not count a closing transaction dated after today", () => {
+    const h = closed("2026-11-27", "2026-11-26");
+    expect(codes(h)).toEqual([]);
+    expect(byId(h, "phone/n2")?.effective.localDate).toBe("2026-11-25");
+    expect(periodOf(h, 2, "2026-11-27")).toMatchObject({
+      date: "2026-11-25",
+      realization: "fulfilled",
+    });
+    expect(byId(closed("2026-11-23", "2026-11-22"), "phone/n2")).toBeUndefined();
+  });
+  it("uses accounts only the template names", () => {
+    const text = loan([], LOAN_TERMS, [
+      "Liabilities:Scooter  amount",
+      "Expenses:Interest  interest",
+      "Assets:Wallet",
+    ]);
+    const h = ledger(text, { now: "2026-11-05" });
+    expect(codes(h)).toEqual([]);
+    expect(balanceOf(h, "Assets:Wallet", "2026-11-05")).toBe("-1066");
+    const strict = ledger(text, { now: "2026-12-05", strict: true });
+    expect(diagnostics(strict, "strict.undeclared")).toHaveLength(3);
+  });
+  it("reports a period that does not balance once for the plan", () => {
+    const off = loan([], LOAN_TERMS, [
+      "Liabilities:Loan  amount",
+      "Expenses:Interest  interest",
+      "Bank:Checking  -1000 NTD",
+    ]);
+    const h = ledger(off, { now: "2026-12-31" });
+    expect(h.transactions).toHaveLength(2);
+    expect(codes(h)).toEqual(["txn.unbalanced"]);
+  });
+});
+
+describe("a period's transaction that writes only what differs", () => {
+  const with_ = (text: string, extra: readonly string[] = []) => ledger(`${loan(extra)}${text}`);
+  const n1 = (h: Ledger) => lines(byId(h, "loan/n1"));
+  it("takes the period's own figures", () => {
+    const h = with_("2026-12-07 * %loan/n2\n");
+    expect(codes(h)).toEqual([]);
+    expect(byId(h, "loan/n2")).toMatchObject({ description: "Loan", status: "cleared" });
+    expect(lines(byId(h, "loan/n2"))).toEqual([
+      "Liabilities:Loan 955 NTD",
+      "Expenses:Interest 111 NTD",
+      "Bank:Checking -1066 NTD",
+    ]);
+    // A label names the same period.
+    expect(lines(byId(with_("2026-12-07 * %loan/2026-12\n"), "loan/n2"))).toEqual(
+      lines(byId(h, "loan/n2")),
+    );
+  });
+  it("replaces the line that differs", () => {
+    const h = with_("2026-11-05 * %loan/n1\n    Expenses:Interest  125 NTD\n");
+    expect(codes(h)).toEqual([]);
+    expect(n1(h)).toEqual([
+      "Liabilities:Loan 946 NTD",
+      "Expenses:Interest 125 NTD",
+      "Bank:Checking -1071 NTD",
+    ]);
+  });
+  it("leaves out the line of an interest that is zero", () => {
+    const h = with_("2026-11-05 * %loan/n1\n", ["override n1 interest 0 NTD"]);
+    expect(codes(h)).toEqual([]);
+    expect(n1(h)).toEqual(["Liabilities:Loan 946 NTD", "Bank:Checking -946 NTD"]);
+    // The template of that period has no line to replace.
+    const written = with_("2026-11-05 * %loan/n1\n    Expenses:Interest  5 NTD\n", [
+      "override n1 interest 0 NTD",
+    ]);
+    expect(codes(written)).toEqual(["txn.unbalanced"]);
+    expect(n1(written)).toEqual(["Expenses:Interest 5 NTD"]);
+  });
+  it.each(["Bank:Checking  -1066 NTD", "Bank:Checking"])(
+    "gets no interest when it balances without, with %s",
+    (bank) => {
+      const h = with_(`2026-11-05 * %loan/n1\n    Liabilities:Loan  1066 NTD\n    ${bank}\n`);
+      expect(codes(h)).toEqual([]);
+      expect(n1(h)).toEqual(["Liabilities:Loan 1066 NTD", "Bank:Checking -1066 NTD"]);
+      expect(byId(h, "loan/n1")).not.toHaveProperty("description");
+    },
+  );
+  it("counts in the progress of the plan", () => {
+    const h = ledger(`${card()}${bought()}${phone()}2026-10-25 * %phone/n1\n`);
+    expect(phoneAt(h, AT)).toBe("phone 36000 3000 33000 1/12");
   });
 });
 

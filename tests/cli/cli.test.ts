@@ -33,18 +33,21 @@ interface Result {
 
 /**
  * Runs `hueke` with the files given, under /ledger as the current directory unless given. Text is
- * split at spaces; a list of arguments is passed as it is, for an argument with spaces.
+ * split at spaces; a list of arguments is passed as it is, for an argument with spaces. `now` is
+ * what the computer's clock says.
  */
 function hueke(
   args: string | readonly string[],
   files: Record<string, string> = { "/ledger/main.hueke": MAIN },
   cwd = "/ledger",
+  now = "2026-11-01",
 ): Result {
   let stdout = "";
   let stderr = "";
   const status = run(typeof args === "string" ? args.split(" ").filter(Boolean) : [...args], {
     cwd,
     version: () => "1.2.3",
+    now: () => now,
     readFile: (path) => {
       const text = files[path];
       if (text === undefined) throw new Error(`ENOENT: ${path}`);
@@ -538,6 +541,7 @@ describe("register", () => {
     run(["balance", "Bank", "--file", "main.hueke"], {
       cwd: "/ledger",
       version: () => "1.2.3",
+      now: () => "2026-11-01",
       readFile: (path) => files[path as keyof typeof files],
       stdout: () => order.push("stdout"),
       stderr: () => order.push("stderr"),
@@ -790,7 +794,7 @@ commodity NTD
 
 account Bank:Checking %checking
 
-schedule %rent "Rent" @landlord
+schedule %rent ! "Rent" @landlord
     from 2026-09-05
     every 1 month
     skip 2026-12
@@ -843,21 +847,20 @@ describe("planned", () => {
       stderr: "",
     });
   });
-  it("prints one row with no account or amount for a planned transaction without postings", () => {
+  it("prints the template's postings for a planned transaction without postings", () => {
     const bare = { "/ledger/main.hueke": `${RENT}\n2026-11-25 ! %rent/2026-11 "To be agreed"\n` };
     const args = "planned --file main.hueke --period 2026-11 --at 2026-11-26";
-    const table = hueke(args, bare);
-    expect(table).toMatchObject({ status: 0, stderr: "" });
-    expect(table.stdout.trimEnd().split(/ {2,}/)).toEqual([
-      "2026-11-25",
-      "rent/2026-11",
-      "To be agreed",
-      "overdue",
-    ]);
-    expect(table.stdout.split("\n")).toHaveLength(2);
+    expect(hueke(args, bare)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-25  rent/2026-11  To be agreed  Expenses:Housing   15,000 NTD  overdue\n" +
+        "2026-11-25  rent/2026-11  To be agreed  Bank:Checking     -15,000 NTD  overdue\n",
+      stderr: "",
+    });
     expect(hueke(`${args} --format csv`, bare).stdout).toBe(
       "date,id,description,account,amount,commodity,overdue\n" +
-        "2026-11-25,rent/2026-11,To be agreed,,,,true\n",
+        "2026-11-25,rent/2026-11,To be agreed,Expenses:Housing,15000,NTD,true\n" +
+        "2026-11-25,rent/2026-11,To be agreed,Bank:Checking,-15000,NTD,true\n",
     );
   });
   it("lists every schedule without arguments, and only those named with them", () => {
@@ -931,6 +934,88 @@ describe("periods of a schedule", () => {
   });
 });
 
+describe("--now", () => {
+  const files = {
+    "/ledger/main.hueke": `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+installment %loan "Loan"
+    principal 3000 NTD
+    count 3
+    method zero-rate
+    from 2026-10-10
+    every 1 month
+    Liabilities:Loan   amount
+    Bank:Checking
+
+2026-09-20 * "Loan paid out" #installment:loan
+    Bank:Checking        3000 NTD
+    Liabilities:Loan    -3000 NTD
+
+2026-10-31 balance Bank:Checking -28000 NTD
+`,
+  };
+  /** The balance of the rent, with the options given and what the clock says. */
+  const housing = (options: string, clock?: string): string | undefined =>
+    hueke(
+      `balance Expenses:Housing --file main.hueke --format csv ${options}`,
+      files,
+      "/ledger",
+      clock,
+    )
+      .stdout.split("\n")
+      .find((line) => line.startsWith("Expenses:Housing,"))
+      ?.split(",")[3];
+
+  it("posts the periods up to that day, for every command", () => {
+    expect(housing("--now 2026-10-04")).toBe("15000");
+    expect(housing("--now 2026-10-05")).toBe("30000");
+    // The Balance holds once both October periods are posted.
+    const check = "check --file main.hueke --now";
+    expect(hueke(`${check} 2026-10-10`, files)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`${check} 2026-10-09`, files).stdout).toContain("balance.mismatch");
+    const at = "--file main.hueke --at 2026-10-31 --now 2026-10-10";
+    expect(hueke(`periods rent ${at}`, files).stdout).toBe(
+      "1  2026-09  2026-09-05  fulfilled\n" +
+        "2  2026-10  2026-10-05  fulfilled\n" +
+        "3  2026-11  2026-11-05  planned\n",
+    );
+    expect(hueke(`installments ${at}`, files).stdout).toBe(
+      "loan  Loan  3,000  1,000  2,000 NTD  1/3\n",
+    );
+    const planned = "planned rent --file main.hueke --period 2026-10 --at 2026-10-05 --now";
+    expect(hueke(`${planned} 2026-10-05`, files).stdout).toBe("");
+    expect(hueke(`${planned} 2026-10-04`, files).stdout).toContain("rent/2026-10");
+  });
+  it("takes an instant, whose day is the one in the ledger's time zone", () => {
+    expect(housing("--now 2026-10-04T16:00:00Z")).toBe("30000");
+    expect(housing("--now 2026-10-04T15:59:59Z")).toBe("15000");
+  });
+  it("is what the computer's clock says by default, and takes its place when written", () => {
+    expect(housing("", "2026-10-04T16:00:00.000Z")).toBe("30000");
+    expect(housing("", "2026-10-04T15:59:59.999Z")).toBe("15000");
+    expect(housing("--now 2026-09-05", "2026-10-05")).toBe("15000");
+  });
+  it.each(["today", "2026-13-01", "2026-10", "2026-10-05T09:00"])(
+    "is a usage error with %s",
+    (now) => {
+      for (const command of ["check", "balance", "periods rent --at 2026-10-05"]) {
+        const r = hueke(`${command} --file main.hueke --now ${now}`, files);
+        expect(r).toMatchObject({ status: 2, stdout: "" });
+        expect(r.stderr).toMatch(/^hueke: /);
+      }
+    },
+  );
+});
+
 describe("group of a schedule", () => {
   const files = { "/ledger/main.hueke": RENT };
   it("lists the schedule without a date, then the members", () => {
@@ -968,7 +1053,7 @@ installment %phone "Phone"
     Liabilities:Installments     amount
     Liabilities:CreditCard
 
-installment %loan "Loan"
+installment %loan ! "Loan"
     principal 12000 NTD
     count 12
     method amortized
@@ -1275,6 +1360,7 @@ describe("usage errors", () => {
     expect(r).toMatchObject({ status: 2, stdout: "" });
     expect(r.stderr).toMatch(/^Usage: hueke <command>/);
     expect(hueke("balance --help").stdout).toMatch(/^Usage: hueke balance/);
+    expect(hueke("check --help").stdout).toContain("--now");
   });
   it.each(["--help", "-h", "check --help", "check -h"])("%s prints usage and exits 0", (args) => {
     const r = hueke(args);

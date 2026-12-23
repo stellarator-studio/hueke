@@ -38,6 +38,7 @@ Status: `implemented`
 | `--root <dir>` | The ledger's root directory; logical paths start here. Default: the current directory. |
 | `--file <path>` | The root file. Required. An absolute path is used as is; any other path starts from the current directory. Either way it must be inside `--root`. |
 | `--strict` | Strict mode for every kind, whatever the ledger says, as when creating the ledger with strict mode. |
+| `--now <time>` | The time it is, a day or an instant with its offset from UTC (see [core/time.md](core/time.md), "Today"): schedules and installment plans post their periods up to that day. Default: the computer's clock. Give it to get the same result on another day. One that cannot be read is a usage error. |
 
 - Files are read as UTF-8 and parsed. Each is loaded under its path relative to `--root`, with `/` separators.
 - Starting from the root file, `hueke` reads every file the modules include, and every group ledger that shared accounts refer to, as `referencedSources` lists them (see [core/modules.md](core/modules.md), "API"); then it initializes the ledger from the root file. An included file that cannot be read is left out, so Core reports `module.missing` for it; a group ledger that cannot be read, `shared.unknown-module`. A root file that cannot be read is a usage error (see "Exit status").
@@ -161,7 +162,7 @@ Status: `implemented`
 `planned [<schedule>…] --period <time> --at <time>` lists the planned transactions of schedules and installment plans, from `plannedTransactions` (see [core/schedules.md](core/schedules.md), "API").
 
 - The arguments are the anchors of schedules and plans; without any, all of them. An anchor that names neither is a usage error. `--period` and `--at` are required.
-- It prints one row per posting, or for a planned transaction written without postings one row with an empty account and amount: `date`, `id` (the period anchor), `description`, `account`, `amount`, `commodity`, `overdue`. In a table, `overdue` is shown as `overdue` or empty; in CSV, as `true` or `false`.
+- It prints one row per posting: `date`, `id` (the period anchor), `description`, `account`, `amount`, `commodity`, `overdue`. In a table, `overdue` is shown as `overdue` or empty; in CSV, as `true` or `false`.
 - `periods` takes the anchor of a schedule or a plan too, and then prints `n`, `label`, `date`, `realization` and `overdue`, and for a plan each period's `amount`, `interest`, `fee` and `commodity`. `--overdue` keeps the overdue periods.
 
 ### `installments`

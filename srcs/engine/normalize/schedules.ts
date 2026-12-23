@@ -62,6 +62,7 @@ export function scheduleOf(s: ScheduleCycle, template: Transaction): Schedule {
     source: s.source,
     ...(span && { span }),
     cycle: s.cycle,
+    automatic: s.data.mark === undefined,
     ...(description !== undefined && { description }),
     refs,
     ...(primaryTag !== undefined && { primaryTag }),

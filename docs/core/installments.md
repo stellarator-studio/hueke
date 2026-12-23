@@ -1,6 +1,6 @@
 # Installments
 
-An **installment plan** describes a debt repaid in a fixed number of **periods**: a phone paid in 12 months, a statement turned into installments, a loan. It holds the principal, the number of periods, the calculation method and a posting template. From these Core works out each period's principal, interest and fee, and gives a **planned transaction** for every period that has not happened. What is still owed comes from the postings, not from the plan. This document covers declaring a plan, its dates, its amounts, what happens to each period, progress and `installments`. Cycles are in [cycles.md](cycles.md); planned transactions and what becomes of a period are as for [schedules](schedules.md).
+An **installment plan** describes a debt repaid in a fixed number of **periods**: a phone paid in 12 months, a statement turned into installments, a loan. It holds the principal, the number of periods, the calculation method and a posting template. From these Core works out each period's principal, interest and fee, and gives a transaction for every period: **planned** before its date, and posted by itself on it. What is still owed comes from the postings, not from the plan. This document covers declaring a plan, its dates, its amounts, what happens to each period, progress and `installments`. Cycles are in [cycles.md](cycles.md); planned transactions and what becomes of a period are as for [schedules](schedules.md).
 
 ## Features
 
@@ -29,7 +29,7 @@ An **installment plan** describes a debt repaid in a fixed number of **periods**
 | `cycle` | Its own cycle; absent when it follows another. |
 | `follows` | The billing cycle it follows: the account's `anchor`, the date it starts `from`, and `first`, the number of the statement that is period 1. |
 | `liability` | The account of the template line whose slot is `amount`: what is still owed is there. |
-| `description`, `refs`, `primaryTag`, `primaryTarget`, `tags`, `meta` | As on a schedule (see [schedules.md](schedules.md), "Concepts"). |
+| `automatic`, `description`, `refs`, `primaryTag`, `primaryTarget`, `tags`, `meta` | As on a schedule (see [schedules.md](schedules.md), "Concepts"). |
 | `periods` | Every period as planned: `n`, `label`, `nominal`, `date` when overridden, `skipped`, `rate` with `amortized`, `amount` (its principal), `interest`, `fee`, and `postings`, the template with these figures in place of its slots. |
 
 **Slot**: a word that stands for a period's figure on a template line: `amount` (the principal of the period), `interest` or `fee`, each optionally with `-` before it.
@@ -82,6 +82,8 @@ Status: `implemented`
 
 - A period anchor is written with the number, `%phone/n3`; the label, `%phone/2026-12`, is accepted. The number is the canonical form, since a plan is counted in periods.
 - A period is `fulfilled`, `skipped`, `planned` or overdue exactly as on a schedule (see [schedules.md](schedules.md), "Fulfilling a period"). The transaction's own amounts count, and may differ from the plan's.
+- A period is posted by itself on its date as on a schedule (see [schedules.md](schedules.md), "Automatic posting"), with its figures in the slots and the tag `#system:installment`; a plan whose header is marked `!` posts none. A period of a plan that follows a billing cycle is dated on the statement's closing date as known today: a closing transaction dated after today does not count yet.
+- A period's transaction may write only what differs from the template, as on a schedule (see [schedules.md](schedules.md), "Writing only what differs"). The template lines are those of that period: the slots hold its figures, and a line for interest or a fee that is zero is left out.
 - `plannedTransactions` gives the periods of plans too, with the slots filled in.
 
 ### Progress of a plan
@@ -93,7 +95,7 @@ Status: `implemented`
 - `original` is the total of the postings that add to the debt; `repaid`, of those that reduce it, whether by a period, an early repayment or a refund; `remaining` is `original − repaid`; `settled` when nothing remains within the tolerance of Balance assertions. A plan whose debt is not written yet is not settled.
 - The debt written and `principal` should agree: when `original`, over the whole ledger, is not zero and differs from `principal`, `installment.principal-mismatch` is reported.
 - `#installment:` naming anything but a plan is `tag.wrong-target`; a plan that is written but not loaded is still a plan.
-- **Paying off early**: write the repayment with `#installment:<id>` and `skip` the periods that will not happen.
+- **Paying off early**: write the repayment with `#installment:<id>` and `skip` the periods that will not happen; otherwise they are still posted on their dates.
 
 ## API
 
@@ -126,6 +128,7 @@ installment %phone "Phone"
 | --- | --- |
 | `installments(ledger, { at: "2026-10-25" })` | `phone`: original 36000, repaid 3000, remaining 33000, 1 of 12 |
 | `plannedTransactions(ledger, { range: "2026-11", at: "2026-10-25" })` | `phone/n2` on 2026-11-25, 3000 NTD from `Liabilities:CreditCard` to `Liabilities:Installments` |
+| `now: "2026-12-01"` given when creating the ledger | `phone/n2` is posted on 2026-11-25, not cleared: repaid 6000, 2 of 12 |
 | `override 2027-01 close 2027-02-02` on the card | Period 4 is on 2027-02-02; still 12 periods |
 | 27000 NTD repaid on 2027-01-15 after period 3, tagged `#installment:phone`, and `skip n4..n12` | Settled; nothing more is planned |
 

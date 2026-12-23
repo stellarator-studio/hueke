@@ -68,7 +68,7 @@ All amounts in these rows are in the quote commodity; quantities are in the held
 | `commodity`, `quote` | The commodity asked about, and the other commodity. |
 | `unitPrice` | One unit of `commodity` in `quote`. |
 | `basis` | `posting` or `price`: a posting's price or cost, or a price record. |
-| `written` | Whether `unitPrice` is as written: a price record, or a posting's unit price (`@`) or unit cost (`{…}`). A total (`@@`, `{{…}}`) divided by the quantity, the price of a posting Core generated or converted, or a price turned around, is not. |
+| `written` | Whether `unitPrice` is as written: a price record, or a posting's unit price (`@`) or unit cost (`{…}`). A total (`@@`, `{{…}}`) divided by the quantity, the price of a posting Core generated, converted or took from a template, or a price turned around, is not. |
 | `transaction`, `posting` | For a posting: the IDs of its transaction and of the posting. |
 | `source`, `span` | For a price record: where it is written. |
 

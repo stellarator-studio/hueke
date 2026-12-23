@@ -147,6 +147,7 @@ export interface Schedule {
   readonly source: SourcePath;
   readonly span?: SourceSpan;
   readonly cycle: Cycle;
+  readonly automatic: boolean; // its periods post themselves; false with `!` in the header
   readonly description?: string;
   readonly refs: readonly Reference[];
   readonly primaryTag?: string;
@@ -188,6 +189,7 @@ export interface Installment {
   readonly cycle?: Cycle;
   readonly follows?: { readonly anchor: string; readonly from: string; readonly first: number };
   readonly liability: Id;
+  readonly automatic: boolean; // as on a schedule
   readonly description?: string;
   readonly refs: readonly Reference[];
   readonly primaryTag?: string;

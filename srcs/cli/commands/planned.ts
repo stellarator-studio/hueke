@@ -16,7 +16,7 @@ const COLUMNS = ["date", "id", "description", "account", "amount", "commodity", 
 
 export const plannedCommand: Command = {
   usage:
-    "planned [schedule...] --period <time> --at <time> --file <path> [--strict]\n" +
+    "planned [schedule...] --period <time> --at <time> --file <path> [--strict] [--now <time>]\n" +
     "  [--format table|csv]",
   options: ["at", "period"],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
@@ -38,8 +38,6 @@ export const plannedCommand: Command = {
         ...cells,
         csvFormat ? String(period.overdue === true) : period.overdue === true ? "overdue" : "",
       ];
-      // A transaction written without postings still shows that its period is due.
-      if (t.postings.length === 0) return [row(t.effective, csvFormat ? ["", "", ""] : ["", ""])];
       return t.postings.map((p) => row(p.effective, [p.account, ...amount(p.amount)]));
     });
     io.stdout(csvFormat ? csv(COLUMNS, rows) : table(rows, [4]));
