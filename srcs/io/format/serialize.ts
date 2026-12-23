@@ -4,6 +4,7 @@
 
 import { markedNumber } from "../../data/model/display.js";
 import { findPeriod, findPlanPeriod } from "../../data/model/cycle.js";
+import { compareText } from "../../data/model/order.js";
 import type {
   Account,
   Cycle,
@@ -19,6 +20,7 @@ import type {
   BalanceData,
   BreakdownLine,
   DeclarationData,
+  HeaderTailData,
   ItemChild,
   ItemData,
   Note,
@@ -27,6 +29,7 @@ import type {
   PaidByLine,
   PriceData,
   PriceRecordData,
+  PropertyLine,
   SplitLine,
   TagData,
   TransactionData,
@@ -74,6 +77,30 @@ const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>
   entity: ["display-name"],
   module: ["share"],
 };
+/** Of a schedule or an installment plan: what comes before its segments, and what after them. */
+const RULE_ORDER = {
+  schedule: { before: [], after: ["count", "until", "skip", "override"] },
+  installment: {
+    before: [
+      "principal",
+      "count",
+      "method",
+      "rate",
+      "periodic-rate",
+      "rounding",
+      "absorb",
+      "fee",
+      "follows",
+    ],
+    after: ["skip", "override"],
+  },
+} as const satisfies Partial<
+  Record<DeclarationData["kind"], Record<"before" | "after", readonly string[]>>
+>;
+/** Properties whose value is an amount. */
+export const AMOUNTS: ReadonlySet<string> = new Set(["principal", "fee"]);
+/** What `override` sets that is an amount. */
+export const AMOUNT_OVERRIDES: ReadonlySet<string> = new Set(["amount", "interest", "fee"]);
 /** Properties whose value is a few tokens, written with single spaces between them. */
 export const TOKENS: ReadonlySet<string> = new Set(["alias", "source", "self", "map", "share"]);
 /** Under `statement`, after its segments: each `from` with its `every`, in `from` order. */
@@ -137,32 +164,54 @@ class Writer {
           ? `%${scopedText(t.anchor)}`
           : `%${t.anchor.name}/${this.period(t.anchor)}`,
       );
-    if (t.description !== undefined) head.push(quote(t.description));
-    head.push(...t.refs.map(reference));
-    if (t.primaryTag) head.push(`^${scopedText(t.primaryTag.ref)}`);
-    head.push(...t.tags.map((x) => this.tag(x)));
+    head.push(...this.tail(t));
     const out = [trail(head.join(" "), t.trailer)];
     for (const line of t.lines) {
       if (line.kind === "property") throw new Unwritable(`transaction ${line.key}`);
       out.push(this.child(line, RECORD));
     }
 
-    // The numbers of the postings end in one column: the leftmost one that leaves every line at
-    // least two spaces between its lead and its number.
-    const postings = t.postings.map((p) => this.posting(p));
+    if (t.postings.some((p) => p.slot)) throw new Unwritable("a slot in a transaction");
+    return [...out, ...this.postings(t.postings)];
+  }
+
+  /**
+   * Posting lines with their child lines. Their numbers end in one column, the leftmost one that
+   * leaves every line at least two spaces between its lead and its number; the slots of a template
+   * start in one, likewise.
+   */
+  private postings(written: readonly PostingData[]): string[] {
+    const out: string[] = [];
+    const postings = written.map((p) => this.posting(p));
+    const slots = Math.max(
+      0,
+      ...postings.map((p) => (p.slot === undefined ? 0 : p.lead.length + 2)),
+    );
     const column = Math.max(
       0,
       ...postings.map((p) => (p.number === undefined ? 0 : p.lead.length + 2 + p.number.length)),
     );
     for (const [i, p] of postings.entries()) {
       const amount =
-        p.number === undefined
-          ? ""
-          : `${" ".repeat(column - p.lead.length - p.number.length)}${p.number} ${p.commodity ?? ""}`;
-      out.push(trail(`${RECORD}${p.lead}${amount}${p.rest}`, t.postings[i]?.trailer));
-      for (const line of t.postings[i]?.lines ?? []) out.push(this.postingChild(line));
+        p.slot !== undefined
+          ? `${" ".repeat(slots - p.lead.length)}${p.slot}`
+          : p.number === undefined
+            ? ""
+            : `${" ".repeat(column - p.lead.length - p.number.length)}${p.number} ${p.commodity ?? ""}`;
+      out.push(trail(`${RECORD}${p.lead}${amount}${p.rest}`, written[i]?.trailer));
+      for (const line of written[i]?.lines ?? []) out.push(this.postingChild(line));
     }
     return out;
+  }
+
+  /** What a header says after its anchor: the description, the entities and the tags. */
+  private tail(t: HeaderTailData): string[] {
+    return [
+      ...(t.description === undefined ? [] : [quote(t.description)]),
+      ...t.refs.map(reference),
+      ...(t.primaryTag ? [`^${scopedText(t.primaryTag.ref)}`] : []),
+      ...t.tags.map((x) => this.tag(x)),
+    ];
   }
 
   balance(b: BalanceData): string[] {
@@ -186,6 +235,7 @@ class Writer {
   }
 
   declaration(d: DeclarationData): string[] {
+    if (d.kind === "schedule" || d.kind === "installment") return this.rule(d, RULE_ORDER[d.kind]);
     let head: string;
     switch (d.kind) {
       case "option": {
@@ -219,6 +269,53 @@ class Writer {
         throw new Unwritable(`${d.kind} ${line.key}`);
     const lines = inOrder(d.lines, order);
     return [trail(head, d.trailer), ...lines.map((l) => this.child(l, RECORD))];
+  }
+
+  /** A schedule or an installment plan: its header, its properties, then its template. */
+  private rule(
+    d: DeclarationData,
+    { before, after }: Record<"before" | "after", readonly string[]>,
+  ): string[] {
+    if (!d.anchor) throw new Unwritable(`${d.kind} without an anchor`);
+    const head = [d.kind, `%${anchorText(d.anchor)}`];
+    if (d.mark) head.push(d.mark);
+    if (d.tail) head.push(...this.tail(d.tail));
+    const known = [...before, "from", "every", ...after];
+    for (const line of d.lines)
+      if (line.kind === "property" && (line.children || !known.includes(line.key)))
+        throw new Unwritable(`${d.kind} ${line.key}`);
+    // The segments by their `from`, each with its `every`, where `from` comes in the order.
+    const froms = d.lines.filter((l) => l.kind === "property" && l.key === "from");
+    const sorted = [...froms].sort((a, b) => compareText(valueOf(a), valueOf(b)));
+    let segment: ItemChild | undefined;
+    const place = (line: ItemChild): number => {
+      if (line.kind === "note") return known.length + sorted.length * 2;
+      if (line.key === "from") segment = line;
+      else if (line.key !== "every") {
+        const at = known.indexOf(line.key);
+        return at < before.length ? at : at + sorted.length * 2;
+      }
+      if (!segment) throw new Unwritable(`${d.kind} every before from`);
+      return before.length + sorted.indexOf(segment) * 2 + (line.key === "every" ? 1 : 0);
+    };
+    return [
+      trail(head.join(" "), d.trailer),
+      ...inPlace(d.lines, place).map((l) =>
+        l.kind === "note"
+          ? wholeLine(l.note, RECORD)
+          : trail(`${RECORD}${l.key} ${this.ruleValue(l)}`, l.trailer),
+      ),
+      ...this.postings(d.postings),
+    ];
+  }
+
+  /** The value of a line of a schedule or an installment plan: amounts canonical, else its tokens. */
+  private ruleValue({ key, value: text }: PropertyLine): string {
+    if (AMOUNTS.has(key)) return this.amount(text);
+    const [selector = "", param = "", ...rest] = text.trim().split(/\s+/);
+    if (key === "override" && AMOUNT_OVERRIDES.has(param))
+      return `${selector} ${param} ${this.amount(rest.join(" "))}`;
+    return [selector, param, ...rest].join(" ").trim();
   }
 
   // ---- Lines ----
@@ -264,6 +361,7 @@ class Writer {
 
   private posting(p: PostingData): {
     lead: string;
+    slot?: string;
     number?: string;
     commodity?: string;
     rest: string;
@@ -281,7 +379,7 @@ class Writer {
     if (p.anchor) rest.push(`%${anchorText(p.anchor)}`);
     rest.push(...p.refs.map(reference), ...p.tags.map((x) => this.tag(x)));
     const tail = rest.map((r) => ` ${r}`).join("");
-    if (p.slot) throw new Unwritable("a template posting");
+    if (p.slot) return { lead, slot: `${p.slot.negated ? "-" : ""}${p.slot.name}`, rest: tail };
     if (p.amount === undefined) return { lead, rest: tail };
     const amount = this.amount(p.amount);
     const space = amount.lastIndexOf(" ");
@@ -445,20 +543,23 @@ function value(text: string): string {
  * belongs to the line above it and moves with it; comments before any property stay first.
  */
 function inOrder(lines: readonly ItemChild[], order: readonly string[]): ItemChild[] {
+  return inPlace(lines, (l) => (l.kind === "property" ? order.indexOf(l.key) : order.length));
+}
+
+/** Lines by the place each has, a whole-line comment with the line above it. */
+function inPlace(lines: readonly ItemChild[], place: (line: ItemChild) => number): ItemChild[] {
   const lead: ItemChild[] = [];
-  const groups: ItemChild[][] = [];
+  const groups: { readonly at: number; readonly lines: ItemChild[] }[] = [];
   for (const line of lines) {
     const last = groups.at(-1);
-    if (line.kind === "note" && line.note.kind === "comment") (last ?? lead).push(line);
-    else groups.push([line]);
+    if (line.kind === "note" && line.note.kind === "comment") (last?.lines ?? lead).push(line);
+    else groups.push({ at: place(line), lines: [line] });
   }
-  const rank = (g: ItemChild[]): number => {
-    const [first] = g;
-    return first?.kind === "property" ? order.indexOf(first.key) : order.length;
-  };
   // Array.prototype.sort is stable: repeated properties and Metadata keep their written order.
-  return [...lead, ...groups.sort((a, b) => rank(a) - rank(b)).flat()];
+  return [...lead, ...groups.sort((a, b) => a.at - b.at).flatMap((g) => g.lines)];
 }
+
+const valueOf = (line: ItemChild): string => (line.kind === "property" ? line.value : "");
 
 /** An include path is one token: quoted when it holds whitespace or a character listed in docs/dsl/formatting.md. */
 function includePath(text: string): string {

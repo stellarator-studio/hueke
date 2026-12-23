@@ -23,11 +23,13 @@ export {
   addRecords,
   addTransaction,
   removeTransaction,
+  replaceRule,
   replaceTransaction,
   type AddBalanceOptions,
   type AddRecordsOptions,
   type AddTransactionOptions,
   type RemoveTransactionOptions,
+  type ReplaceRuleOptions,
   type ReplaceTransactionOptions,
 } from "./io/format/record.js";
 export {

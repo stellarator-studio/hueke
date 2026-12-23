@@ -1339,6 +1339,23 @@ describe("writing records: replacing", () => {
     expect(brunch?.postings[0]?.breakdown.map((b) => b.name)).toEqual(["Bubble tea", "Toast"]);
     expect(txn(again, "~2")?.description).toBe("Taxi");
   });
+  it("leaves the comments before the next record where they are", () => {
+    const text = `${TWO}
+; next week
+
+2026-10-20 "Tea"
+    Expenses:Food  60 NTD
+    Assets:Cash
+`;
+    const h = one(text);
+    const origin = txn(h, "~2")?.origin;
+    if (!origin) throw new Error("an origin expected");
+    const write = (transaction: TransactionData) =>
+      reload(h, [replaceTransaction(h, { id: "~2", transaction })]).data.get("main.hueke")?.text;
+    expect(write({ ...origin, description: "Cab" })).toContain("\n\n; next week\n\n2026-10-20");
+    const postings = origin.postings.map((p) => ({ ...p, lines: [] }));
+    expect(write({ ...origin, postings })).not.toContain("next week");
+  });
   it("does not check what loading checks", () => {
     const h = one(TWO);
     const origin = txn(h, "~2")?.origin;
