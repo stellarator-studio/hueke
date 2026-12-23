@@ -211,6 +211,31 @@ account Liabilities:CreditCard %card
 
 Spec: `dsl/records.md` "Billing cycles", `core/cycles.md`.
 
+## Schedules
+
+A transaction that recurs, such as rent. Nothing is counted until a real transaction names the period:
+
+```hueke
+schedule %rent "Rent" @landlord
+    from 2026-09-05
+    every 1 month
+    skip 2026-12
+    override 2027-01 date 2027-01-08
+    Expenses:Housing   15000 NTD
+    Bank:Checking
+
+2026-10-06 * %rent/2026-10 "October rent"
+    Expenses:Housing   15800 NTD
+    Bank:Checking
+```
+
+- Written in the root file. Template lines take no mark, cost, `[time]` or `%anchor`.
+- The paid transaction has its own date and amounts, and no accounting time. A cancelled one (`#`) skips its period.
+- A new amount: end the schedule with `until <date>` and write another one with its own anchor.
+- `hueke periods rent --at <time>` and `hueke planned --period <time> --at <time>` list what is due.
+
+Spec: `dsl/records.md` "Schedules", `core/schedules.md`.
+
 ## Group ledgers
 
 A shared expense file (a trip with friends) starts with `module shared "description"` and `share @<entity> <ratio>` lines, and is read into the user's ledger through an account under a root of type `shared` with `source <path> as <name>`, `self @<entity>` and `map` lines. It is advanced; read `core/group-ledgers.md` before writing one.
@@ -220,7 +245,7 @@ A shared expense file (a trip with friends) starts with `module shared "descript
 These are reserved or specified but not implemented; `check` reports them as `syntax.unsupported` and the record that writes them is not loaded. Do not write them:
 
 - `split` and `paid-by` under a posting (a group ledger takes `split` among its members), and `share`/`into` on a transaction; `rule` declarations.
-- `schedule`, `installment`; a period after an anchor other than a card's (`%rent/2026-11`).
+- `installment`; `follows` on a schedule; a period after an anchor that is neither a card's nor a schedule's.
 - `allow`, `deny`, `active` under an account.
 
 The option `--meta` does not work yet either: using it is a usage error.

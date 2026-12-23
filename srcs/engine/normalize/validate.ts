@@ -54,41 +54,16 @@ interface ValidationInput {
     readonly transactions: readonly Transaction[];
     readonly commodities: ReadonlyMap<Id, Commodity>;
   }[];
+  /** The templates of the schedules, read as transactions. */
+  readonly templates: readonly Transaction[];
 }
 
 export function validate(input: ValidationInput): Diagnostic[] {
   const out: Diagnostic[] = [];
   const { transactions, commodities } = input;
 
-  for (const t of transactions) {
-    if (!t.origin) continue; // generated records balance by construction
-    const source = t.source;
-    unbalanced(t, commodities, out);
-    for (const p of t.postings) {
-      const c = commodities.get(p.amount.commodity);
-      // Only amounts as written are checked: a filled-in amount has no digits written.
-      const written = input.decimals.get(p);
-      if (!c || written === undefined) continue;
-      if (c.item && !isInteger(rational(p.amount.value)))
-        out.push(
-          diagnostic(
-            "item.fractional",
-            `${p.amount.value} ${c.id} is not a whole number of items`,
-            source,
-            p.span,
-          ),
-        );
-      if (!c.item && c.precisionWritten && written > c.precision)
-        out.push(
-          diagnostic(
-            "posting.excess-precision",
-            `${p.amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
-            source,
-            p.span,
-          ),
-        );
-    }
-  }
+  for (const t of transactions) if (t.origin) written(t, input, out); // generated ones balance
+  for (const t of input.templates) written(t, input, out);
 
   for (const g of input.groups) for (const t of g.transactions) unbalanced(t, g.commodities, out);
 
@@ -97,6 +72,35 @@ export function validate(input: ValidationInput): Diagnostic[] {
   obligationPostings(input, out);
   refunds(input, out);
   return out;
+}
+
+/** A transaction as written, or a schedule's template: it balances, and its amounts fit. */
+function written(t: Transaction, input: ValidationInput, out: Diagnostic[]): void {
+  unbalanced(t, input.commodities, out);
+  for (const p of t.postings) {
+    const c = input.commodities.get(p.amount.commodity);
+    // Only amounts as written are checked: a filled-in amount has no digits written.
+    const digits = input.decimals.get(p);
+    if (!c || digits === undefined) continue;
+    if (c.item && !isInteger(rational(p.amount.value)))
+      out.push(
+        diagnostic(
+          "item.fractional",
+          `${p.amount.value} ${c.id} is not a whole number of items`,
+          t.source,
+          p.span,
+        ),
+      );
+    if (!c.item && c.precisionWritten && digits > c.precision)
+      out.push(
+        diagnostic(
+          "posting.excess-precision",
+          `${p.amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
+          t.source,
+          p.span,
+        ),
+      );
+  }
 }
 
 function unbalanced(

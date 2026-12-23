@@ -62,6 +62,7 @@ export {
   type PeriodsOptions,
   type ReconcileOptions,
 } from "./finance/cycles.js";
+export { plannedTransactions, type PlannedTransactionsOptions } from "./finance/schedules.js";
 export { pairedPostings } from "./engine/query/pairs.js";
 export type * from "./finance/valuation.js";
 export { convert, priceAt, prices } from "./finance/valuation.js";

@@ -28,7 +28,8 @@ hueke <command> [arguments] --file <root file> [--root <dir>] [options]
 | `register [account…]` | Balances, each followed by its postings |
 | `reconcile <account> --at <day>` | Opening, postings, closing and the uncleared postings of one account; `--balance` adds a running balance; on a card with a billing cycle, one view per statement |
 | `obligations [account…]` | What others owe the user and what the user owes: original, repaid, remaining |
-| `periods <anchor> --at <day>` | A card's statements: closing and due dates, amount, paid, remaining, overdue |
+| `periods <anchor> --at <day>` | A card's statements: closing and due dates, amount, paid, remaining, overdue. For a schedule's anchor, its periods: paid, skipped, planned or overdue |
+| `planned [<schedule>…] --period <time> --at <day>` | The payments of schedules still to come or overdue |
 | `trades <commodity> [account…] --in <commodity>` | Purchases and sales of a stock or currency: price, cost, realized gain, average cost |
 | `holdings [commodity] [account…] --in <commodity> --at <day>` | What is held, with its cost; `--value ledger` adds value and unrealized gain at the ledger's prices, `--price AAPL=175` at a given one |
 | `group '#scope:anchor'` or `group '^anchor'` | A record and every record tagged with its anchor |

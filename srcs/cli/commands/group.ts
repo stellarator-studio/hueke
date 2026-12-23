@@ -69,7 +69,7 @@ function refOf(text: string): AnchorRef {
   return { name: scope === "tag" ? name : text };
 }
 
-/** The record that defines the anchor: occurred first, then planned or cancelled, then accounts. */
+/** The record that defines the anchor: occurred first, then planned or cancelled, then accounts and schedules. */
 function anchorRecord(
   hueke: Hueke,
   anchor: string,
@@ -86,5 +86,7 @@ function anchorRecord(
       return ["anchor", time(t.effective), "transaction", anchor, t.description ?? ""];
   }
   const account = hueke.accounts.find((a) => a.anchor === anchor);
-  return account && ["anchor", "", "account", account.id, ""];
+  if (account) return ["anchor", "", "account", account.id, ""];
+  const schedule = hueke.schedules.find((s) => s.id === anchor);
+  return schedule && ["anchor", "", "schedule", schedule.id, schedule.description ?? ""];
 }

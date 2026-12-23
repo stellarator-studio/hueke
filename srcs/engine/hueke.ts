@@ -13,9 +13,10 @@ import type {
   LedgerSettings,
   Posting,
   PriceRecord,
+  Schedule,
   Transaction,
 } from "../data/model/types.js";
-import type { AnchorRef, ModuleData } from "../data/raw/model.js";
+import type { AnchorRef, ItemData, ModuleData } from "../data/raw/model.js";
 import { logicalPath } from "../data/source/paths.js";
 import {
   position,
@@ -47,6 +48,7 @@ import {
 } from "./normalize/groups.js";
 import { expandPads } from "./normalize/pad.js";
 import { buildRecords } from "./normalize/records.js";
+import { scheduleCycles, scheduleOf, scheduleTemplate } from "./normalize/schedules.js";
 import { obligationEntities, type ObligationEntities } from "./normalize/shared.js";
 import { validate } from "./normalize/validate.js";
 
@@ -66,6 +68,8 @@ interface Internals {
   obligations: ObligationEntities;
   /** The group ledgers, read: their transactions are checked in validation. */
   groups: readonly Group[];
+  /** The templates of the schedules, read as transactions: each is checked in validation. */
+  templates: readonly Transaction[];
   validated?: Diagnostic[];
   /** What each Balance's check found: pads in expansion, `hard` Balances in validation. */
   readonly checks: Map<Balance, BalanceCheck>;
@@ -102,6 +106,7 @@ export class Hueke {
   balances: Balance[] = [];
   prices: PriceRecord[] = [];
   groups: GroupLedger[] = [];
+  schedules: Schedule[] = [];
 
   readonly #options: HuekeOptions;
   #initialized = false;
@@ -131,6 +136,7 @@ export class Hueke {
       order,
       obligations: new Map(),
       groups: [],
+      templates: [],
       checks: new Map(),
     };
     internals.set(this, inner);
@@ -164,11 +170,13 @@ export class Hueke {
     );
     inner.groups = groups;
 
-    // Periods of billing cycles are named by their labels (docs/core/cycles.md).
+    // Periods of billing cycles and schedules are named by their labels (docs/core/cycles.md).
+    const cycles = scheduleCycles(modules.items, declared.settings.weekStart, out);
     const periods = periodNames(
       modules.items,
       declared.accounts,
-      modules.billing,
+      modules,
+      cycles,
       declared.settings.weekStart,
       out,
     );
@@ -198,16 +206,28 @@ export class Hueke {
     // Steps 3 to 5: records, with inherited times and status, totals and filled-in amounts
     const built = buildRecords(modules.items, (source) => ({ ...base, source }));
     let { records, transactions } = built;
+    // A schedule whose anchor is defined more than once has no name to go by.
+    const templates = cycles.flatMap((c) => {
+      if (duplicated.has(c.id)) return [];
+      const template = scheduleTemplate(c, { ...base, source: c.source });
+      return template ? [{ of: c, template }] : [];
+    });
     const { balances, prices } = built;
     // Tags and primary tags, once every record that defines an anchor is built.
     const resolved = resolveTags(
-      transactions,
+      [...transactions, ...templates.map((t) => t.template)],
       declared.accounts.values(),
       decimals,
       out,
       sharedNames(groups),
       periods,
+      templates.map((t) => t.of.id),
     );
+    inner.templates = resolved.splice(transactions.length);
+    this.schedules = inner.templates.flatMap((t, i) => {
+      const own = templates[i];
+      return own ? [scheduleOf(own.of, t)] : [];
+    });
     const replaced = new Map(transactions.map((t, i) => [t, resolved[i] as Transaction]));
     records = records.map((r) => ("postings" in r ? (replaced.get(r) ?? r) : r));
     transactions = resolved;
@@ -274,7 +294,15 @@ export class Hueke {
       for (const ref of t.refs) uses.push({ source: t.source, span: t.span, entity: ref.entity });
       postingUses(t);
     };
+    // The template of a schedule stands at the place of its declaration.
+    const place = new Map(modules.items.map((x, i) => [x.item, i]));
+    const pending = inner.templates.map((t, i) => ({
+      t,
+      at: place.get(templates[i]?.of.data as ItemData) ?? 0,
+    }));
     for (const r of records) {
+      const at = r.origin ? (place.get(r.origin) ?? 0) : 0;
+      while ((pending[0]?.at ?? Infinity) < at) transactionUses(pending.shift()?.t as Transaction);
       if ("postings" in r) {
         transactionUses(r);
         continue;
@@ -294,6 +322,7 @@ export class Hueke {
       const pad = padded.get(r);
       if (pad) postingUses(pad, r.span);
     }
+    for (const { t } of pending) transactionUses(t);
     for (const t of converted) transactionUses(t);
     const objects = this.#resolve(declared, usedDecimals, uses, out);
     this.commodities = [...objects.commodities.values()];
@@ -414,6 +443,7 @@ export function check(hueke: Hueke): Diagnostic[] {
     obligations: inner.obligations,
     decimals: inner.decimals,
     groups: inner.groups,
+    templates: inner.templates,
   });
   return [...inner.diagnostics, ...inner.validated];
 }

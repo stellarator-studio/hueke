@@ -45,7 +45,7 @@ flowchart LR
 | --- | --- |
 | Accounting data core | Value types and records: numbers and commodities, time, the Raw model, the derived model, the account hierarchy, the values each ledger setting accepts, logical paths and their resolution, text patches, diagnostic codes and their severities. No rules that need the whole ledger. |
 | Ledger engine | Loading and normalization, anchors and tags, group ledger conversion, splits and rules, validation, queries, `balance`, Balance assertions and `pad`, the reconciliation view. |
-| Financial modules | Views derived after loading that are not plain queries: obligations, refunds, valuation. |
+| Financial modules | Views derived after loading that are not plain queries: obligations, refunds, cycles and statements, schedules, valuation. |
 | File I/O | String conversion only: the parser (text to Raw model), serialization and formatting (Raw model to text; formatting a module is a draft), and the text patches that change a setting. Never reads or writes files. |
 | API | The only entry point. It combines the modules and adds no rules of its own. |
 | CLI | The `hueke` command: reads ledger files, calls the API and prints the result (see [cli.md](cli.md)). |
@@ -86,9 +86,9 @@ Each subdirectory of `srcs/` is one module. Unit tests in `tests/` mirror `srcs/
 | `srcs/data/raw/` | Accounting data core | Raw model, anchor keys, `referencedSources` |
 | `srcs/data/model/` | Accounting data core | Derived model, the account hierarchy, `timeOnAxis`, text order, the values each ledger setting accepts, values written for display (`display.ts`) |
 | `srcs/engine/hueke.ts` | Ledger engine | `Hueke` (`load`, `init`, its options) and `check` |
-| `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, billing cycles and period anchors (`cycles.ts`), records, anchors and tags, group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus one file of helpers the steps share, which the query code and the financial modules also use |
+| `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, billing cycles and period anchors (`cycles.ts`), records, anchors and tags, group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus what became of the periods of schedules (`recurring.ts`), for the financial modules, and one file of helpers the steps share, which the query code and the financial modules also use |
 | `srcs/engine/query/` | Ledger engine | Query filters, grouping, the account tree, `balance` and `register` with settled obligations left out, and the progress of obligations they need for that; `reconcile` |
-| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; valuation: `prices`, `priceAt` and `convert` (`valuation.ts`), `trades` and `holdings` (`holdings.ts`), and the price tables they take (`price-table.ts`) |
+| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; schedules (`schedules.ts`): `plannedTransactions`; valuation: `prices`, `priceAt` and `convert` (`valuation.ts`), `trades` and `holdings` (`holdings.ts`), and the price tables they take (`price-table.ts`) |
 | `srcs/io/parser/` | File I/O | ANTLR grammar, hand-written lexer, error recovery, `parse` |
 | `srcs/io/format/` | File I/O | `serialize`; the functions that return text patches: `setOption` (`option.ts`), `addPrice` (`price.ts`), `addRecords`, `addTransaction`, `replaceTransaction`, `removeTransaction` and `addBalance` (`record.ts`), `markStatus` and `setOccurrence` (`marks.ts`) |
 | `srcs/cli/` | CLI | `main.ts` (the `hueke` binary); argument handling and loading, including following `referencedSources`; one file per subcommand; output formats |
@@ -114,6 +114,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | [core/transactions.md](core/transactions.md) | `srcs/data/model/`, `srcs/engine/normalize/records.ts`, `srcs/engine/normalize/validate.ts`, `srcs/io/format/` (writing transactions) | `tests/cases/transactions.test.ts` |
 | [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts`, `srcs/engine/hueke.ts` (`balanceChecks`), `srcs/io/format/` (`addBalance`) | `tests/cases/balance.test.ts` |
 | [core/cycles.md](core/cycles.md) | `srcs/data/model/cycle.ts` (dates, labels, closing and due dates), `srcs/engine/normalize/cycles.ts` (billing cycles, period anchors, checks), `srcs/engine/normalize/unsupported.ts` and `anchors.ts` (period anchors, `#statement:`), `srcs/finance/cycles.ts` | `tests/cases/cycles.test.ts` |
+| [core/schedules.md](core/schedules.md) | `srcs/data/model/cycle.ts` (dates, labels), `srcs/engine/normalize/schedules.ts` (schedules, templates, checks), `srcs/engine/normalize/recurring.ts` (what became of a period), `srcs/finance/schedules.ts` (`plannedTransactions`), `srcs/finance/cycles.ts` (`periods`) | `tests/cases/schedules.test.ts` |
 | [core/generators.md](core/generators.md) | `srcs/data/model/`, `srcs/engine/normalize/generate.ts` (once written), `srcs/engine/normalize/shared.ts` (tolerance), `srcs/engine/normalize/records.ts` (omitted amounts), `srcs/engine/normalize/validate.ts` | `tests/cases/generators.test.ts` (once written); the tolerance in `tests/cases/group-ledgers.test.ts` |
 | [core/group-ledgers.md](core/group-ledgers.md) | `srcs/data/model/`, `srcs/engine/normalize/modules.ts`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/groups.ts`, `srcs/engine/query/pairs.ts` | `tests/cases/group-ledgers.test.ts` |
 | [core/query.md](core/query.md) | `srcs/engine/query/`, `srcs/data/time/` (predicates) | `tests/cases/query.test.ts` |
@@ -150,6 +151,7 @@ Each document drives the code and tests listed here. When a document changes, th
 | `query`, `balance`, `register`, `periodLabel` | [core/query.md](core/query.md), "API" |
 | `reconcile`, `balanceChecks`, `addBalance` | [core/balance.md](core/balance.md), "API" |
 | `periods`, `periodRange` | [core/cycles.md](core/cycles.md), "API" |
+| `plannedTransactions` | [core/schedules.md](core/schedules.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |
 | `prices`, `priceAt`, `convert`, `addPrice`, `trades`, `holdings` | [core/valuation.md](core/valuation.md), "API" |

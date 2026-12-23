@@ -107,7 +107,7 @@ Status: per code, in the last column.
 | `rule.cap-group-chain` | error | A rule's `cap-group` names a rule that has a `cap-group` itself | The rule produces nothing | `specified` |
 | `rule.input-commodity` | error | An input is not in the commodity a rate takes, as `NTD` in `1 MILE per 30 NTD` | That input produces nothing | `specified` |
 | `rule.input-amount-omitted` | error | A posting tagged `#rule:` omits its amount | Transaction not loaded | `specified` |
-| `template.unknown-slot` | error | A posting template uses a slot its kind does not have (see [generators.md](generators.md), "Posting templates") | The rule produces nothing | `specified` |
+| `template.unknown-slot` | error | A posting template uses a slot its kind does not have; a schedule has none (see [generators.md](generators.md), "Posting templates", and [schedules.md](schedules.md), "Schedule templates") | Block not loaded on a schedule `implemented`; the rule produces nothing `specified` | `implemented` |
 | `template.missing-slot` | error | A rule's template never uses `amount` | The rule produces nothing | `specified` |
 | `posting.signed-price` | warning | A price or cost is negative as written (see [values.md](values.md), "Prices and costs") | Computed without the sign | `implemented` |
 | `breakdown.invalid-figure` | warning | A breakdown figure cannot be read (see [transactions.md](transactions.md), "Breakdowns") | The line keeps its name; its figures are skipped | `implemented` |
@@ -124,7 +124,7 @@ Status: per code, in the last column.
 | `balance.ambiguous` | error | A pad on an obligation account itself, not on one obligation | No record generated | `implemented` |
 | `cycle.incomplete` | error | A cycle has no `from`, or a segment has no `every` (see [cycles.md](cycles.md), "Cycles") | Skipped: the record has no cycle and no periods | `implemented` |
 | `cycle.empty-segment` | warning | A segment has no period left, because a later segment replaces all of it or the cycle ends before it (see [cycles.md](cycles.md), "Segments") | Computed as written | `implemented` |
-| `cycle.unknown-period` | error | An override, a closing transaction or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `implemented` |
+| `cycle.unknown-period` | error | An override, a `skip`, a transaction that defines a period or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `implemented` |
 | `cycle.override-conflict` | warning | A closing transaction and an `override close` both give one period's closing date (see [cycles.md](cycles.md), "Overrides") | Computed with the transaction's date | `implemented` |
 | `cycle.period-accounting-time` | error | A transaction that defines a period writes an accounting time (see [cycles.md](cycles.md), "Closing transactions") | Computed with the period's own accounting time, its month | `implemented` |
 | `statement.missing-anchor` | error | An account with `statement` has no anchor (see [cycles.md](cycles.md), "Billing cycles") | Skipped: the account loads without a billing cycle | `implemented` |
@@ -134,7 +134,7 @@ Status: per code, in the last column.
 | `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
 | `price.duplicate` | warning | Two price records of one pair, in either direction, at the same time; reported on the later one | The later one is used | `implemented` |
 | `module.missing` | error | The root, or a module named by `include`, was not loaded | Root: the ledger is empty. `include`: ignored | `implemented` |
-| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
+| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`, `schedule`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
 | `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, referred to twice, or is the root and referred to (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |
 | `module.missing-declaration` | error | A referenced module does not start with exactly one `module` declaration | The module is not loaded | `implemented` |
 | `include.module-file` | error | An included module has a `module` declaration | The `include` is ignored | `implemented` |
@@ -180,14 +180,14 @@ Some views return diagnostics with their result, about that result only. They de
 
 Status: `implemented`
 
-The parser reads the whole language. Syntax whose feature is not supported yet is reported as `syntax.unsupported` instead of being ignored, so a ledger is never computed as if the line were not there. The message names the syntax, such as `schedule is not supported yet`.
+The parser reads the whole language. Syntax whose feature is not supported yet is reported as `syntax.unsupported` instead of being ignored, so a ledger is never computed as if the line were not there. The message names the syntax, such as `installment is not supported yet`.
 
 | Syntax | Not loaded |
 | --- | --- |
 | A tag with the scope `installment` or `fulfills`, on a transaction or one of its postings | The transaction |
-| A period after an anchor: on a header's `%anchor` that is not a billing cycle's anchor (`%rent/2026-11`), or on a tag other than `statement` (`#x/2026-10`) | The transaction |
+| A period after an anchor: on a header's `%anchor` that is neither a billing cycle's nor a schedule's anchor (`%phone/2026-11`), or on a tag other than `statement` (`#x/2026-10`) | The transaction |
 | An `entity` with `type` | The whole declaration |
-| `schedule`, `installment` | The declaration |
+| `installment`; a `schedule` with `follows` | The declaration |
 | A `rule` with `follows` or `every`; with `per <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
 
 Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").

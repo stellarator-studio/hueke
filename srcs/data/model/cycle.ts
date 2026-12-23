@@ -224,6 +224,21 @@ export function selectedPeriods(
   return Array.from({ length: last.n - first.n + 1 }, (_, i) => first.n + i);
 }
 
+/** The numbers of the periods that the `skip` lines of a schedule's cycle name. */
+export const skippedPeriods = (cycle: Cycle, weekStart: Weekday): Set<number> =>
+  new Set(
+    (cycle.skips ?? []).flatMap((s) => selectedPeriods(cycle, weekStart, s.from, s.to) ?? []),
+  );
+
+/** The `override date` of each period that has one, by period number; the last line wins. */
+export function overrideDates(cycle: Cycle, weekStart: Weekday): Map<number, string> {
+  const dates = new Map<number, string>();
+  for (const o of cycle.overrides)
+    if (o.date !== undefined)
+      for (const n of selectedPeriods(cycle, weekStart, o.from, o.to) ?? []) dates.set(n, o.date);
+  return dates;
+}
+
 /** The due date of a statement closed on `date`. */
 export function dueDate(date: string, due: Due): string {
   if (due.kind === "days") return addDays(date, due.days);

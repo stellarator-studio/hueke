@@ -17,6 +17,7 @@ Each record and declaration is written as a fixed sequence of parts. This docume
 | `include` | `implemented` |
 | Account restrictions | `specified` |
 | Billing cycles | `implemented` |
+| Schedules | `implemented` |
 | Splits | `specified` |
 | Split tables | `specified` |
 | Rules | `specified` |
@@ -277,6 +278,43 @@ account Liabilities:CreditCard %card
 - `follows` and `skip` under `statement` are `parse.unexpected-property`.
 - Any other value that does not fit, such as `every 0 months`, `every 1 fortnight` or `due 16 days`, is `parse.syntax`; a date that names no day is `parse.invalid-time`. The declaration is not loaded.
 - A closing transaction is written with the period after the header's `%anchor`, and a payment names its statement with `#statement:<anchor>/<period>`, on the header or a posting. What they mean is described in [../core/cycles.md](../core/cycles.md).
+
+### Schedules
+
+Status: `implemented`
+
+A schedule is a declaration: a header, its cycle, then a posting template.
+
+```text
+schedule %<id> ["description"] [@entity …] [^anchor] [#tag …]
+    from <date>
+    every <n> <unit>
+    [from <date>
+    every <n> <unit>] …
+    [count <n>]
+    [until <date>]
+    [skip <selector>] …
+    [override <selector> date <date>] …
+    <account> [<amount>] [@entity …] [#tag …]
+    …
+```
+
+```hueke
+schedule %power "Electricity" @TAIPOWER
+    from 2026-08-20
+    every 1 month
+    Expenses:Utilities   1200 NTD
+    Bank:Checking
+```
+
+- The `%id` is required; without it, `parse.syntax`. The header takes no time and no mark (`*`, `!`, `#`), which are `parse.syntax`.
+- `from`, `every`, `count`, `until` and the selectors are written as in "Billing cycles", and repeat as they do there. `skip` may repeat, and takes one selector.
+- `override` takes the parameter `date`, followed by a date; `close` and `due` belong to a statement and are `parse.syntax` here.
+- `due` is `parse.unexpected-property`. `follows` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
+- **Template lines** are written as those of a rule (see "Rules"), without slots: a slot is `template.unknown-slot`. A schedule without template lines is `parse.syntax`.
+- Metadata before the first template line is the schedule's own; metadata under a template line is that posting's.
+- The transaction of a period is written with the period after the header's `%anchor`, `%power/2026-11` or `%power/n4`. The label is the canonical form.
+- What a schedule means is described in [../core/schedules.md](../core/schedules.md).
 
 ### Splits
 

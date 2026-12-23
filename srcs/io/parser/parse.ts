@@ -125,7 +125,7 @@ const REPEATABLE: Partial<Record<DeclarationKind | "transaction", readonly strin
   commodity: ["alias"],
   account: ["map"],
   module: ["share"],
-  schedule: ["from", "every", "override"],
+  schedule: ["from", "every", "override", "skip"],
   installment: ["from", "every", "override"],
   rule: ["active", "cap", "minimum"],
 };
@@ -244,15 +244,14 @@ interface Block {
   lines: ItemChild[];
   postings?: PostingData[];
   posting?: { lines: PostingChild[]; span: { start: number; end: number } };
-  statement?: {
+  statement?: CycleState & {
     children: ItemChild[];
     span: { start: number; end: number };
-    seen: Set<string>;
-    /** Whether the current segment has its `every`; undefined before the first `from`. */
-    every?: boolean;
   };
   /** Keys seen in the record; for a rule, segment keys only since the last `active`. */
   seen: Set<string>;
+  /** Only on a schedule: its cycle. */
+  cycle?: CycleState;
 }
 
 class Builder {
@@ -459,7 +458,12 @@ class Builder {
   }
 
   private closeBlock(): void {
-    if (this.block && !this.broken) this.items.push(this.block.item);
+    const { block } = this;
+    if (block && !this.broken) {
+      if (block.kind === "schedule" && block.postings?.length === 0)
+        this.fail("parse.syntax", "a schedule needs template lines", block.span);
+      else this.items.push(block.item);
+    }
     this.block = undefined;
     this.broken = false;
   }
@@ -726,6 +730,7 @@ class Builder {
         throw new BlockError("parse.unexpected-property", `${block.kind} cannot have postings`);
       const lines: PostingChild[] = [];
       const posting = this.posting(ctx, span, trailer, lines, TEMPLATE.has(block.kind));
+      if (TEMPLATE.has(block.kind)) templateLine(block.kind, posting);
       block.postings.push(posting);
       block.posting = { lines, span };
       delete block.statement;
@@ -794,6 +799,9 @@ class Builder {
     if (!repeatable.includes(key) && block.seen.has(key))
       throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
     block.seen.add(key);
+    // `follows` is reserved: a schedule that writes it is reported as a whole.
+    if (block.kind === "schedule" && key !== "follows")
+      cycleProperty((block.cycle ??= { seen: block.seen }), line, ["date"]);
     if (block.kind === "commodity") {
       if (block.seen.has("item") && block.seen.has("precision"))
         throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
@@ -1203,6 +1211,24 @@ function slotOf(text: string): PostingData["slot"] {
     : undefined;
 }
 
+/** Checks what a template line does not take (docs/dsl/records.md, "Rules" and "Schedules"). */
+function templateLine(kind: Kind, p: PostingData): void {
+  const extra = p.cleared
+    ? "a mark"
+    : p.cost
+      ? "a cost"
+      : p.effective !== undefined
+        ? "a time"
+        : undefined;
+  if (extra !== undefined)
+    throw new BlockError("parse.syntax", `a template posting cannot have ${extra}`);
+  if (kind === "schedule" && p.slot)
+    throw new BlockError(
+      "template.unknown-slot",
+      `a schedule has no slot "${p.slot.name}": write an amount`,
+    );
+}
+
 /**
  * `%name` or `%name/period`, with or without `tag:`; `%shared:<name>` where `shared` is true, on a
  * transaction header (docs/core/anchors.md, "Scoped anchors").
@@ -1353,45 +1379,58 @@ function mapping(value: string): void {
 const UNITS = /^([1-9]\d*) (day|week|month|quarter|year)s?$/;
 const DUE = /^(?:\+(\d+) days?|next-month ([1-9]|[12]\d|3[01]))$/;
 
+/** What the properties of a cycle written so far say about the next one. */
+interface CycleState {
+  readonly seen: Set<string>;
+  /** Whether the current segment has its `every`; undefined before the first `from`. */
+  every?: boolean;
+}
+
 /** Checks one property under `statement`, in the order written. */
-function statementProperty(
-  statement: { seen: Set<string>; every?: boolean },
+function statementProperty(statement: CycleState, line: PropertyLine): void {
+  const { key } = line;
+  if (key === "follows" || key === "skip")
+    throw new BlockError("parse.unexpected-property", `statement does not take "${key}"`);
+  if (key !== "from" && key !== "every" && key !== "override") {
+    if (statement.seen.has(key))
+      throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
+    statement.seen.add(key);
+  }
+  cycleProperty(statement, line, ["close", "due"]);
+}
+
+/**
+ * Checks one property of a cycle, in the order written: under `statement`, or on a schedule.
+ * `params` are the parameters its overrides take.
+ */
+function cycleProperty(
+  cycle: CycleState,
   line: PropertyLine,
+  params: readonly ("close" | "due" | "date")[],
 ): void {
   const { key } = line;
   // Tokens are separated by any run of spaces and tabs (docs/dsl/lexical.md, "Whitespace").
   const value = tokensOf(line.value);
-  if (key === "follows" || key === "skip")
-    throw new BlockError("parse.unexpected-property", `statement does not take "${key}"`);
   if (key === "from") {
-    statement.every = false;
+    cycle.every = false;
     date(value, "from");
-    return;
-  }
-  if (key === "every") {
-    if (statement.every !== false)
+  } else if (key === "every") {
+    if (cycle.every !== false)
       throw new BlockError(
         "parse.syntax",
-        statement.every === undefined
+        cycle.every === undefined
           ? "every comes after a from"
           : "a segment has one every; start another with from",
       );
-    statement.every = true;
+    cycle.every = true;
     if (!UNITS.test(value))
       throw new BlockError("parse.syntax", `every takes a whole number and a unit: "${value}"`);
-    return;
-  }
-  if (key === "override") {
-    override(value);
-    return;
-  }
-  if (statement.seen.has(key))
-    throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
-  statement.seen.add(key);
-  if (key === "count" && !/^[1-9]\d*$/.test(value))
+  } else if (key === "override") override(value, params);
+  else if (key === "skip") selector(value);
+  else if (key === "count" && !/^[1-9]\d*$/.test(value))
     throw new BlockError("parse.syntax", `count takes a whole number from 1: "${value}"`);
-  if (key === "until") date(value, "until");
-  if (key === "due" && !DUE.test(value))
+  else if (key === "until") date(value, "until");
+  else if (key === "due" && !DUE.test(value))
     throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
 }
 
@@ -1408,21 +1447,27 @@ function date(text: string, what: string): void {
   if (error) throw new BlockError("parse.invalid-time", error);
 }
 
-/** `override <selector> close <date>` or `override <selector> due <due>`. */
-function override(text: string): void {
-  const m = /^(\S+) (close|due) (.+)$/.exec(text);
-  if (!m?.[1] || !m[3])
+/** `override <selector> <parameter> <value>`: `close` and `date` take a date, `due` a due. */
+function override(text: string, params: readonly ("close" | "due" | "date")[]): void {
+  const [periods = "", param = "", ...rest] = text.split(" ");
+  const value = rest.join(" ");
+  if (!(params as readonly string[]).includes(param) || value === "")
     throw new BlockError(
       "parse.syntax",
-      `override takes periods, close or due, and a value: "${text}"`,
+      `override takes periods, ${params.join(" or ")}, and a value: "${text}"`,
     );
-  const ends = m[1].split("..");
-  if (ends.length > 2 || ends.some((e) => e === ""))
-    throw new BlockError("parse.syntax", `"${m[1]}" is not a period or a range of periods`);
+  selector(periods);
+  if (param !== "due") date(value, param);
+  else if (!DUE.test(value))
+    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
+}
+
+/** The periods a line selects: a label or a period number, or a range of either. */
+function selector(text: string): void {
+  const ends = text.split("..");
+  if (ends.length > 2 || ends.some((e) => e === "") || /\s/.test(text))
+    throw new BlockError("parse.syntax", `"${text}" is not a period or a range of periods`);
   const kinds = ends.map((e) => (period(e).startsWith("n") ? "n" : "label"));
   if (kinds.length === 2 && kinds[0] !== kinds[1])
-    throw new BlockError("parse.syntax", `"${m[1]}" mixes a label and a period number`);
-  if (m[2] === "close") date(m[3], "close");
-  else if (!DUE.test(m[3]))
-    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${m[3]}"`);
+    throw new BlockError("parse.syntax", `"${text}" mixes a label and a period number`);
 }

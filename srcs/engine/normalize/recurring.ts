@@ -1,0 +1,189 @@
+// The periods of schedules (docs/core/schedules.md): what became of each, judged at a point, and
+// the transaction of a period from the template.
+
+import {
+  findPeriod,
+  labelMonth,
+  overrideDates,
+  periodDates,
+  skippedPeriods,
+  type PeriodDate,
+} from "../../data/model/cycle.js";
+import type {
+  Period,
+  Posting,
+  Schedule,
+  TemplatePosting,
+  TimeValue,
+  Transaction,
+} from "../../data/model/types.js";
+import { matches, parseTime, type TimeContext } from "../../data/time/time.js";
+
+/** What of a ledger the periods depend on. */
+export interface RecurringLedger {
+  readonly settings: TimeContext;
+  readonly transactions: readonly Transaction[];
+  readonly schedules: readonly Schedule[];
+}
+
+/** A period of a schedule, and the transaction in the ledger that says what became of it. */
+interface Judged {
+  readonly period: Period;
+  readonly transaction?: Transaction;
+}
+
+/** What the periods are judged from. */
+export interface Recurring {
+  readonly id: string;
+  /** The periods in order; those of a schedule without an end are many, and callers stop. */
+  readonly walk: () => Iterable<PeriodDate>;
+  /** The period a label or `n<number>` names. */
+  readonly find: (period: string) => PeriodDate | undefined;
+  readonly skipped: ReadonlySet<number>;
+  /** The periods not dated on their nominal date, by number. */
+  readonly dates: ReadonlyMap<number, string>;
+  /** The planned transaction of a period that no transaction defines. */
+  readonly planned: (period: Period) => Transaction;
+}
+
+function ofSchedule(ledger: RecurringLedger, schedule: Schedule): Recurring {
+  const { cycle, id } = schedule;
+  const { weekStart } = ledger.settings;
+  return {
+    id,
+    walk: () => periodDates(cycle, weekStart),
+    find: (period) => findPeriod(cycle, weekStart, period),
+    skipped: skippedPeriods(cycle, weekStart),
+    dates: overrideDates(cycle, weekStart),
+    planned: (period) => generated(ledger, schedule, schedule.postings, period),
+  };
+}
+
+/** The schedule an anchor names; undefined when it names none. */
+export function recurring(ledger: RecurringLedger, anchor: string): Recurring | undefined {
+  const schedule = ledger.schedules.find((s) => s.id === anchor);
+  return schedule && ofSchedule(ledger, schedule);
+}
+
+/** The periods of one schedule, each judged at `at`. */
+export class RecurringView {
+  /** The transactions that define a period and count at `at`, by period number. */
+  readonly #defined = new Map<number, { p: PeriodDate; t: Transaction }>();
+
+  constructor(
+    ledger: RecurringLedger,
+    private readonly of: Recurring,
+    private readonly at: TimeValue,
+  ) {
+    for (const t of ledger.transactions) {
+      const ref = t.origin?.anchor;
+      if (ref?.period === undefined || ref.scope !== undefined || ref.name !== of.id) continue;
+      // One that defines its period has the period anchor, with its label, as its ID.
+      if (!t.id.startsWith(`${of.id}/`)) continue;
+      // What has not happened yet at `at` is not known then.
+      if (t.occurrence === "occurred" && !matches(t.effective, "until", at)) continue;
+      const p = of.find(t.id.slice(of.id.length + 1));
+      if (p) this.#defined.set(p.n, { p, t });
+    }
+  }
+
+  judge(p: PeriodDate): Judged {
+    const t = this.#defined.get(p.n)?.t;
+    const date = t?.effective.localEnd ?? this.of.dates.get(p.n) ?? p.nominal;
+    const realization =
+      t === undefined
+        ? this.of.skipped.has(p.n)
+          ? "skipped"
+          : "planned"
+        : t.occurrence === "occurred"
+          ? "fulfilled"
+          : t.occurrence === "cancelled"
+            ? "skipped"
+            : "planned";
+    return {
+      period: {
+        cycle: this.of.id,
+        n: p.n,
+        label: p.label,
+        nominal: p.nominal,
+        date,
+        realization,
+        ...(t && { transaction: t.id }),
+        overdue: realization === "planned" && this.at.localEnd > date,
+      },
+      ...(t && { transaction: t }),
+    };
+  }
+
+  /** The periods whose month, that of their label, is in `range`, by number. */
+  inMonths(range: TimeValue): Judged[] {
+    const [first, last] = [range.localDate.slice(0, 7), range.localEnd.slice(0, 7)];
+    const out: Judged[] = [];
+    for (const p of this.of.walk()) {
+      const month = labelMonth(p.label);
+      if (month > last) break;
+      if (month >= first) out.push(this.judge(p));
+    }
+    return out;
+  }
+
+  /**
+   * The periods dated up to `end`, by number, and with `following` the first one dated after it. A
+   * period moved by an override or a transaction may be dated apart from its neighbours, so each of
+   * those is looked at whatever its nominal date.
+   */
+  upTo(end: string, following = false): Judged[] {
+    const moved = new Set([...this.of.dates.keys(), ...this.#defined.keys()]);
+    const found = new Map<number, PeriodDate>();
+    for (const p of this.of.walk()) {
+      found.set(p.n, p);
+      // Every later period that nothing moves is dated after this one.
+      if (p.nominal > end && !moved.has(p.n)) break;
+    }
+    for (const n of moved) {
+      const p = this.of.find(`n${String(n)}`);
+      if (p) found.set(n, p);
+    }
+    const all = [...found.values()].map((p) => this.judge(p));
+    let next: Judged | undefined;
+    for (const j of all)
+      if (j.period.date > end && (!next || j.period.date < next.period.date)) next = j;
+    return all
+      .filter((j) => j.period.date <= end || (following && j === next))
+      .sort((x, y) => x.period.n - y.period.n);
+  }
+}
+
+/** The planned transaction of a period that no transaction defines, from the template. */
+function generated(
+  ledger: RecurringLedger,
+  schedule: Schedule,
+  postings: readonly TemplatePosting[],
+  period: Period,
+): Transaction {
+  const id = `${schedule.id}/${period.label}`;
+  const effective = parseTime(period.date, ledger.settings);
+  const { description, primaryTag, primaryTarget } = schedule;
+  return {
+    id,
+    source: schedule.source,
+    ...(schedule.span && { span: schedule.span }),
+    effective,
+    accounting: parseTime(labelMonth(period.label), ledger.settings),
+    ...(description !== undefined && { description }),
+    occurrence: "planned",
+    status: "none",
+    ...(primaryTag !== undefined && { primaryTag }),
+    ...(primaryTarget !== undefined && { primaryTarget }),
+    tags: schedule.tags,
+    refs: schedule.refs,
+    meta: {},
+    postings: postings.map((p, i): Posting => ({
+      ...p,
+      id: `${id}.${String(i + 1)}`,
+      transaction: id,
+      status: "none",
+      effective,
+    })),
+  };
+}

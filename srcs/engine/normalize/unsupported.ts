@@ -7,12 +7,13 @@ import type { ItemData, PostingData, TagData } from "../../data/raw/model.js";
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 
-const UNSUPPORTED_DECLARATIONS = new Set(["schedule", "installment", "rule"]);
+const UNSUPPORTED_DECLARATIONS = new Set(["installment", "rule"]);
 const PROPERTIES = new Set([
   "entity type",
   "account active",
   "account allow",
   "account deny",
+  "schedule follows",
   "transaction share",
   "transaction into",
 ]);
@@ -21,17 +22,17 @@ const PROPERTIES = new Set([
  * The items Core supports, and the transactions it does not, marked dropped; reports every
  * unsupported item. Other unsupported items are left out. With `group` set, for a group ledger,
  * a posting's split and paid-by are not reported: conversion reads them
- * (docs/core/group-ledgers.md, "Group ledgers").
+ * (docs/core/group-ledgers.md, "Group ledgers"). A period may follow the anchors in `cycles`.
  */
 export function supported(
   items: readonly ItemData[],
   source: SourcePath,
   out: Diagnostic[],
   group = false,
-  billing: ReadonlySet<string> = new Set(),
+  cycles: ReadonlySet<string> = new Set(),
 ): { item: ItemData; dropped?: true }[] {
   return items.flatMap((item) => {
-    const what = unsupported(item, group, billing);
+    const what = unsupported(item, group, cycles);
     if (what === undefined) return [{ item }];
     out.push(diagnostic("syntax.unsupported", `${what} is not supported yet`, source, item.span));
     return item.kind === "transaction" ? [{ item, dropped: true as const }] : [];
@@ -67,18 +68,26 @@ export function billingAnchors(items: readonly ItemData[]): Set<string> {
   return anchors;
 }
 
+/** The anchors of the supported schedules a module declares; a period may follow these too. */
+export const scheduleAnchors = (items: readonly ItemData[]): Set<string> =>
+  new Set(
+    items.flatMap((i) =>
+      i.kind === "schedule" && i.anchor && isSupported(i) ? [i.anchor.name] : [],
+    ),
+  );
+
 function unsupported(
   item: ItemData,
   group: boolean,
-  billing: ReadonlySet<string>,
+  cycles: ReadonlySet<string>,
 ): string | undefined {
   if (item.kind === "balance" || item.kind === "price") return undefined;
   if (item.kind === "transaction") {
     for (const line of item.lines)
       if (line.kind === "property" && PROPERTIES.has(`transaction ${line.key}`)) return line.key;
     const anchor = item.anchor;
-    if (anchor?.period !== undefined && (anchor.scope !== undefined || !billing.has(anchor.name)))
-      return "a period after an anchor that names no billing cycle";
+    if (anchor?.period !== undefined && (anchor.scope !== undefined || !cycles.has(anchor.name)))
+      return "a period after an anchor that names no billing cycle or schedule";
     for (const p of item.postings) {
       const what = posting(p, group);
       if (what !== undefined) return what;
@@ -89,6 +98,12 @@ function unsupported(
   for (const line of item.lines)
     if (line.kind === "property" && PROPERTIES.has(`${item.kind} ${line.key}`))
       return `${item.kind} ${line.key}`;
+  const header = tags(item.tail?.tags ?? []);
+  if (header !== undefined) return header;
+  for (const p of item.postings) {
+    const what = posting(p, group);
+    if (what !== undefined) return what;
+  }
   return undefined;
 }
 

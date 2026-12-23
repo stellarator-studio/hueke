@@ -95,9 +95,17 @@ export type Due =
 export interface CycleOverride {
   readonly from: string; // a label or `n<number>`, as written
   readonly to?: string;
-  readonly param: "close" | "due";
+  readonly param: "close" | "due" | "date"; // `date` on a schedule, the others on a statement
   readonly close?: string; // a local date, for `close`
+  readonly date?: string; // a local date, for `date`
   readonly due?: Due; // for `due`
+  readonly span?: SourceSpan;
+}
+
+/** A `skip` line of a schedule: the periods it selects, from and to inclusive. */
+export interface CycleSkip {
+  readonly from: string; // a label or `n<number>`, as written
+  readonly to?: string;
   readonly span?: SourceSpan;
 }
 
@@ -106,6 +114,7 @@ export interface Cycle {
   readonly count?: number;
   readonly until?: string; // a local date
   readonly overrides: readonly CycleOverride[]; // in source order; unknown periods left out
+  readonly skips?: readonly CycleSkip[]; // only when written; unknown periods left out
 }
 
 export interface BillingCycle {
@@ -120,8 +129,37 @@ export interface Period {
   readonly label: string;
   readonly nominal: string; // a local date
   readonly date: string; // the actual date: for a billing cycle, the closing date
-  readonly realization: "planned" | "fulfilled";
+  readonly realization: "planned" | "fulfilled" | "skipped"; // skipped only for a schedule
   readonly transaction?: Id;
+  readonly overdue?: boolean; // only for a schedule
+}
+
+// ---------- Schedules (docs/core/schedules.md) ----------
+
+/** A template line of a schedule: what the postings of its planned transactions have in common. */
+export type TemplatePosting = Pick<
+  Posting,
+  "span" | "account" | "amount" | "price" | "tags" | "refs" | "meta" | "breakdown"
+>;
+
+export interface Schedule {
+  readonly id: string; // its anchor
+  readonly source: SourcePath;
+  readonly span?: SourceSpan;
+  readonly cycle: Cycle;
+  readonly description?: string;
+  readonly refs: readonly Reference[];
+  readonly primaryTag?: string;
+  readonly primaryTarget?: Id;
+  readonly tags: readonly Tag[];
+  readonly postings: readonly TemplatePosting[];
+  readonly meta: Metadata;
+}
+
+/** A period of a schedule that has not happened, as a transaction. */
+export interface PlannedTransaction {
+  readonly period: Period;
+  readonly transaction: Transaction;
 }
 
 /** What a shared account refers to (docs/core/group-ledgers.md, "Concepts"). */

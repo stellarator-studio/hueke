@@ -22,7 +22,10 @@ describe("unsupported syntax", () => {
       "into",
       '2026-10-12 "x"\n    into Assets:Receivables\n    Expenses:Food  2 NTD\n    Assets:Cash\n',
     ],
-    ["schedule", 'schedule %rent "Rent"\n'],
+    [
+      "a schedule with follows",
+      'schedule %rent "Rent"\n    follows card\n    Expenses:Housing  15000 NTD\n    Assets:Cash\n',
+    ],
     ["installment", 'installment %phone "Phone"\n'],
     ["rule", "rule %tax\n"],
     [
@@ -86,8 +89,8 @@ describe("unsupported syntax", () => {
     }
   });
   it("names what is not supported", () => {
-    const h = ledger('schedule %rent "Rent"\n');
-    expect(check(h)[0]?.message).toBe("schedule is not supported yet");
+    const h = ledger('installment %phone "Phone"\n');
+    expect(check(h)[0]?.message).toBe("installment is not supported yet");
   });
 });
 

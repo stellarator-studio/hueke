@@ -10,6 +10,7 @@ import { groupCommand } from "./commands/group.js";
 import { obligationsCommand } from "./commands/obligations.js";
 import { periodsCommand } from "./commands/periods.js";
 import { COMMON, OPTIONS, unknownNames, type Command, type Options } from "./commands/command.js";
+import { plannedCommand } from "./commands/planned.js";
 import { queryCommand } from "./commands/query.js";
 import { reconcileCommand } from "./commands/reconcile.js";
 import { registerCommand } from "./commands/register.js";
@@ -25,6 +26,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   reconcile: reconcileCommand,
   obligations: obligationsCommand,
   periods: periodsCommand,
+  planned: plannedCommand,
   group: groupCommand,
   trades: tradesCommand,
   holdings: holdingsCommand,
@@ -43,7 +45,9 @@ Commands:
                               the reconciliation view of one account
   obligations [account...]    the progress of obligations
   periods <anchor> --at <time>
-                              the periods of a cycle, with each statement's status
+                              the periods of a cycle, each with its status
+  planned [schedule...] --period <time> --at <time>
+                              the planned transactions of schedules
   group <#scope:anchor | ^anchor>
                               an anchor's record and the members of its group
   trades <commodity> [account...] --in <commodity>

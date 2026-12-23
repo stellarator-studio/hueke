@@ -4,7 +4,13 @@
 
 import { markedNumber } from "../../data/model/display.js";
 import { findPeriod } from "../../data/model/cycle.js";
-import type { Account, BillingCycle, Commodity, LedgerSettings } from "../../data/model/types.js";
+import type {
+  Account,
+  Cycle,
+  Schedule,
+  Commodity,
+  LedgerSettings,
+} from "../../data/model/types.js";
 import { UNSUPPORTED_SCOPES } from "../../data/raw/anchor.js";
 import { unquote } from "../../data/raw/include.js";
 import type {
@@ -43,6 +49,8 @@ export interface SerializeLedger {
   readonly commodities: readonly Commodity[];
   /** For period anchors, written with their labels; none without it. */
   readonly accounts?: readonly Account[];
+  /** For the periods of schedules, written with their labels. */
+  readonly schedules?: readonly Schedule[];
 }
 
 const RECORD = "    ";
@@ -97,16 +105,16 @@ class Writer {
   constructor(ledger: SerializeLedger) {
     this.format = ledger.settings;
     this.aliases = aliasTable(ledger.commodities);
-    const cycles = new Map<string, BillingCycle>();
+    const cycles = new Map<string, Cycle>();
     for (const a of ledger.accounts ?? [])
-      if (a.anchor !== undefined && a.statement) cycles.set(a.anchor, a.statement);
-    // A period of a billing cycle is written with its label; one the cycle does not have, as
+      if (a.anchor !== undefined && a.statement) cycles.set(a.anchor, a.statement.cycle);
+    for (const s of ledger.schedules ?? []) cycles.set(s.id, s.cycle);
+    // A period of a billing cycle or a schedule is written with its label; one the cycle does not have, as
     // written (docs/dsl/formatting.md). After another anchor, a period has no canonical form.
     this.period = (ref) => {
-      const billing = cycles.get(ref.name);
-      if (!billing || ref.period === undefined)
-        throw new Unwritable(`the period after ${ref.name}`);
-      return findPeriod(billing.cycle, ledger.settings.weekStart, ref.period)?.label ?? ref.period;
+      const cycle = cycles.get(ref.name);
+      if (!cycle || ref.period === undefined) throw new Unwritable(`the period after ${ref.name}`);
+      return findPeriod(cycle, ledger.settings.weekStart, ref.period)?.label ?? ref.period;
     };
   }
 

@@ -44,6 +44,7 @@ const SEVERITY = {
   "cycle.unknown-period": "error",
   "cycle.override-conflict": "warning",
   "cycle.period-accounting-time": "error",
+  "template.unknown-slot": "error",
   "statement.missing-anchor": "error",
   "statement.close-out-of-range": "error",
   "txn.cleared-not-occurred": "error",

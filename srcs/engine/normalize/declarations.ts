@@ -30,7 +30,7 @@ import {
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 import type { HuekeOptions } from "../hueke.js";
-import { billingCycleOf } from "./cycles.js";
+import { cycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
 /** A declaration with its module. */
@@ -412,7 +412,7 @@ function statementOf(
     );
     return undefined;
   }
-  return billingCycleOf(line.children ?? [], line.span, weekStart, report);
+  return cycleOf(line.children ?? [], line.span, weekStart, report);
 }
 
 const SHARED_PROPERTIES = new Set(["source", "self", "map"]);

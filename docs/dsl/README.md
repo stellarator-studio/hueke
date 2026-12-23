@@ -13,7 +13,7 @@ A ledger file is plain UTF-8 text with the extension `.hueke`, holding records, 
 
 ## Concepts
 
-**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, includes, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
+**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, includes, schedules, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
 
 ## Behavior
 
@@ -66,6 +66,7 @@ Status: `implemented`
 | `account` | An account, with its anchor, display name, obligation and pad settings, primary commodity, allowed commodities and active period [specified], group ledger and mappings for a shared account, and metadata | [../core/accounts.md](../core/accounts.md), [../core/group-ledgers.md](../core/group-ledgers.md) |
 | `entity` | An entity, with its display name and metadata; `type` is reserved | [../core/entities.md](../core/entities.md) |
 | `include` | Another module of the same ledger | [../core/modules.md](../core/modules.md) |
+| `schedule` | A transaction that recurs, with its cycle and posting template | [../core/schedules.md](../core/schedules.md) |
 | `rule` [specified] | A rule, with its segments and posting template | [../core/generators.md](../core/generators.md) |
 | `module` | A group ledger's declaration: its description and members | [../core/group-ledgers.md](../core/group-ledgers.md) |
 | `split`, `paid-by` under a posting [specified] | Shares of the posting, and the postings they generate | [../core/generators.md](../core/generators.md) |

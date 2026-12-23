@@ -184,7 +184,8 @@ interface Draft {
   breakdown: Breakdown[];
 }
 
-function buildTransaction(
+/** One transaction, or undefined when it does not load. */
+export function buildTransaction(
   data: TransactionData,
   id: Id,
   ctx: RecordContext,

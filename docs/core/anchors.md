@@ -21,7 +21,7 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 
 ## Concepts
 
-**Anchor**: a name written after `%`, such as `%t_book`. Transactions, postings and accounts may define one. A rule must define one [specified]. A transaction's, posting's or rule's anchor is its ID (see [ledger.md](ledger.md), "IDs"); an account keeps its full name as its ID and has the anchor besides. Which names are allowed is in [../dsl/lexical.md](../dsl/lexical.md), "Identifiers".
+**Anchor**: a name written after `%`, such as `%t_book`. Transactions, postings, accounts and schedules may define one; a schedule must. A rule must define one [specified]. A transaction's, posting's or rule's anchor is its ID (see [ledger.md](ledger.md), "IDs"); an account keeps its full name as its ID and has the anchor besides. Which names are allowed is in [../dsl/lexical.md](../dsl/lexical.md), "Identifiers".
 
 **Scope of an anchor**: `%`, `^` and `#` all write `<scope>:<anchor>`. An anchor is in scope `tag` unless written otherwise; `%tag:x` is `%x`, and the short form is preferred. The only other scope an anchor may be in is `shared`, the namespace of the group ledgers (see "Scoped anchors").
 
@@ -62,12 +62,12 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 
 Status: `implemented`
 
-- Anchors share one namespace across the whole ledger: those of transactions and postings in the root module and in every included module, and those of the account declarations that take effect (see [ledger.md](ledger.md), "Declarations and strict mode"). Rules' anchors share it too [specified]. A group ledger has a namespace of its own; in the ledger that refers to it, its transactions' anchors are under `shared:<name>:`, as in `#shared:tokyo-trip:hotel` (see "Scoped anchors" and [group-ledgers.md](group-ledgers.md), "Actual payments").
-- An anchor is defined at most once. When it is defined more than once, each definition after the first in source order is `anchor.duplicate`, naming the first as `<module>:<line>`. **None** of the definitions defines the anchor: each transaction or posting takes the ID it would have without one, an account has no anchor, and tags naming it are plain. So the result does not depend on which definition comes first.
+- Anchors share one namespace across the whole ledger: those of transactions and postings in the root module and in every included module, and those of schedules and of the account declarations that take effect (see [ledger.md](ledger.md), "Declarations and strict mode"). Rules' anchors share it too [specified]. A group ledger has a namespace of its own; in the ledger that refers to it, its transactions' anchors are under `shared:<name>:`, as in `#shared:tokyo-trip:hotel` (see "Scoped anchors" and [group-ledgers.md](group-ledgers.md), "Actual payments").
+- An anchor is defined at most once. When it is defined more than once, each definition after the first in source order is `anchor.duplicate`, naming the first as `<module>:<line>`. **None** of the definitions defines the anchor: each transaction or posting takes the ID it would have without one, an account has no anchor, a schedule is not loaded, and tags naming it are plain. An anchor that two cycles write names the periods of neither: such a period is `cycle.unknown-period`. So the result does not depend on which definition comes first.
 - Anchors are compared by their keys, case included: `shared:tokyo-trip` and `tokyo-trip` are different anchors.
 - A transaction dropped while loading, such as one with `txn.amount-not-inferable` or with syntax reported as `syntax.unsupported`, still defines its anchors and those of its postings, so they count toward `anchor.duplicate` and serve as IDs (see [ledger.md](ledger.md), "IDs"). No record is linked, though: tags naming such an anchor are plain, and a tag whose scope needs a record, such as `#refund:<anchor>`, is `tag.wrong-target`. A block that could not be parsed defines nothing.
 - An anchor whose name breaks the rules for anchors, such as `%lunch.1005` or `#refund:lunch.1005`, is `anchor.invalid-name`, reported by the parser, and the block is not loaded (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers").
-- An anchor followed by a period, such as `%card/2026-10`, names a period of a cycle. When the anchor is that of an account with a billing cycle, the transaction is the period's closing transaction, and it defines the period anchor `card/2026-10` (see [cycles.md](cycles.md), "Closing transactions"). On any other anchor, such as `%rent/2026-11`, a period is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- An anchor followed by a period, such as `%card/2026-10`, names a period of a cycle. When the anchor is that of an account with a billing cycle, the transaction is the period's closing transaction, and it defines the period anchor `card/2026-10` (see [cycles.md](cycles.md), "Closing transactions"). When it is a schedule's, the transaction says what happened to that period (see [schedules.md](schedules.md), "Fulfilling a period"). On any other anchor a period is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Resolving tags
 
@@ -75,7 +75,7 @@ Status: `implemented`
 
 - After every anchor is collected, each tag and each primary tag is resolved: when a record defines its anchor, `target` is that record's ID; otherwise the tag is plain.
 - A plain tag is not an error. Writing an anchor later anchors every tag that names it, with no diagnostic.
-- A tag whose `target` is the record it is written on is `tag.self-reference`, and the tag is skipped. A posting tagged with its own transaction's anchor, or the other way round, is not a self-reference.
+- A tag whose `target` is the record it is written on is `tag.self-reference`, and the tag is skipped. That holds for a tag on a schedule's header or template lines that names the schedule too. A posting tagged with its own transaction's anchor, or the other way round, is not a self-reference.
 - A `statement` tag takes a period: `#statement:card/2026-10` names a statement, and its `target` is the transaction that defines the period, when one does. Any other tag with a period, such as `#x/2026-10`, is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Scopes

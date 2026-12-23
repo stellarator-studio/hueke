@@ -783,6 +783,173 @@ describe("periods", () => {
   });
 });
 
+const RENT = `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+account Bank:Checking %checking
+
+schedule %rent "Rent" @landlord
+    from 2026-09-05
+    every 1 month
+    skip 2026-12
+    override 2027-01 date 2027-01-08
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+schedule %power "Electricity"
+    from 2027-02-20
+    every 1 month
+    Expenses:Utilities   1200 NTD
+    Bank:Checking
+
+2026-09-05 * %rent/2026-09 "September rent"
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+2026-10-06 * %rent/2026-10 "October rent, with a repair"
+    Expenses:Housing   15800 NTD
+    Bank:Checking     -15800 NTD
+
+2026-10-07 * "Lock changed" ^rent
+    Expenses:Housing   300 NTD
+    Bank:Checking     -300 NTD
+`;
+
+describe("planned", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  const ASKED = "--file main.hueke --period 2026-11..2027-01 --at 2026-11-20";
+  it("prints one row per posting, with overdue shown", () => {
+    expect(hueke(`planned ${ASKED}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-05  rent/2026-11  Rent  Expenses:Housing   15,000 NTD  overdue\n" +
+        "2026-11-05  rent/2026-11  Rent  Bank:Checking     -15,000 NTD  overdue\n" +
+        "2027-01-08  rent/2027-01  Rent  Expenses:Housing   15,000 NTD\n" +
+        "2027-01-08  rent/2027-01  Rent  Bank:Checking     -15,000 NTD\n",
+      stderr: "",
+    });
+  });
+  it("writes CSV with true and false", () => {
+    expect(hueke(`planned ${ASKED} --format csv`, files)).toEqual({
+      status: 0,
+      stdout:
+        "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-05,rent/2026-11,Rent,Expenses:Housing,15000,NTD,true\n" +
+        "2026-11-05,rent/2026-11,Rent,Bank:Checking,-15000,NTD,true\n" +
+        "2027-01-08,rent/2027-01,Rent,Expenses:Housing,15000,NTD,false\n" +
+        "2027-01-08,rent/2027-01,Rent,Bank:Checking,-15000,NTD,false\n",
+      stderr: "",
+    });
+  });
+  it("prints one row with no account or amount for a planned transaction without postings", () => {
+    const bare = { "/ledger/main.hueke": `${RENT}\n2026-11-25 ! %rent/2026-11 "To be agreed"\n` };
+    const args = "planned --file main.hueke --period 2026-11 --at 2026-11-26";
+    const table = hueke(args, bare);
+    expect(table).toMatchObject({ status: 0, stderr: "" });
+    expect(table.stdout.trimEnd().split(/ {2,}/)).toEqual([
+      "2026-11-25",
+      "rent/2026-11",
+      "To be agreed",
+      "overdue",
+    ]);
+    expect(table.stdout.split("\n")).toHaveLength(2);
+    expect(hueke(`${args} --format csv`, bare).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-25,rent/2026-11,To be agreed,,,,true\n",
+    );
+  });
+  it("lists every schedule without arguments, and only those named with them", () => {
+    const ids = (args: string): (string | undefined)[] => [
+      ...new Set(
+        hueke(
+          `planned ${args} --file main.hueke --period 2027-02 --at 2026-11-20 --format csv`,
+          files,
+        )
+          .stdout.trimEnd()
+          .split("\n")
+          .slice(1)
+          .map((line) => line.split(",")[1]),
+      ),
+    ];
+    expect(ids("")).toEqual(["rent/2027-02", "power/2027-02"]);
+    expect(ids("power")).toEqual(["power/2027-02"]);
+    expect(ids("power rent")).toEqual(["rent/2027-02", "power/2027-02"]);
+  });
+  it("prints nothing as a table, and a header in CSV, without rows", () => {
+    const none = "planned --file main.hueke --period 2026-12 --at 2026-11-20";
+    expect(hueke(none, files)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`${none} --format csv`, files).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n",
+    );
+  });
+  it.each([
+    ["no --period", "planned --file main.hueke --at 2026-11-20"],
+    ["no --at", "planned --file main.hueke --period 2026-11"],
+    ["an anchor no record has", `planned nothing ${ASKED}`],
+    ["an account's anchor", `planned checking ${ASKED}`],
+    ["a time the API rejects", "planned --file main.hueke --period 2026-13 --at 2026-11-20"],
+    ["a time of day", "planned --file main.hueke --period 2026-11 --at 2026-11-20T12:00"],
+    ["an option of another command", `planned ${ASKED} --overdue`],
+  ])("is a usage error with %s", (_, args) => {
+    const r = hueke(args, files);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+});
+
+describe("periods of a schedule", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  const LIST = "periods rent --file main.hueke --at 2026-11-20";
+  it("lists number, label, date, realization and overdue", () => {
+    expect(hueke(LIST, files)).toEqual({
+      status: 0,
+      stdout:
+        "1  2026-09  2026-09-05  fulfilled\n" +
+        "2  2026-10  2026-10-06  fulfilled\n" +
+        "3  2026-11  2026-11-05  planned    overdue\n" +
+        "4  2026-12  2026-12-05  skipped\n",
+      stderr: "",
+    });
+  });
+  it("writes CSV with true and false, for the periods of --period", () => {
+    expect(hueke(`${LIST} --period 2026-11..2027-01 --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue\n" +
+        "3,2026-11,2026-11-05,planned,true\n" +
+        "4,2026-12,2026-12-05,skipped,false\n" +
+        "5,2027-01,2027-01-08,planned,false\n",
+    );
+  });
+  it("keeps the overdue periods with --overdue", () => {
+    expect(hueke(`${LIST} --overdue`, files).stdout).toBe(
+      "3  2026-11  2026-11-05  planned  overdue\n",
+    );
+    expect(hueke(`${LIST} --overdue --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue\n3,2026-11,2026-11-05,planned,true\n",
+    );
+  });
+});
+
+describe("group of a schedule", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  it("lists the schedule without a date, then the members", () => {
+    expect(hueke("group ^rent --file main.hueke --format csv", files)).toEqual({
+      status: 0,
+      stdout:
+        "role,date,kind,id,description\n" +
+        "anchor,,schedule,rent,Rent\n" +
+        "member,2026-10-07,transaction,~1,Lock changed\n",
+      stderr: "",
+    });
+  });
+  it("lists the schedule alone when a tag has no members", () => {
+    expect(hueke("group #tag:rent --file main.hueke --format csv", files).stdout).toBe(
+      "role,date,kind,id,description\nanchor,,schedule,rent,Rent\n",
+    );
+  });
+});
+
 describe("reconcile with a billing cycle", () => {
   const files = { "/ledger/main.hueke": CARD };
   const OCTOBER =

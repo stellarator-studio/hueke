@@ -1,6 +1,6 @@
 // `hueke periods`: the periods of one cycle at `--at`; for a billing cycle, one row per period and
-// commodity, with the statement's due date, progress and status from `reconcile` (docs/cli.md,
-// "`periods` and statements").
+// commodity, with the statement's due date, progress and status from `reconcile`; for a schedule,
+// one row per period (docs/cli.md, "`periods` and statements" and "`planned`").
 
 import { periods, reconcile, valueText, type Amount, type Hueke } from "../../index.js";
 import { UsageError, type CliIO } from "../io.js";
@@ -39,6 +39,17 @@ export const periodsCommand: Command = {
     const account = hueke.accounts.find((a) => a.anchor === cycle && a.statement);
     const views = account ? reconcile(hueke, { account: account.id, at: options.at }) : [];
     const csvFormat = options.format === "csv";
+    if (hueke.schedules.some((s) => s.id === cycle)) {
+      const overdue = (p: (typeof list)[number]): string =>
+        csvFormat ? String(p.overdue === true) : p.overdue === true ? "overdue" : "";
+      const rows = list
+        .filter((p) => options.overdue !== true || p.overdue === true)
+        .map((p) => [String(p.n), p.label, p.date, p.realization, overdue(p)]);
+      io.stdout(
+        csvFormat ? csv(["n", "label", "date", "realization", "overdue"], rows) : table(rows, [0]),
+      );
+      return 0;
+    }
     // The commodity has its own column, so values are written without it.
     const value = csvFormat ? (a: Amount): string => a.value : valueText(hueke);
     const flag = (on: boolean | undefined, word: string): string =>
