@@ -1306,7 +1306,7 @@ function sharedName(text: string, name: string): AnchorRef {
 }
 
 /** `;; key: value`: 1 is everything up to the key, 2 the key, 3 the value. */
-const META_KEY = /^(;;\s*)(\p{L}[\p{L}\p{N}_-]*):(?:\s+(.*))?$/u;
+const META_KEY = /^(;;\s*)(\p{L}[\p{L}\p{Nd}_-]*):(?:\s+(.*))?$/u;
 
 /** A Metadata value, or one line of it: unquoted when quoted; an unquoted `;` is an error. */
 function metaValue(text: string): string {

@@ -500,6 +500,30 @@ account Assets:Wallet  ;; owner: NAT
     expect(codes(h)).toEqual(["parse.syntax"]);
     expect(h.transactions).toEqual([]);
   });
+  it.each([
+    ["a full-width digit", "a２"],
+    ["an Arabic-Indic digit", "a٣"],
+  ])("a Metadata key takes %s", (_, key) => {
+    const h = ledger(`
+2026-10-12 * "Lunch"
+    ;; ${key}: x
+    Expenses:Food 180 NTD  ;; ${key}: y
+    Assets:Cash -180 NTD
+`);
+    expect(codes(h)).toEqual([]);
+    expect(h.transactions[0]?.meta).toEqual({ [key]: "x" });
+    expect(h.transactions[0]?.postings[0]?.meta).toEqual({ [key]: "y" });
+  });
+  it.each([
+    ["on its own line", "\n    ;; a½: y"],
+    ["after a posting", "  ;; a½: y"],
+  ])("a Metadata key takes no number that is not a decimal digit, %s", (_, note) => {
+    const h = ledger(
+      `2026-10-12 * "Lunch"\n    Expenses:Food 180 NTD${note}\n    Assets:Cash -180 NTD\n`,
+    );
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(h.transactions).toEqual([]);
+  });
   it(";; must be key: value", () => {
     const h = ledger(`
 2026-10-15 * "Late snack"
