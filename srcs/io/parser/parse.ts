@@ -17,6 +17,7 @@ import {
   BalanceTailContext,
   PriceTailContext,
   BreakdownLineContext,
+  BudgetDeclContext,
   DateLineContext,
   DeclLineContext,
   HuekeParser as P,
@@ -548,6 +549,8 @@ class Builder {
     const args = (kind: DeclarationKind, values: string[], extra: Partial<DeclarationData> = {}) =>
       ({ kind, args: values, ...base, ...extra }) as DeclarationData;
 
+    if (ctx instanceof BudgetDeclContext)
+      throw new BlockError("syntax.unsupported", "budget is not supported yet");
     if (ctx instanceof OptionDeclContext) {
       // The name, then the value: the rest of the line, as a property's (docs/dsl/lexical.md).
       const [, name] = toks;
@@ -774,6 +777,8 @@ class Builder {
       extend(span.end);
       return;
     }
+    if (key === "spread" && block.kind === "transaction")
+      throw new BlockError("syntax.unsupported", "spread is not supported yet");
     if (block.posting)
       throw new BlockError("parse.unexpected-property", `"${key}" cannot come after postings`);
     const accepted = ACCEPTS[block.kind as DeclarationKind | "transaction"] ?? [];

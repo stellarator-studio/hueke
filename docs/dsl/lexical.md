@@ -42,9 +42,9 @@ Each line has its leading whitespace removed and is split at the first `;` outsi
 
 | Kind | Keywords |
 | --- | --- |
-| Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`, `schedule`, `installment` |
+| Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`, `schedule`, `installment`; reserved: `budget` |
 | In date lines | `balance`, `pad`, `price` |
-| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override`, `skip`, `follows`, `principal`, `method`, `periodic-rate`, `absorb`, `fee`; reserved: `type`, `first-period` |
+| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override`, `skip`, `follows`, `principal`, `method`, `periodic-rate`, `absorb`, `fee`; reserved: `type`, `first-period`, `spread` |
 
 - Keywords, reserved ones included, cannot be account roots, commodity codes or segments of them, or aliases (see "Identifiers"), so that a one-segment account never reads as a declaration or property, and keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
 
@@ -73,7 +73,8 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 
 - Which record metadata and comments belong to is in "Comments and metadata".
 - Metadata after a breakdown line, at its end or on its own line after it, still belongs to the posting, but is `parse.metadata-after-breakdown`: a posting's metadata should stand before its breakdown lines.
-- Reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
+- `budget` and `spread` are reserved for features whose syntax is not settled, so the parser itself reports them as `syntax.unsupported`: a `budget` line with the lines after it up to the next top-level line, and a `spread` line under a transaction or a posting with its whole block. Under any other record, `spread` is `parse.unexpected-property`.
+- Other reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - A line with no record to belong to is `parse.orphan-line`. A line before the first block, or metadata in a block that accepts none, is skipped. A breakdown line before its block's first posting drops the block.
 - A property the record does not accept is `parse.unexpected-property`, and so is a posting line under a Balance or under `option`, `account-root`, `include`, `commodity`, `account`, `entity` or `module`. A property after the first posting, or after the first template line of a rule, a schedule or an installment, is also `parse.unexpected-property`; so is `split` or `paid-by` under a template line. The block is not loaded.
 - A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; `from`, `every` and `override` under `statement`, and on a schedule or an installment, and so is `skip` there. On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.

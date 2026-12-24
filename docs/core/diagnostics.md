@@ -194,7 +194,8 @@ The parser reads the whole language. Syntax whose feature is not supported yet i
 | A period after an anchor: on a header's `%anchor` that is not the anchor of a billing cycle, a schedule or an installment plan (`%x/2026-11`), or on a tag other than `statement` (`#x/2026-10`) | The transaction |
 | An `entity` with `type` | The whole declaration |
 | A `schedule` with `follows`; an `installment` with `first-period` | The declaration |
-| A `rule` with `follows` or `every`; with `per <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
+| A `budget` line; a `spread` line under a transaction or a posting (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership"). The parser reports these | The block |
+| A `rule` with `follows` or `every`; with `per cycle <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
 
 Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
 

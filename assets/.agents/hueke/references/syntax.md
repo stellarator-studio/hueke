@@ -277,6 +277,7 @@ These are reserved or specified but not implemented; `check` reports them as `sy
 - `split` and `paid-by` under a posting (a group ledger takes `split` among its members), and `share`/`into` on a transaction; `rule` declarations.
 - `follows` on a schedule; `first-period` on an installment; a period after an anchor that is not a card's, a schedule's or an installment plan's.
 - `allow`, `deny`, `active` under an account.
+- `budget` declarations, and `spread` under a transaction or a posting. Both words are keywords, so neither can be a one-segment account or a commodity code.
 
 The option `--meta` does not work yet either: using it is a usage error.
 

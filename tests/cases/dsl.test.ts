@@ -1197,6 +1197,21 @@ describe("keywords as commodity codes and aliases", () => {
     expect(codes(h)).toEqual(["parse.syntax"]);
     expect(h.accounts.some((a) => a.id === "Bank:Checking")).toBe(false);
   });
+  it.each(["budget", "spread"])(
+    "rejects the reserved word %s as a code and as an alias",
+    (word) => {
+      const code = ledger(`commodity ${word}\n    precision 2\n`);
+      expect(check(code).map((d) => [d.code, d.message])).toEqual([
+        ["parse.syntax", message(word)],
+      ]);
+      expect(code.commodities.some((c) => c.id === word)).toBe(false);
+      for (const side of ["prefix", "suffix"]) {
+        const alias = ledger(`commodity TWD\n    alias ${word} ${side}\n`);
+        expect(codes(alias)).toEqual(["parse.syntax"]);
+        expect(alias.commodities.some((c) => c.id === "TWD")).toBe(false);
+      }
+    },
+  );
   const next = '\n2026-10-13 * "Next"\n    Expenses:Food  7 NTD\n    Assets:Cash  -7 NTD\n';
   const posting = (amount: string, extra = "") =>
     `2026-10-12 * "x"\n    Expenses:Food  ${amount}${extra}\n    Assets:Cash  -5 NTD\n${next}`;
@@ -1204,6 +1219,8 @@ describe("keywords as commodity codes and aliases", () => {
     ["fixed", posting("5 fixed")],
     ["cap-group", posting("5 cap-group")],
     ["minimum", posting("5 minimum")],
+    ["budget", posting("5 budget")],
+    ["spread", posting("5 spread")],
     ["fixed", posting("5fixed")],
     ["fixed", posting("5 NTD", " @ 3 fixed")],
     ["fixed", posting("5 NTD", " {3 fixed}")],
