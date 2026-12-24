@@ -334,6 +334,37 @@ describe("arithmetic in amounts", () => {
       expect(h.transactions).toEqual([]);
     }
   });
+  const nested = (depth: number, open = "(", close = ")") =>
+    `(${open.repeat(depth - 1)}5${close.repeat(depth - 1)}) NTD`;
+  it.each([
+    ["parentheses", nested(100)],
+    ["signs", nested(100, "-", "")],
+    ["parentheses and signs together", `(${"-(".repeat(49)}-5${")".repeat(49)}) NTD`],
+  ])("reads 100 levels of %s", (_, amount) => {
+    const h = ledger(`2026-10-12 * "Deep"\n    Expenses:Food  ${amount}\n    Assets:Cash\n`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceOf(h, "Expenses:Food", "2026-10-12").replace("-", "")).toBe("5");
+  });
+  it.each([
+    ["101 levels of parentheses", nested(101)],
+    ["5000 levels of parentheses", nested(5000)],
+    ["101 levels of signs", nested(101, "-", "")],
+    ["5000 levels of signs", nested(5000, "-", "")],
+    ["101 levels of both", `(${"-(".repeat(50)}5${")".repeat(50)}) NTD`],
+  ])("rejects %s without throwing", (_, amount) => {
+    const h = ledger(
+      `2026-10-12 * "Deep"\n    Expenses:Food  ${amount}\n    Assets:Cash\n\n` +
+        '2026-10-13 * "Next"\n    Expenses:Food  7 NTD\n    Assets:Cash\n',
+    );
+    expect(codes(h)).toEqual(["parse.invalid-number"]);
+    expect(h.transactions.map((t) => t.description)).toEqual(["Next"]);
+  });
+  it("counts levels, not parentheses: many side by side are read", () => {
+    const sum = Array<string>(300).fill("(1)").join(" + ");
+    const h = ledger(`2026-10-12 * "Wide"\n    Expenses:Food  (${sum}) NTD\n    Assets:Cash\n`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceOf(h, "Expenses:Food", "2026-10-12")).toBe("300");
+  });
   it("works in prices and costs", () => {
     const h = ledger(`
 2026-10-12 * "Buy"
