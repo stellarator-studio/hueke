@@ -41,7 +41,7 @@ price         : (AT | AT2) amount ;
 postingTime   : LBRACK timeSpec RBRACK ;
 
 splitLine     : KW_SPLIT (member+ | WORD) (KW_PAID_BY ENTITY)? (ARROW WORD)? ;
-member        : (ENTITY | KW_SELF) ((TIMES | STAR)? NUMWORD)? ;
+member        : (ENTITY | KW_SELF) ((TIMES | STAR) NUMWORD | (WORD | NUMWORD) (WORD | NUMWORD)?)? ;   // a ratio, or an amount
 paidByLine    : KW_PAID_BY ENTITY (ARROW WORD)? ;
 
 propertyLine  : propKeyword (~NL)* ;                             // the value is the rest of the line, read per keyword by the builder

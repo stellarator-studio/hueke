@@ -52,6 +52,7 @@ import {
   accountError,
   aliasError,
   amountError,
+  isBareNumber,
   commodityError,
   entityError,
   KEYWORDS,
@@ -949,10 +950,12 @@ class Builder {
           times = true;
           i++;
         }
-        if (toks[i + 1]?.type === P.NUMWORD) {
-          const w = toks[++i];
-          if (w) weight = this.text(w);
-        }
+        // The words up to the next member: a ratio's number, or an amount with its commodity.
+        const from = i + 1;
+        while (toks[i + 1]?.type === P.NUMWORD || toks[i + 1]?.type === P.WORD) i++;
+        if (i >= from) weight = this.range(toks, from, i + 1);
+        if (weight !== undefined && !times)
+          memberAmount(tok.type === P.KW_SELF ? who : `@${who}`, weight);
         members.push({ who, ...(weight !== undefined && { weight }), times });
       } else if (tok.type === P.WORD && members.length === 0 && !table) {
         table = { name: this.text(tok) };
@@ -1138,6 +1141,22 @@ class Builder {
 function isWordLike(token: Token | undefined): boolean {
   if (!token) return false;
   return token.type === P.WORD || token.type === P.NUMWORD || KEYWORD_TYPES.has(token.type);
+}
+
+/**
+ * A member's amount has its commodity: a number alone would read as a ratio, as it is under `share`
+ * (docs/dsl/records.md, "Splits").
+ */
+function memberAmount(who: string, text: string): void {
+  if (!/\d/.test(text)) throw new BlockError("parse.syntax", `"${who} ${text}" has no number`);
+  if (isBareNumber(text))
+    throw new BlockError(
+      "parse.syntax",
+      text.startsWith("-")
+        ? `"${who} ${text}": an amount needs its commodity`
+        : `"${who} ${text}": write *${text} for a ratio, or an amount with its commodity`,
+    );
+  identifier(amountError(text));
 }
 
 const KEYWORD_TYPES: ReadonlySet<number> = new Set(KEYWORDS.values());

@@ -1457,6 +1457,41 @@ describe("splits", () => {
     expect(lines[0]).not.toHaveProperty("table");
     expect(lines[0]).not.toHaveProperty("paidBy");
   });
+  const dinner = (split: string) =>
+    `2026-10-13 * "Dinner"\n    Expenses:Food  1200 NTD\n        ${split}\n    Assets:Cash\n`;
+  it.each([
+    ["an amount", "@AMY 500 NTD", { weight: "500 NTD", times: false }],
+    ["an amount joined to its commodity", "@AMY 500NTD", { weight: "500NTD", times: false }],
+    ["an expression", "@AMY (1000 / 3) NTD", { weight: "(1000 / 3) NTD", times: false }],
+    ["an alias before the number", "@AMY NT$500", { weight: "NT$500", times: false }],
+    ["an alias apart from the number", "@AMY NT$ 500", { weight: "NT$ 500", times: false }],
+    ["a ratio", "@AMY *2", { weight: "2", times: true }],
+    ["a ratio with spaces and ×", "@AMY × 2", { weight: "2", times: true }],
+  ])("read %s of a member", (_, member, expected) => {
+    const data = parse("main.hueke", dinner(`split ${member} @BOB`));
+    expect(data.diagnostics).toEqual([]);
+    const [item] = data.items;
+    expect(item?.kind === "transaction" && item.postings[0]?.lines).toMatchObject([
+      {
+        kind: "split",
+        members: [
+          { who: "AMY", ...expected },
+          { who: "BOB", times: false },
+        ],
+      },
+    ]);
+  });
+  it.each(["@AMY 500", "@AMY 500 @BOB", "@BOB @AMY 1,000.5", "@AMY (100 + 50)", "self 500 @AMY"])(
+    "reject a member's number alone, and the transaction is not loaded: %s",
+    (members) => {
+      const h = ledger(
+        `${dinner(`split ${members}`)}\n2026-10-14 * "Next"\n    Expenses:Food  7 NTD\n    Assets:Cash\n`,
+      );
+      expect(codes(h)).toEqual(["parse.syntax"]);
+      expect(lineOf(h, check(h)[0])).toBe(`split ${members}`);
+      expect(descriptions(h.transactions)).toEqual(["Next"]);
+    },
+  );
 });
 
 describe("group ledgers and shared accounts", () => {

@@ -379,7 +379,7 @@ paid-by @<entity> [-> <obligation>]
 | Member | Meaning |
 | --- | --- |
 | `@AMY` | AMY, ratio 1 |
-| `@AMY 500` | AMY, 500 in the settlement commodity; the number takes no commodity |
+| `@AMY 500 NTD` | AMY, 500 NTD: an amount, always with its commodity, which must be the settlement commodity |
 | `@AMY *2`, `@AMY ×2`, `@AMY * 2` | AMY, ratio 2 |
 | `self *2` | The owner, ratio 2; without it, the owner's ratio is 1 |
 
@@ -396,7 +396,8 @@ paid-by @<entity> [-> <obligation>]
 
 - The parts keep the order shown. A split names members or one table, never both: a member after a table anchor is `parse.syntax`. A split with no member and no table is `parse.syntax`.
 - `self` is written at most once, and each entity once; a repeat is `parse.syntax`.
-- A ratio is a number zero or greater, without a commodity, and may have decimals; a negative ratio is `parse.syntax`, and one written as an expression is `parse.invalid-number`. A member's amount follows the ledger's number rules and may be an expression.
+- A ratio is a number zero or greater, without a commodity, and may have decimals; a negative ratio is `parse.syntax`, and one written as an expression is `parse.invalid-number`. A member's amount is written as any amount (see "Amounts"), aliases and expressions included.
+- A number alone, `@AMY 500`, is `parse.syntax`: under `share`, `@AMY 2` is a ratio, so here the ratio keeps its `*` and an amount its commodity.
 - A posting takes at most one `split` or `paid-by` line; a second is `parse.duplicate-property`.
 - What a split means is described in [../core/generators.md](../core/generators.md), "Splits" and "Paid by someone else".
 

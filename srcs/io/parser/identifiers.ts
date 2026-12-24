@@ -72,6 +72,9 @@ export function amountError(text: string): string | undefined {
   return undefined;
 }
 
+/** Whether an amount is a number or an expression with no commodity, as written. */
+export const isBareNumber = (text: string): boolean => /^-?(?:[\d.,']+|\(.*\))$/.test(text.trim());
+
 export const entityError = (id: string): string | undefined =>
   ENTITY.test(id) ? undefined : `"${id}" is not an entity`;
 

@@ -423,7 +423,7 @@ rule %withhold-5 "Income tax withheld"
   it("writes splits and paid-by lines", () => {
     const text = `2026-10-13 * "Dinner"
     Expenses:Food   1200 NTD
-        split   @AMY  *2  @BOB  500   ->  Assets:Receivable:dinner-1013
+        split   @AMY  *2  @BOB  500   NTD   ->  Assets:Receivable:dinner-1013
     Expenses:Drinks  300 NTD
         split @AMY * 2 self ×3 paid-by @BOB
     Expenses:Snacks  100 NTD
@@ -438,7 +438,7 @@ rule %withhold-5 "Income tax withheld"
     const FORMATTED = [
       `2026-10-13 * "Dinner"
     Expenses:Food  1,200 NTD
-        split @AMY *2 @BOB 500 -> Assets:Receivable:dinner-1013
+        split @AMY *2 @BOB 500 NTD -> Assets:Receivable:dinner-1013
     Expenses:Drinks  300 NTD
         split @AMY *2 self *3 paid-by @BOB
     Expenses:Snacks  100 NTD
@@ -454,6 +454,18 @@ rule %withhold-5 "Income tax withheld"
     ];
     expect(canonical(text)).toEqual(FORMATTED);
     expect(canonical(FORMATTED.join("\n"))).toEqual(FORMATTED);
+  });
+  it("writes a member's amount as any amount, with its commodity", () => {
+    const text = `2026-10-13 * "Dinner"
+    Expenses:Food  12000 NTD
+        split @AMY NT$1500 @BOB (1000/3)NTD @CAROL NT$ 2,000 self 100NTD
+    Assets:Cash   -12000 NTD
+`;
+    const written = canonical(text);
+    expect(written[0]).toContain(
+      "        split @AMY 1,500 NTD @BOB (1000/3) NTD @CAROL 2,000 NTD self 100 NTD\n",
+    );
+    expect(canonical(written.join("\n"))).toEqual(written);
   });
   it("writes a group ledger, which reads back the same", () => {
     const group = `module   shared   "Tokyo trip"

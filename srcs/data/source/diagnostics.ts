@@ -90,6 +90,7 @@ const SEVERITY = {
   "module.name-conflict": "error",
   "split.exceeds": "error",
   "split.zero-ratio": "error",
+  "split.amount-commodity": "error",
   "shared.wrong-account": "error",
   "shared.missing-source": "error",
   "shared.unknown-module": "error",

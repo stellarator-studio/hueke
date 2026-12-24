@@ -393,7 +393,7 @@ class Writer {
     return trail(this.breakdown(line), line.trailer);
   }
 
-  /** `split @AMY *2 @BOB 500 -> Assets:Receivable:x`, or `split <table>`. */
+  /** `split @AMY *2 @BOB 500 NTD -> Assets:Receivable:x`, or `split <table>`. */
   private split(line: SplitLine): string {
     const parts = ["split"];
     if (line.table) parts.push(anchorText(line.table));
@@ -401,7 +401,7 @@ class Writer {
       const who = m.who === "self" ? "self" : reference(m.who);
       if (m.weight === undefined) parts.push(who);
       else if (m.times) parts.push(who, `*${this.bare(m.weight)}`);
-      else parts.push(who, this.bare(m.weight));
+      else parts.push(who, this.amount(m.weight));
     }
     if (line.paidBy !== undefined) parts.push("paid-by", `@${line.paidBy}`);
     if (line.into !== undefined) parts.push("->", line.into);
