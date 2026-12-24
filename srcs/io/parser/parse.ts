@@ -45,6 +45,7 @@ import {
   type Block,
   type Kind,
 } from "./properties.js";
+import { misspelled } from "./misspelled.js";
 import { HandLexer, NOTE_CHANNEL } from "./lexer.js";
 import { LineRecovery } from "./recovery.js";
 import {
@@ -101,6 +102,19 @@ const HEADER_ORDER = new Map<number, number>([
   [P.ENTITY, 3],
   [P.PRIMARY, 4],
   [P.TAG, 5],
+]);
+/** What may follow a posting's account besides an amount, and never a declaration's keyword. */
+const NOT_AFTER_KEYWORD = new Set<number>([
+  Token.EOF,
+  P.NL,
+  P.META,
+  P.COMMENT,
+  P.LBRACK,
+  P.LBRACE,
+  P.AT,
+  P.AT2,
+  P.ENTITY,
+  P.TAG,
 ]);
 const REPEATED_IN_HEADER = new Set([3, 5]);
 
@@ -177,7 +191,7 @@ class Builder {
     private readonly path: SourcePath,
     private readonly src: string,
     private readonly tokens: CommonTokenStream,
-    private readonly lineStarts: readonly number[],
+    readonly lineStarts: readonly number[],
     private readonly lineErrors: Map<number, Diagnostic[]>,
     private readonly diagnostics: Diagnostic[],
   ) {}
@@ -236,6 +250,21 @@ class Builder {
       this.closeBlock();
       this.started = true;
     }
+    if (ctx instanceof PostingLineContext) {
+      const keyword = this.misspelledAs(ctx);
+      if (keyword !== undefined) {
+        // It opens a block of its own, so the one above it stays whole.
+        this.closeBlock();
+        this.started = true;
+        const word = ctx.start ? this.text(ctx.start) : "";
+        this.fail(
+          "parse.syntax",
+          `"${word}" is not a keyword; did you mean "${keyword}"?`,
+          this.span(ctx),
+        );
+        return;
+      }
+    }
     if (errors) {
       // A header whose order is wrong reads as an extra token to the grammar; report the order.
       if (ctx instanceof DateLineContext && !ctx.balanceTail() && !ctx.priceTail()) {
@@ -263,13 +292,37 @@ class Builder {
   }
 
   private errorLine(errors: Diagnostic[]): void {
-    this.diagnostics.push(...errors);
+    this.diagnostics.push(
+      ...errors.map((d) => ({ ...d, message: d.message + this.notLoaded(d.span) })),
+    );
     this.broken = true;
   }
 
   private fail(code: Code, message: string, span: SourceSpan): void {
-    this.diagnostics.push(diagnostic(code, message, this.path, span));
+    this.diagnostics.push(diagnostic(code, message + this.notLoaded(span), this.path, span));
     this.broken = true;
+  }
+
+  /** What a fault costs, when it is not on the first line of its block. */
+  private notLoaded(span: SourceSpan | undefined): string {
+    if (!this.block || !span) return "";
+    const line = (offset: number): number => position(this, offset).line;
+    const first = line(this.block.span.start);
+    return line(span.start) === first
+      ? ""
+      : `; the ${this.block.kind} on line ${String(first)} is not loaded`;
+  }
+
+  /** The declaration keyword a line's first word misspells, if it reads as no posting. */
+  private misspelledAs(ctx: PostingLineContext): string | undefined {
+    const [word] = this.lineTokensOf(ctx);
+    if (word?.type !== P.WORD) return undefined;
+    let at = word.tokenIndex + 1;
+    while (this.tokens.get(at).channel === Token.HIDDEN_CHANNEL) at++;
+    const next = this.tokens.get(at);
+    return NOT_AFTER_KEYWORD.has(next.type)
+      ? undefined
+      : misspelled(this.text(word), this.text(next));
   }
 
   private wholeLine(token: Token, more: Token[]): void {

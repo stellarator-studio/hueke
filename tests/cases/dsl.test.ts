@@ -1,7 +1,21 @@
 // Cases for the DSL: line ownership, token order and parse diagnostics.
 import { describe, expect, it } from "vitest";
 import { balance, check, parse, position, query } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, ledger, SHARED } from "./ledger.js";
+import type { Diagnostic, Hueke } from "../../srcs/index.js";
+import { balanceOf, codes, descriptions, diagnostics, ledger, SHARED } from "./ledger.js";
+
+/** The line a case's text begins on, after the shared declarations. */
+const FIRST_LINE = SHARED.split("\n").length + 1;
+/** What a message ends with when the fault is not on the first line of the case's first record. */
+const notLoaded = (kind: string): string =>
+  `; the ${kind} on line ${String(FIRST_LINE)} is not loaded`;
+
+/** The text of the line a diagnostic stands on, trimmed. */
+const lineOf = (h: Hueke, d: Diagnostic | undefined): string | undefined => {
+  const data = h.data.get("main.hueke");
+  if (!data || !d?.span) return undefined;
+  return data.text.split("\n")[position(data, d.span.start).line - 1]?.trim();
+};
 
 describe("a broken block does not affect others", () => {
   it("loads the other blocks", () => {
@@ -31,6 +45,146 @@ ${SHARED}
     const orphan = check(h)[0]?.span;
     expect(data && orphan && position(data, orphan.start).line).toBe(1);
     expect(balanceOf(h, "Assets:Cash", "2026-10-15")).toBe("-260");
+  });
+});
+
+describe("a line that cannot be read below the first line of its block", () => {
+  const NEXT = '\n2026-10-13 * "Next"\n    Expenses:Food  7 NTD\n    Assets:Cash  -7 NTD\n';
+  it.each([
+    [
+      "transaction",
+      "a posting's quote",
+      '2026-10-12 * "x"\n    Expenses:Food  5 NTD "a\n    Assets:Cash\n',
+      'Expenses:Food  5 NTD "a',
+    ],
+    ["commodity", "a property", "commodity TWD\n    precision x\n", "precision x"],
+    ["account", "a property", "account Assets:Wallet\n    precision 2\n", "precision 2"],
+    [
+      "schedule",
+      "an amount",
+      "schedule %rent\n    from 2026-09-05\n    every 1 month\n    Expenses:Housing  5 fixed\n    Assets:Cash\n",
+      "Expenses:Housing  5 fixed",
+    ],
+    [
+      "balance",
+      "a posting line",
+      "2026-10-12 balance Assets:Cash 0 NTD\n    Assets:Cash  5 NTD\n",
+      "Assets:Cash  5 NTD",
+    ],
+  ])("says which %s is not loaded, for %s", (kind, _, text, line) => {
+    const h = ledger(`${text}${NEXT}`);
+    const [d, ...more] = check(h);
+    expect(more).toEqual([]);
+    expect(lineOf(h, d)).toBe(line);
+    expect(d?.message.endsWith(notLoaded(kind))).toBe(true);
+    expect(descriptions(h.transactions)).toEqual(["Next"]);
+  });
+  it("says it for every fault after the first line of a block", () => {
+    const h = ledger(
+      `2026-10-12 * "x"\n    Expenses:Food  5 NTD "a\n    Assets:Cash  -5 NTD "b\n    Assets:Cash  "c\n${NEXT}`,
+    );
+    const found = check(h);
+    expect(found.map((d) => lineOf(h, d))).toEqual([
+      'Expenses:Food  5 NTD "a',
+      'Assets:Cash  -5 NTD "b',
+      'Assets:Cash  "c',
+    ]);
+    for (const d of found) expect(d.message.endsWith(notLoaded("transaction"))).toBe(true);
+  });
+  it.each([
+    ["an open quote", '2026-10-12 * "x\n    Expenses:Food  5 NTD\n    Assets:Cash\n'],
+    ["a wrong order", '2026-10-12 "x" *\n    Expenses:Food  5 NTD\n    Assets:Cash\n'],
+    ["a keyword as a code", "commodity fixed\n    precision 2\n"],
+    ["a word that is no property", "2026-10-12 balance Assets:Cash\n"],
+  ])("does not say it for a fault on the first line: %s", (_, text) => {
+    const h = ledger(`${text}${NEXT}`);
+    const [d, ...more] = check(h);
+    expect(more).toEqual([]);
+    expect(d?.message).not.toContain("not loaded");
+    expect(lineOf(h, d)).toBe(text.split("\n")[0]);
+    expect(descriptions(h.transactions)).toEqual(["Next"]);
+  });
+  it.each([
+    ["amount", "parse.invalid-number", "Expenses:Food  1,00 NTD"],
+    ["expression", "parse.invalid-number", "Expenses:Food  (1/0) NTD"],
+    ["price", "parse.invalid-number", "Expenses:Food  5 USD @ 1,00 NTD"],
+    ["time", "parse.invalid-time", "Expenses:Food  5 NTD [2026-02-30]"],
+  ])("a posting's %s that cannot be read is reported on its own line", (_, code, line) => {
+    const h = ledger(`2026-10-12 * "x"\n    Assets:Cash\n    ${line}\n${NEXT}`);
+    expect(codes(h)).toEqual([code]);
+    expect(lineOf(h, check(h)[0])).toBe(line);
+    expect(descriptions(h.transactions)).toEqual(["Next"]);
+  });
+});
+
+describe("misspelled declarations", () => {
+  const LUNCH = '2026-10-12 * "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash  -180 NTD\n';
+  const DINNER = '\n2026-10-13 * "Dinner"\n    Expenses:Food  300 NTD\n    Assets:Cash  -300 NTD\n';
+  it.each([
+    ["include", "inclde a.hueke", ""],
+    ["commodity", "commodty TWD", "    precision 2\n"],
+    ["commodity", "comodty TWD", "    precision 2\n"],
+    ["account", "acount Assets:Wallet", "    primary NTD\n"],
+    ["account", "accounts Assets:Wallet", ""],
+    ["entity", "entiyt AMY", "    display-name Amy\n"],
+    ["option", "optoin timezone Asia/Tokyo", ""],
+    ["module", "modul shared", "    share @AMY 1\n"],
+    ["rule", "rul %tax", ""],
+    [
+      "schedule",
+      'schedle %rent "Rent"',
+      "    from 2026-09-05\n    every 1 month\n    Expenses:Housing  15000 NTD\n    Assets:Cash\n",
+    ],
+    ["installment", 'instalment %phone "Phone"', "    count 12\n    Assets:Cash  amount\n"],
+  ])("names %s for %j, and the blocks around it load", (keyword, line, below) => {
+    for (const blank of ["", "\n"]) {
+      const h = ledger(`${LUNCH}${blank}${line}\n${below}${DINNER}`);
+      expect(codes(h)).toEqual(["parse.syntax"]);
+      const [d] = check(h);
+      expect(lineOf(h, d)).toBe(line);
+      expect(d?.message).toContain(`"${keyword}"`);
+      expect(d?.message).not.toContain("not loaded");
+      expect(descriptions(h.transactions)).toEqual(["Lunch", "Dinner"]);
+      expect(h.transactions[0]?.postings).toHaveLength(2);
+      expect(balanceOf(h, "Assets:Cash", "2026-10-13")).toBe("-480");
+      expect(h.schedules).toEqual([]);
+    }
+  });
+  it("is found on the first line of a file", () => {
+    const h = ledger(`inclde a.hueke\n\n${LUNCH}`, { prelude: "" });
+    expect(diagnostics(h, "parse.syntax")).toHaveLength(1);
+    expect(codes(h)).not.toContain("parse.orphan-line");
+    expect(descriptions(h.transactions)).toEqual(["Lunch"]);
+  });
+  it.each([
+    ["an amount", "rules  5 NTD"],
+    ["a negative amount", "rules  -5 NTD"],
+    ["an expression", "rules  (2 + 3) NTD"],
+    ["a negative expression", "rules  -(2 + 3) NTD"],
+    ["a currency symbol", "rules  NT$5"],
+    ["a currency symbol after a minus sign", "rules  -NT$5"],
+    ["a time", "rules  [2026-10-14]"],
+    ["an entity", "rules  @AMY"],
+    ["a tag", "rules  #fixed"],
+    ["nothing", "rules"],
+    ["a comment", "rules  ; the rest"],
+    ["metadata", "rules  ;; note: rest"],
+  ])("leaves a posting on an account such as rules alone, followed by %s", (_, line) => {
+    const text = `2026-10-12 * "x"\n    ${line}\n    Assets:Cash  -5 NTD\n`;
+    const data = parse("main.hueke", text);
+    expect(data.diagnostics).toEqual([]);
+    const [item] = data.items;
+    expect(item?.kind === "transaction" && item.postings.map((p) => p.account)).toEqual([
+      "rules",
+      "Assets:Cash",
+    ]);
+  });
+  it("leaves a word further from every keyword alone", () => {
+    // Two edits count only for the keywords of eight characters or more.
+    const h = ledger(`2026-10-12 * "x"\n    modles x\n    Assets:Cash  -5 NTD\n${DINNER}`);
+    // It is a posting whose amount cannot be read.
+    expect(codes(h)).toEqual(["parse.invalid-number"]);
+    expect(descriptions(h.transactions)).toEqual(["Dinner"]);
   });
 });
 
@@ -1033,7 +1187,9 @@ describe("keywords as commodity codes and aliases", () => {
   });
   it("rejects a keyword as an alias, and the declaration is not loaded", () => {
     const h = ledger("commodity TWD\n    precision 2\n    alias fee suffix\n");
-    expect(check(h).map((d) => [d.code, d.message])).toEqual([["parse.syntax", message("fee")]]);
+    expect(check(h).map((d) => [d.code, d.message])).toEqual([
+      ["parse.syntax", message("fee") + notLoaded("commodity")],
+    ]);
     expect(h.commodities.some((c) => c.id === "TWD")).toBe(false);
   });
   it("rejects a keyword as a primary commodity, and the account is not declared", () => {
@@ -1055,7 +1211,9 @@ describe("keywords as commodity codes and aliases", () => {
     ["fixed", posting("((1 + 2) * 2)fixed")],
   ])("rejects %s in a posting's amount, price or cost: %j", (word, text) => {
     const h = ledger(text);
-    expect(check(h).map((d) => [d.code, d.message])).toEqual([["parse.syntax", message(word)]]);
+    expect(check(h).map((d) => [d.code, d.message])).toEqual([
+      ["parse.syntax", message(word) + notLoaded("transaction")],
+    ]);
     expect(descriptions(h.transactions)).toEqual(["Next"]);
     expect(balanceOf(h, "Assets:Cash", "2026-10-14")).toBe("-7");
   });
@@ -1156,7 +1314,10 @@ describe("hierarchical commodity codes", () => {
   it("rejects a keyword segment in an amount, and the transaction is not loaded", () => {
     const h = ledger(posting("5 TWSE:fixed"));
     expect(check(h).map((d) => [d.code, d.message])).toEqual([
-      ["parse.syntax", `"fixed" is a keyword and cannot be a commodity code or alias`],
+      [
+        "parse.syntax",
+        `"fixed" is a keyword and cannot be a commodity code or alias${notLoaded("transaction")}`,
+      ],
     ]);
     expect(h.transactions).toEqual([]);
   });
@@ -1167,7 +1328,10 @@ describe("hierarchical commodity codes", () => {
   ])("rejects keyword %s in %s, and the transaction is not loaded", (word, _, text) => {
     const h = ledger(text);
     expect(check(h).map((d) => [d.code, d.message])).toEqual([
-      ["parse.syntax", `"${word}" is a keyword and cannot be a commodity code or alias`],
+      [
+        "parse.syntax",
+        `"${word}" is a keyword and cannot be a commodity code or alias${notLoaded("transaction")}`,
+      ],
     ]);
     expect(h.transactions).toEqual([]);
   });

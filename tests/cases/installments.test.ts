@@ -1098,6 +1098,46 @@ describe("templates", () => {
   });
 });
 
+describe("template lines on accounts named like a keyword", () => {
+  it.each([
+    ["Account  amount", "Account"],
+    ["Rules  -amount", "Rules"],
+    ["Entity  amount", "Entity"],
+    ["rules  amount", "rules"],
+  ])("reads %s as a template line, not as a misspelled declaration", (line, account) => {
+    const h = ledger(
+      `account-root ${account} liability\n\n${loan(
+        [],
+        ["principal 12000 NTD", "count 12", "method zero-rate"],
+        line.includes("-")
+          ? ["Bank:Checking  amount", `${account}  -amount`]
+          : [line, "Bank:Checking"],
+      )}`,
+    );
+    expect(codes(h)).toEqual([]);
+    expect(h.installments).toHaveLength(1);
+    const [first] = plannedTransactions(h, { range: "2026-11", at: AT });
+    expect(first?.transaction.postings.map((p) => p.account)).toContain(account);
+  });
+  it("reads one with the slots interest and fee", () => {
+    const h = ledger(
+      `account-root Rules expense\naccount-root Entity expense\n\n${loan(
+        ["fee 10 NTD"],
+        LOAN_TERMS,
+        ["Liabilities:Loan  amount", "Rules  interest", "Entity  fee", "Bank:Checking"],
+      )}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const [first] = plannedTransactions(h, { range: "2026-11", at: AT });
+    expect(first?.transaction.postings.map((p) => p.account)).toEqual([
+      "Liabilities:Loan",
+      "Rules",
+      "Entity",
+      "Bank:Checking",
+    ]);
+  });
+});
+
 describe("a plan that does not load", () => {
   it("in an included module, with a warning", () => {
     const h = modules({
