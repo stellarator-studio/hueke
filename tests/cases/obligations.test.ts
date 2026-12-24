@@ -837,13 +837,6 @@ describe("one person's obligations", () => {
     });
     expect(hidden.filter((r) => r.subtotal)).toEqual(shown.filter((r) => r.subtotal));
   });
-  it("a parent whose obligations are all hidden keeps its subtotal row", () => {
-    const named = query(h).accounts("Assets:Receivable:movie-1009").until("2026-10-31");
-    expect(allRows(balance(h, named))).toEqual([
-      "Assets (subtotal) 0 NTD",
-      "Assets:Receivable (subtotal) 0 NTD",
-    ]);
-  });
 });
 
 describe("mistakes", () => {

@@ -120,11 +120,6 @@ describe("examples of time values", () => {
     expect(codes(h)).toEqual([]);
     expect(h.transactions[0]?.effective.start).toBe("2026-10-11T16:00Z");
   });
-  it("a repeated timezone uses UTC without reporting a missing one", () => {
-    const h = ledger("option timezone Asia/Tokyo\n");
-    expect(h.settings.timezone).toBe("UTC");
-    expect(codes(h, true)).toEqual(["option.duplicate"]);
-  });
   it("a timezone in an included module does not count", () => {
     const h = modules({
       "main.hueke": "include extra.hueke\n",

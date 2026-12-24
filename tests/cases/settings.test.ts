@@ -139,9 +139,10 @@ describe("wrong ledger settings", () => {
   });
 
   describe("a setting written more than once in the root module", () => {
-    it("falls back to UTC for a repeated timezone", () => {
+    it("falls back to UTC for a repeated timezone, without reporting a missing one", () => {
       const h = ledger("option timezone Asia/Tokyo\n");
       expect(h.settings.timezone).toBe("UTC");
+      expect(codes(h, true)).toEqual(["option.duplicate"]);
       expect(diagnostics(h, "option.duplicate")[0]?.severity).toBe("error");
     });
 

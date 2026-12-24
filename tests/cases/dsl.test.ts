@@ -721,6 +721,7 @@ describe("identifiers", () => {
   ])("rejects %s as an invalid anchor name, and does not load the block", (_, text) => {
     const h = ledger(text);
     expect(codes(h)).toEqual(["anchor.invalid-name"]);
+    expect(check(h)[0]?.severity).toBe("error");
     expect(h.transactions).toEqual([]);
     expect(h.accounts.find((a) => a.id === "Bank:Checking")).toBeUndefined();
   });
