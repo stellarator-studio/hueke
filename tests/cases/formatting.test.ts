@@ -467,6 +467,28 @@ rule %withhold-5 "Income tax withheld"
     );
     expect(canonical(written.join("\n"))).toEqual(written);
   });
+  it("writes the amounts a schedule changes with single spaces and codes", () => {
+    const text = `schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    override   2027-01..   posting  Expenses:Housing   NT$16000
+    override n9 posting Expenses:Housing (8000 * 2)NTD
+    Expenses:Housing  15000 NTD
+    Bank:Checking
+`;
+    const written = canonical(text);
+    expect(written).toEqual([
+      `schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    override 2027-01.. posting Expenses:Housing 16,000 NTD
+    override n9 posting Expenses:Housing (8000 * 2) NTD
+    Expenses:Housing  15,000 NTD
+    Bank:Checking
+`,
+    ]);
+    expect(canonical(written.join("\n"))).toEqual(written);
+  });
   it("writes a group ledger, which reads back the same", () => {
     const group = `module   shared   "Tokyo trip"
   share  @SUBANG  1

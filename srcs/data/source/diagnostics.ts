@@ -46,6 +46,7 @@ const SEVERITY = {
   "cycle.period-accounting-time": "error",
   "template.unknown-slot": "error",
   "template.missing-slot": "error",
+  "template.unknown-account": "error",
   "installment.unknown-cycle": "error",
   "installment.unknown-start": "error",
   "installment.too-few-periods": "error",

@@ -2,6 +2,7 @@
 // and status, totals and filled-in amounts; the templates of its schedules and installment plans;
 // the periods' transactions filled in from them; then every tag.
 
+import { findPeriod } from "../../data/model/cycle.js";
 import type {
   Balance,
   Id,
@@ -21,7 +22,13 @@ import { planDraft, planOf, type PlanDraft } from "./installments.js";
 import type { Modules } from "./modules.js";
 import type { Names } from "./names.js";
 import { buildRecords, type RecordContext } from "./records.js";
-import { scheduleOf, scheduleTemplate, type ScheduleCycle } from "./schedules.js";
+import {
+  changeAt,
+  linesAt,
+  scheduleOf,
+  scheduleTemplate,
+  type ScheduleTemplate,
+} from "./schedules.js";
 import type { Template } from "./validate.js";
 
 type Record = Transaction | Balance | PriceRecord;
@@ -46,11 +53,6 @@ export interface ReadLedger {
 }
 
 type PlanRead = { readonly draft: PlanDraft } & NonNullable<ReturnType<typeof planOf>>;
-
-interface ScheduleTemplate {
-  readonly of: ScheduleCycle;
-  readonly template: Transaction;
-}
 
 /** The templates of the schedules and plans that load. */
 interface Templates {
@@ -163,10 +165,9 @@ function readTemplates(
   base: Omit<RecordContext, "source">,
 ): Templates {
   const named = (c: { readonly id: string }): boolean => !names.duplicated.has(c.id);
-  const schedules = names.schedules.filter(named).flatMap((c) => {
-    const template = scheduleTemplate(c, { ...base, source: c.source });
-    return template ? [{ of: c, template }] : [];
-  });
+  const schedules = names.schedules
+    .filter(named)
+    .flatMap((c) => scheduleTemplate(c, { ...base, source: c.source }) ?? []);
   const drafts = names.plans
     .filter(named)
     .flatMap((p) => planDraft(p, { ...base, source: p.source }) ?? []);
@@ -199,7 +200,19 @@ function fillPeriods(
   const failed = new Set<TransactionData>();
   if (held.size === 0) return { filled: fills, failed };
   const linesOf = new Map<string, (period: string) => PeriodLines | undefined>([
-    ...templates.schedules.map((s) => [s.of.id, () => ({ postings: s.of.data.postings })] as const),
+    ...templates.schedules.map(
+      (s) =>
+        [
+          s.of.id,
+          (period: string): PeriodLines => {
+            const n = findPeriod(s.of.cycle, base.time.weekStart, period)?.n ?? 0;
+            const { postings } = s.of.data;
+            return changeAt(s.changes, n)
+              ? { postings: linesAt(s, n), base: postings }
+              : { postings };
+          },
+        ] as const,
+    ),
     ...templates.plans.map(
       (p) => [p.draft.of.id, (n: string) => p.lines(Number(n.slice(1)))] as const,
     ),
@@ -237,9 +250,11 @@ function declarationsOf(
   const read = {
     schedules: schedules.map((s) => {
       const template = tagged.get(s.of.id) as Transaction;
-      checked.push({ template, periods: [template] });
-      templateUses.push({ at: place.get(s.of.data) ?? 0, t: template });
-      return scheduleOf(s.of, template);
+      const changed = s.changes.map((c) => c.template);
+      checked.push({ template, periods: [template, ...changed], figures: s.figures });
+      const at = place.get(s.of.data) ?? 0;
+      templateUses.push(...[template, ...changed].map((t) => ({ at, t })));
+      return scheduleOf(s, template);
     }),
     installments: plans.map(({ draft, plan, transactions }) => {
       const template = tagged.get(draft.of.id) as Transaction;

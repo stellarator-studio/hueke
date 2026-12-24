@@ -295,7 +295,7 @@ schedule %<id> [!] ["description"] [@entity …] [^anchor] [#tag …]
     [count <n>]
     [until <date>]
     [skip <selector>] …
-    [override <selector> date <date>] …
+    [override <selector> date <date> | posting <account> <amount>] …
     <account> [<amount>] [@entity …] [#tag …]
     …
 ```
@@ -310,7 +310,7 @@ schedule %power "Electricity" @TAIPOWER
 
 - The `%id` is required; without it, `parse.syntax`. The header takes no time, and no mark but `!`, which says that its periods are not posted by themselves (see [../core/schedules.md](../core/schedules.md), "Automatic posting"); a time, `*` or `#` is `parse.syntax`.
 - `from`, `every`, `count`, `until` and the selectors are written as in "Billing cycles", and repeat as they do there. `skip` may repeat, and takes one selector.
-- `override` takes the parameter `date`, followed by a date; `close` and `due` belong to a statement and are `parse.syntax` here.
+- `override` takes the parameter `date`, followed by a date, or `posting`, followed by the account of a template line and the amount it has in the selected periods; `close` and `due` belong to a statement and are `parse.syntax` here. Only before `posting`, a selector may leave out its end: `2027-01..` or `n5..` selects that period and every later one.
 - `due` is `parse.unexpected-property`. `follows` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - **Template lines** are written as those of a rule (see "Rules"), without slots: a slot is `template.unknown-slot`. A schedule without template lines is `parse.syntax`.
 - Metadata before the first template line is the schedule's own; metadata under a template line is that posting's.

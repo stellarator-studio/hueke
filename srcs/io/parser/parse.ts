@@ -792,7 +792,7 @@ class Builder {
     block.seen.add(key);
     // `follows` is reserved: a schedule that writes it is reported as a whole.
     if (block.kind === "schedule" && key !== "follows")
-      cycleProperty((block.cycle ??= { seen: block.seen }), line, ["date"]);
+      cycleProperty((block.cycle ??= { seen: block.seen }), line, ["date", "posting"]);
     if (block.kind === "installment") {
       cycleProperty((block.cycle ??= { seen: block.seen }), line, PLAN_OVERRIDES);
       planProperty(line);

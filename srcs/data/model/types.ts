@@ -142,6 +142,13 @@ export type TemplatePosting = Pick<
   "span" | "account" | "amount" | "price" | "tags" | "refs" | "meta" | "breakdown"
 >;
 
+/** The template of some periods of a schedule, by `override … posting`. */
+export interface ScheduleChange {
+  readonly first: number; // period numbers
+  readonly last?: number; // absent when there is no end
+  readonly postings: readonly TemplatePosting[]; // the whole template
+}
+
 export interface Schedule {
   readonly id: string; // its anchor
   readonly source: SourcePath;
@@ -154,6 +161,7 @@ export interface Schedule {
   readonly primaryTarget?: Id;
   readonly tags: readonly Tag[];
   readonly postings: readonly TemplatePosting[];
+  readonly changes?: readonly ScheduleChange[]; // in order, without overlaps
   readonly meta: Metadata;
 }
 

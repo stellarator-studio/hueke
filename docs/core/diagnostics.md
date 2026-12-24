@@ -110,6 +110,7 @@ Status: per code, in the last column.
 | `rule.input-amount-omitted` | error | A posting tagged `#rule:` omits its amount | Transaction not loaded | `specified` |
 | `template.unknown-slot` | error | A posting template uses a slot its kind does not have; a schedule has none (see [schedules.md](schedules.md), "Schedule templates", and [generators.md](generators.md), "Posting templates") | Block not loaded | `implemented` |
 | `template.missing-slot` | error | A template does not use a slot it must: `amount`, or on an installment plan `interest` or `fee` when it is not zero (see [installments.md](installments.md), "Installment plans") | The plan is not loaded; a rule produces nothing [specified] | `implemented` |
+| `template.unknown-account` | error | An `override … posting` on a schedule names an account that no template line, or more than one, is on (see [schedules.md](schedules.md), "Schedules") | Skipped: the override line is ignored | `implemented` |
 | `installment.unknown-cycle` | error | `follows` names no account with a billing cycle, or an anchor defined more than once (see [installments.md](installments.md), "Dates of the periods") | The plan is not loaded | `implemented` |
 | `installment.unknown-start` | error | A plan with `follows` has no `from`, and no posting on its account of the debt is tagged with it (see [installments.md](installments.md), "Dates of the periods") | The plan is not loaded | `implemented` |
 | `installment.too-few-periods` | error | The cycle ends before the plan's last period | The plan is not loaded | `implemented` |

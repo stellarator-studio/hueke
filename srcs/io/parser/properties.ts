@@ -146,7 +146,7 @@ export function complete(block: Block): void {
     throw new BlockError("parse.syntax", "one template line holds amount, not more");
 }
 
-type OverrideParam = "close" | "due" | (typeof PLAN_OVERRIDES)[number];
+type OverrideParam = "close" | "due" | "posting" | (typeof PLAN_OVERRIDES)[number];
 
 /** What the properties of a cycle written so far say about the next one. */
 interface CycleState {
@@ -274,7 +274,7 @@ function date(text: string, what: string): void {
 }
 
 /** `override <selector> <parameter> <value>`: `close` and `date` take a date, `due` a due,
- * and the figures of a plan an amount. */
+ * `posting` an account and an amount, and the figures of a plan an amount. */
 function override(text: string, params: readonly OverrideParam[]): void {
   const [periods = "", param = "", ...rest] = text.split(" ");
   const value = rest.join(" ");
@@ -283,6 +283,13 @@ function override(text: string, params: readonly OverrideParam[]): void {
       "parse.syntax",
       `override takes periods, ${params.join(" or ")}, and a value: "${text}"`,
     );
+  if (param === "posting") {
+    const [account = "", ...amount] = rest;
+    selector(periods.replace(/^((?:(?!\.\.).)+)\.\.$/, "$1")); // it may have no end
+    identifier(accountError(account));
+    moneyText(param, amount.join(" "));
+    return;
+  }
   selector(periods);
   if (param === "close" || param === "date") date(value, param);
   else if (param === "rate") rateText(value);

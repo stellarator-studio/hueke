@@ -67,6 +67,8 @@ export function cycleOf(
       skips.push({ ...selectorOf(value), ...(line.span && { span: line.span }) });
     else if (key === "override") {
       const [selector = "", param = "", ...rest] = value.split(" ");
+      // The amounts of a schedule's template are read with the template.
+      if (param === "posting") continue;
       const written = rest.join(" ");
       overrides.push({
         ...selectorOf(selector),

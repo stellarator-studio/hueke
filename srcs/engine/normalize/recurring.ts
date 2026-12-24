@@ -26,6 +26,7 @@ import type {
 } from "../../data/model/types.js";
 import { matches, parseTime, type TimeContext } from "../../data/time/time.js";
 import { definesPeriodOf } from "./installments.js";
+import { changeAt } from "./schedules.js";
 
 /** What of a ledger the periods depend on. */
 export interface RecurringLedger {
@@ -70,7 +71,10 @@ function ofSchedule(ledger: RecurringLedger, schedule: Schedule): Recurring {
     find: (period) => findPeriod(cycle, weekStart, period),
     skipped: skippedPeriods(cycle, weekStart),
     dates: overrideDates(cycle, weekStart),
-    planned: (period) => generated(ledger, schedule, schedule.postings, period),
+    planned: (period) => {
+      const { postings } = changeAt(schedule.changes ?? [], period.n) ?? schedule;
+      return generated(ledger, schedule, postings, period);
+    },
   };
 }
 

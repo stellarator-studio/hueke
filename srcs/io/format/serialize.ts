@@ -315,6 +315,10 @@ class Writer {
     const [selector = "", param = "", ...rest] = text.trim().split(/\s+/);
     if (key === "override" && AMOUNT_OVERRIDES.has(param))
       return `${selector} ${param} ${this.amount(rest.join(" "))}`;
+    if (key === "override" && param === "posting") {
+      const [account = "", ...amount] = rest;
+      return `${selector} ${param} ${account} ${this.amount(amount.join(" "))}`;
+    }
     return [selector, param, ...rest].join(" ").trim();
   }
 
