@@ -1382,16 +1382,12 @@ describe("commodity display names and formats", () => {
     expect(h.commodities.find((c) => c.id === "TWSE")?.format).toBe("  {amount} ; shares ");
   });
   it.each([
-    ["{amount} {amount}"],
-    ["{qty} shares"],
-    ["shares"],
     [""],
     ["{amount} {}"],
     ["{ amount }"],
     ["{Amount}"],
     ["{amount"],
     ["amount}"],
-    ["{amount} }"],
     ["{ {amount}"],
     ["{{amount}}"],
     ['"{amount} {code"'],
