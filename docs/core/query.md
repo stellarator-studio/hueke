@@ -64,7 +64,7 @@ Status: `implemented`
 | `breakdown` | Posting | The posting has a breakdown line with one of the names. Names match exactly, as written: `Black tea` does not match `black tea` or `Black tea `. |
 | `primaryTag` | Transaction | The transaction's primary tag. |
 | `involves` | Transaction | Each listed commodity appears in the amount of some posting. Prices and costs are not looked at. |
-| `occurrence` | Transaction | Not called: `occurred` only, including system-generated transactions such as `pad`. Called: only the listed `planned` and `cancelled`; with no arguments, both. Occurred and not-occurred records never mix in one query. |
+| `occurrence` | Transaction | Not called, or called with `occurred`: `occurred` only, including system-generated transactions such as `pad`. Called with `planned`, `cancelled` or both: only those; with no arguments, both. Occurred and not-occurred records never mix in one query. |
 
 - Different clauses combine with AND. Values within one clause combine with OR, except `involves`, which is AND.
 - Calling a time clause again adds another condition; calling any other clause again replaces it.
@@ -73,7 +73,8 @@ Status: `implemented`
 - An account, entity or commodity that the ledger does not have is not an error; it matches nothing.
 - `tags` matches tags whether anchored or plain, and never a tag skipped for a scope error (see [anchors.md](anchors.md), "Scopes").
 - `accounts` also accepts the merged income and expense root and its accounts, such as `IncomeExpenses:Food` (see [accounts.md](accounts.md), "Combined income and expense").
-- `occurrence("occurred")`, and calling `axis` after a time clause, are not settled. [draft]
+- `occurrence("occurred")` is the same as not calling `occurrence`. Listing `occurred` together with `planned` or `cancelled` throws.
+- `axis` applies to the whole query, wherever it is called: the time clauses written before it are compared on it too. When it is called more than once, the last call counts.
 
 ### Matched postings
 
@@ -266,6 +267,8 @@ Which axis suits which use is described in [time.md](time.md), "Time axes".
 | Balance of `Bank:Checking` until 2026-11-30 | 50000 NTD: the planned purchase does not count, and the rent hits the bank on 2026-12-02 |
 | Balance of `Bank:Checking` until 2026-12-02 | 35000 NTD |
 | `balance(ledger, query(ledger).accounts("Bank:Checking").until("2026-11-30").occurrence("planned"))` | `Bank:Checking` −1000 NTD |
+| The same query with `.occurrence("occurred")` instead | `Bank:Checking` 50000 NTD, as without `occurrence` |
+| The same query with `.occurrence("occurred", "planned")` instead | Throws |
 
 ```hueke
 2026-10-12T12:30 * "Lunch"
