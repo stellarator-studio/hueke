@@ -29,7 +29,6 @@ import {
 } from "../../data/model/settings.js";
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
-import type { HuekeOptions } from "../hueke.js";
 import { cycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
@@ -79,7 +78,7 @@ export const DECLARATIONS: ReadonlySet<string> = new Set([
 export function collectDeclarations(
   items: readonly SourcedItem[],
   root: SourcePath,
-  options: HuekeOptions,
+  options: { readonly timezone?: string; readonly strict?: boolean },
   where: Where,
   out: Diagnostic[],
   inherited?: LedgerSettings,

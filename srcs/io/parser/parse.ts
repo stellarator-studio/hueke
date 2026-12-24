@@ -30,26 +30,35 @@ import {
   IncludeDeclContext,
   PaidByLineContext,
   PostingLineContext,
-  PropertyLineContext,
   SplitLineContext,
 } from "./generated/HuekeParser.js";
+import { definedAnchor, primary, tag } from "./anchors.js";
+import { BlockError, identifier } from "./errors.js";
+import { ACCEPTS, REPEATABLE, RULE_SEGMENT, STATEMENT, TAKES_META, TEMPLATE } from "./ownership.js";
+import {
+  checkProperty,
+  complete,
+  cycleProperty,
+  PLAN_OVERRIDES,
+  planProperty,
+  statementProperty,
+  type Block,
+  type Kind,
+} from "./properties.js";
 import { HandLexer, NOTE_CHANNEL } from "./lexer.js";
 import { LineRecovery } from "./recovery.js";
 import {
   accountError,
   aliasError,
   amountError,
-  anchorError,
   commodityError,
-  templateError,
   entityError,
   KEYWORDS,
   referenceError,
   rootError,
-  scopeError,
 } from "./identifiers.js";
 import { diagnostic, type Code } from "../../data/source/diagnostics.js";
-import { mapOf, sourceOf, unquote } from "../../data/raw/include.js";
+import { unquote } from "../../data/raw/include.js";
 import { timeTextError } from "../../data/time/text.js";
 import type {
   AnchorRef,
@@ -82,70 +91,6 @@ import {
   type SourceSpan,
 } from "../../data/source/source.js";
 
-// ---------- Ownership (docs/dsl/lexical.md) ----------
-
-const CYCLE = ["from", "every", "count", "until", "follows", "skip"];
-const ACCEPTS: Partial<Record<DeclarationKind | "transaction", readonly string[]>> = {
-  transaction: ["share", "into"],
-  commodity: ["display-name", "item", "precision", "format", "alias"],
-  account: [
-    "display-name",
-    "active",
-    "obligation",
-    "pad-account",
-    "primary",
-    "allow",
-    "deny",
-    "statement",
-    "source",
-    "self",
-    "map",
-  ],
-  entity: ["display-name", "type"],
-  module: ["share"],
-  schedule: [...CYCLE, "override"],
-  installment: [
-    ...CYCLE.filter((k) => k !== "until"),
-    "override",
-    "principal",
-    "method",
-    "rate",
-    "periodic-rate",
-    "first-period",
-    "rounding",
-    "absorb",
-    "fee",
-  ],
-  rule: ["active", "rate", "fixed", "follows", "every", "cap", "minimum", "rounding", "cap-group"],
-};
-const STATEMENT = [...CYCLE, "due", "override"];
-/** Properties that may repeat in a record; any other property is written at most once. */
-const REPEATABLE: Partial<Record<DeclarationKind | "transaction", readonly string[]>> = {
-  transaction: ["share"],
-  commodity: ["alias"],
-  account: ["map"],
-  module: ["share"],
-  schedule: ["from", "every", "override", "skip"],
-  installment: ["from", "every", "override", "skip"],
-  rule: ["active", "cap", "minimum"],
-};
-/** `active` opens a new segment of a rule; these properties are once per segment. */
-const RULE_SEGMENT = ["rate", "fixed", "rounding"];
-/** Records whose blocks accept whole-line Metadata. */
-const TAKES_META = new Set<string>([
-  "transaction",
-  "balance",
-  "price",
-  "commodity",
-  "account",
-  "entity",
-  "module",
-  "schedule",
-  "installment",
-  "rule",
-]);
-const TEMPLATE = new Set<string>(["schedule", "installment", "rule"]);
-
 // Header token order: status, anchor, description, entities, primary tag, tags.
 const HEADER_ORDER = new Map<number, number>([
   [P.STAR, 0],
@@ -158,20 +103,6 @@ const HEADER_ORDER = new Map<number, number>([
   [P.TAG, 5],
 ]);
 const REPEATED_IN_HEADER = new Set([3, 5]);
-
-class BlockError extends Error {
-  constructor(
-    readonly code: Code,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-/** Throws parse.syntax when an identifier breaks its rule. */
-function identifier(error: string | undefined): void {
-  if (error !== undefined) throw new BlockError("parse.syntax", error);
-}
 
 const ROOT_TYPES = ["asset", "liability", "equity", "income", "expense", "shared"];
 
@@ -234,25 +165,6 @@ function computeLineStarts(text: string): number[] {
 }
 
 // ---------- Builder ----------
-
-type Kind = ItemData["kind"];
-
-interface Block {
-  item: ItemData;
-  kind: Kind;
-  span: { start: number; end: number };
-  lines: ItemChild[];
-  postings?: PostingData[];
-  posting?: { lines: PostingChild[]; span: { start: number; end: number } };
-  statement?: CycleState & {
-    children: ItemChild[];
-    span: { start: number; end: number };
-  };
-  /** Keys seen in the record; for a rule, segment keys only since the last `active`. */
-  seen: Set<string>;
-  /** Only on a schedule: its cycle. */
-  cycle?: CycleState;
-}
 
 class Builder {
   readonly items: ItemData[] = [];
@@ -778,8 +690,19 @@ class Builder {
       return;
     }
 
-    const prop = ctx as PropertyLineContext;
-    const toks = this.lineTokensOf(prop);
+    this.property(ctx, block, span, trailer);
+  }
+
+  private property(
+    ctx: ParserRuleContext,
+    block: Block,
+    span: { start: number; end: number },
+    trailer: Note | undefined,
+  ): void {
+    const extend = (end: number): void => {
+      block.span.end = end;
+    };
+    const toks = this.lineTokensOf(ctx);
     const [keyToken] = toks;
     if (!keyToken) throw new BlockError("parse.syntax", "empty property");
     const key = this.text(keyToken);
@@ -815,58 +738,7 @@ class Builder {
       cycleProperty((block.cycle ??= { seen: block.seen }), line, PLAN_OVERRIDES);
       planProperty(line);
     }
-    if (block.kind === "commodity") {
-      if (block.seen.has("item") && block.seen.has("precision"))
-        throw new BlockError("parse.unexpected-property", "an item commodity has no precision");
-      if (key === "precision" && !/^\d+$/.test(line.value))
-        throw new BlockError("parse.syntax", `precision must be a whole number: "${line.value}"`);
-      if (key === "alias") {
-        const m = /^(\S+)\s+(prefix|suffix)$/.exec(line.value);
-        if (!m?.[1])
-          throw new BlockError(
-            "parse.syntax",
-            `alias needs a text and prefix or suffix: "${line.value}"`,
-          );
-        identifier(aliasError(m[1]));
-      }
-      if (key === "format") {
-        identifier(templateError(line.value));
-      }
-    }
-    if (block.kind === "account" && key === "primary") identifier(commodityError(line.value));
-    if (block.kind === "module" && key === "share") {
-      const member = `share ${moduleShare(line.value)}`;
-      if (block.seen.has(member))
-        throw new BlockError("parse.syntax", `${member.slice(6)} is already a member`);
-      block.seen.add(member);
-    }
-    if (block.kind === "account" && key === "source") {
-      const source = sourceOf(line.value);
-      if (!source)
-        throw new BlockError(
-          "parse.syntax",
-          `source takes a path, then "as <name>" or "as ^<name>": "${line.value}"`,
-        );
-      identifier(anchorError(source.as));
-    }
-    if (block.kind === "account" && key === "self") {
-      if (!line.value.startsWith("@") || /\s/.test(line.value))
-        throw new BlockError("parse.syntax", `self takes one entity: "${line.value}"`);
-      identifier(entityError(line.value.slice(1)));
-    }
-    if (block.kind === "account" && key === "map") mapping(line.value);
-    if (key === "display-name" && line.value === "")
-      throw new BlockError("parse.syntax", "display-name needs a text");
-    if (key === "obligation" && line.value !== "receivable" && line.value !== "payable")
-      throw new BlockError(
-        "parse.syntax",
-        `obligation is receivable or payable, not "${line.value}"`,
-      );
-    if (key === "pad-account") {
-      if (line.value === "" || /\s/.test(line.value))
-        throw new BlockError("parse.syntax", "pad-account takes one account");
-      identifier(accountError(line.value));
-    }
+    checkProperty(block.kind, line, block.seen);
     if (key === "statement") {
       if (line.value !== "") throw new BlockError("parse.syntax", "statement takes no value");
       const children: ItemChild[] = [];
@@ -1242,108 +1114,6 @@ function templateLine(kind: Kind, p: PostingData): void {
     );
 }
 
-/**
- * `%name` or `%name/period`, with or without `tag:`; `%shared:<name>` where `shared` is true, on a
- * transaction header (docs/core/anchors.md, "Scoped anchors").
- */
-function definedAnchor(text: string, allowPeriod: boolean, shared = false): AnchorRef {
-  let body = text.slice(1);
-  const colon = body.indexOf(":");
-  if (colon >= 0) {
-    const scope = body.slice(0, colon);
-    body = body.slice(colon + 1);
-    if (scope === "shared") {
-      if (!shared)
-        throw new BlockError("parse.syntax", `only a transaction header may define "${text}"`);
-      return sharedName(text, body);
-    }
-    if (scope !== "tag")
-      throw new BlockError(
-        "parse.syntax",
-        `the scope of an anchor must be tag or shared: "${text}"`,
-      );
-  }
-  const slash = body.indexOf("/");
-  if (slash < 0) return { name: anchorName(body) };
-  if (!allowPeriod) throw new BlockError("parse.syntax", `"${text}" cannot have a period`);
-  return { name: anchorName(body.slice(0, slash)), period: period(body.slice(slash + 1)) };
-}
-
-function anchorName(name: string): string {
-  const error = anchorError(name);
-  if (error !== undefined) throw new BlockError("anchor.invalid-name", error);
-  return name;
-}
-
-/** A label, a month and a place in it (`2026-11`, `2026-11/2`), or a period number (`n3`). */
-function period(text: string): string {
-  if (text === "") throw new BlockError("parse.syntax", "an anchor's period cannot be empty");
-  if (/^n[1-9]\d*$/.test(text)) return text;
-  const month = /^(\d{4}-\d{2})(?:\/[1-9]\d*)?$/.exec(text)?.[1];
-  if (month === undefined)
-    throw new BlockError("parse.syntax", `"${text}" is not a period label or a period number`);
-  // The month is checked as a time: `2026-13` is an invalid time wherever it stands.
-  const error = timeTextError(month, false);
-  if (error) throw new BlockError("parse.invalid-time", error);
-  return text;
-}
-
-/** `#x`, `#scope:x`, `#scope:x/period`, `#shared:module:x`, `#shared:module:x/period`. */
-function tag(text: string): TagData {
-  const body = text.slice(1);
-  if (body.startsWith("#")) throw new BlockError("parse.syntax", `"${text}" is not a tag`);
-  const colon = body.indexOf(":");
-  const scope = colon < 0 ? undefined : body.slice(0, colon);
-  if (scope !== undefined) identifier(scopeError(scope));
-  const written = colon < 0 ? body : body.slice(colon + 1);
-  // Only `#shared:` names a module; anchors cannot contain `:`, so the second `:` ends it.
-  const moduleColon = scope === "shared" ? written.indexOf(":") : -1;
-  const module = moduleColon < 0 ? undefined : anchorName(written.slice(0, moduleColon));
-  const ref = written.slice(moduleColon + 1);
-  const slash = ref.indexOf("/");
-  const name = anchorName(slash < 0 ? ref : ref.slice(0, slash));
-  return {
-    ...(scope !== undefined && { scope }),
-    ref: {
-      ...(scope === "shared" && { scope }),
-      ...(module !== undefined && { module }),
-      name,
-      ...(slash >= 0 && { period: period(ref.slice(slash + 1)) }),
-    },
-  };
-}
-
-/** `^x`, `^tag:x` or `^shared:<name>`. */
-function primary(text: string): TagData {
-  const body = text.slice(1);
-  if (body.includes("/"))
-    throw new BlockError("parse.syntax", `"${text}": a primary tag has no period`);
-  const colon = body.indexOf(":");
-  if (colon < 0) return { ref: { name: anchorName(body) } };
-  const scope = body.slice(0, colon);
-  if (scope === "shared") return { scope, ref: sharedName(text, body.slice(colon + 1)) };
-  if (scope !== "tag")
-    throw new BlockError(
-      "parse.syntax",
-      `the scope of a primary tag must be tag or shared: "${text}"`,
-    );
-  return { scope, ref: { name: anchorName(body.slice(colon + 1)) } };
-}
-
-/**
- * The group ledger name of `%shared:<name>` or `^shared:<name>`. An anchor of a group transaction,
- * `shared:<name>:<anchor>`, is only ever defined by conversion, and the name takes no period.
- */
-function sharedName(text: string, name: string): AnchorRef {
-  if (name.includes(":"))
-    throw new BlockError(
-      "parse.syntax",
-      `"${text}" names a group transaction; only #shared: may name one`,
-    );
-  if (name.includes("/")) throw new BlockError("parse.syntax", `"${text}" cannot have a period`);
-  return { scope: "shared", name: anchorName(name) };
-}
-
 /** `;; key: value`: 1 is everything up to the key, 2 the key, 3 the value. */
 const META_KEY = /^(;;\s*)(\p{L}[\p{L}\p{Nd}_-]*):(?:\s+(.*))?$/u;
 
@@ -1353,206 +1123,4 @@ function metaValue(text: string): string {
   if (text.includes(";"))
     throw new BlockError("parse.syntax", "a Metadata value with ; must be quoted");
   return text;
-}
-
-/**
- * `share @<entity> <ratio>` in a `module` declaration, returning `@<entity>`; the ratio is read
- * during normalization.
- */
-function moduleShare(value: string): string {
-  const m = /^@(\S+)\s+(\S+)$/.exec(value);
-  if (!m) throw new BlockError("parse.syntax", `share takes @<entity> and a ratio: "${value}"`);
-  identifier(entityError(m[1] ?? ""));
-  if ((m[2] ?? "").startsWith("-"))
-    throw new BlockError("parse.syntax", `a ratio cannot be negative: "${m[2] ?? ""}"`);
-  return `@${m[1] ?? ""}`;
-}
-
-/** `map <account> -> <account>`, `map @<entity> -> @<entity>`, `map commodity <code> -> <code>`. */
-function mapping(value: string): void {
-  const m = mapOf(value);
-  if (!m) throw new BlockError("parse.syntax", `map takes a name, "->" and a name: "${value}"`);
-  const { from, to } = m;
-  if (m.commodity) {
-    identifier(commodityError(from));
-    identifier(commodityError(to));
-  } else if (from.startsWith("@") || to.startsWith("@")) {
-    if (!from.startsWith("@") || !to.startsWith("@"))
-      throw new BlockError("parse.syntax", `map an entity to an entity: "${value}"`);
-    identifier(entityError(from.slice(1)));
-    identifier(entityError(to.slice(1)));
-  } else {
-    identifier(accountError(from));
-    identifier(accountError(to));
-  }
-}
-
-// ---- Billing cycles (docs/dsl/records.md, "Billing cycles") ----
-
-const UNITS = /^([1-9]\d*) (day|week|month|quarter|year)s?$/;
-const DUE = /^(?:\+(\d+) days?|next-month ([1-9]|[12]\d|3[01]))$/;
-
-// ---- Schedules and installment plans (docs/dsl/records.md, "Schedules" and "Installments") ----
-
-const PLAN_OVERRIDES = ["date", "amount", "interest", "fee", "rate"] as const;
-/** The properties of a plan that take one of a few words. */
-const PLAN_WORDS: Readonly<Record<string, readonly string[]>> = {
-  method: ["zero-rate", "amortized"],
-  "periodic-rate": ["nominal", "effective"],
-  "first-period": ["whole", "daily"],
-  rounding: ["half-up", "half-even", "down"],
-  absorb: ["last", "first"],
-};
-
-/** Checks one property of an installment plan that is not its cycle's. */
-function planProperty(line: PropertyLine): void {
-  const { key } = line;
-  const value = tokensOf(line.value);
-  const words = PLAN_WORDS[key];
-  if (words && !words.includes(value))
-    throw new BlockError("parse.syntax", `${key} is ${words.join(" or ")}, not "${value}"`);
-  if (key === "rate") rateText(value);
-  if (key === "principal" || key === "fee") moneyText(key, value);
-  if (key === "follows") anchorName(value);
-}
-
-/** `3.5%`; the number is read during normalization. */
-function rateText(value: string): void {
-  if (!/^[^\s-]\S*%$/.test(value))
-    throw new BlockError("parse.syntax", `a rate is a number and "%": "${value}"`);
-}
-
-/** An amount, as the value of a property. */
-function moneyText(what: string, value: string): void {
-  if (value === "") throw new BlockError("parse.syntax", `${what} needs an amount`);
-  identifier(amountError(value));
-}
-
-/** Checks a record that has all its lines. */
-function complete(block: Block): void {
-  const { kind, seen, postings = [] } = block;
-  if (kind !== "schedule" && kind !== "installment") return;
-  if (postings.length === 0)
-    throw new BlockError(
-      "parse.syntax",
-      `${kind === "schedule" ? "a schedule" : "an installment plan"} needs template lines`,
-    );
-  if (kind === "schedule") return;
-  for (const key of ["principal", "count", "method"])
-    if (!seen.has(key)) throw new BlockError("parse.syntax", `an installment plan needs ${key}`);
-  const written = (key: string): PropertyLine[] =>
-    block.lines.filter((l): l is PropertyLine => l.kind === "property" && l.key === key);
-  const amortized = tokensOf(written("method")[0]?.value ?? "") === "amortized";
-  if (amortized && !seen.has("rate"))
-    throw new BlockError("parse.syntax", "method amortized needs a rate");
-  for (const key of ["rate", "periodic-rate"])
-    if (!amortized && seen.has(key))
-      throw new BlockError("parse.unexpected-property", `method zero-rate does not take "${key}"`);
-  if (!amortized && written("override").some((l) => tokensOf(l.value).split(" ")[1] === "rate"))
-    throw new BlockError("parse.syntax", "method zero-rate has no rate to override");
-  if (seen.has("follows") && (written("from").length > 1 || seen.has("every")))
-    throw new BlockError("parse.syntax", "follows takes at most one from, and no every");
-  const amounts = postings.filter((p) => p.slot?.name === "amount" && !p.slot.negated);
-  if (amounts.length === 0)
-    throw new BlockError("template.missing-slot", "a template line must hold amount");
-  if (amounts.length > 1)
-    throw new BlockError("parse.syntax", "one template line holds amount, not more");
-}
-
-type OverrideParam = "close" | "due" | (typeof PLAN_OVERRIDES)[number];
-
-/** What the properties of a cycle written so far say about the next one. */
-interface CycleState {
-  readonly seen: Set<string>;
-  /** Whether the current segment has its `every`; undefined before the first `from`. */
-  every?: boolean;
-}
-
-/** Checks one property under `statement`, in the order written. */
-function statementProperty(statement: CycleState, line: PropertyLine): void {
-  const { key } = line;
-  if (key === "follows" || key === "skip")
-    throw new BlockError("parse.unexpected-property", `statement does not take "${key}"`);
-  if (key !== "from" && key !== "every" && key !== "override") {
-    if (statement.seen.has(key))
-      throw new BlockError("parse.duplicate-property", `"${key}" is written twice`);
-    statement.seen.add(key);
-  }
-  cycleProperty(statement, line, ["close", "due"]);
-}
-
-/**
- * Checks one property of a cycle, in the order written: under `statement`, on a schedule or on a plan.
- * `params` are the parameters its overrides take.
- */
-function cycleProperty(
-  cycle: CycleState,
-  line: PropertyLine,
-  params: readonly OverrideParam[],
-): void {
-  const { key } = line;
-  // Tokens are separated by any run of spaces and tabs (docs/dsl/lexical.md, "Whitespace").
-  const value = tokensOf(line.value);
-  if (key === "from") {
-    cycle.every = false;
-    date(value, "from");
-  } else if (key === "every") {
-    if (cycle.every !== false)
-      throw new BlockError(
-        "parse.syntax",
-        cycle.every === undefined
-          ? "every comes after a from"
-          : "a segment has one every; start another with from",
-      );
-    cycle.every = true;
-    if (!UNITS.test(value))
-      throw new BlockError("parse.syntax", `every takes a whole number and a unit: "${value}"`);
-  } else if (key === "override") override(value, params);
-  else if (key === "skip") selector(value);
-  else if (key === "count" && !/^[1-9]\d*$/.test(value))
-    throw new BlockError("parse.syntax", `count takes a whole number from 1: "${value}"`);
-  else if (key === "until") date(value, "until");
-  else if (key === "due" && !DUE.test(value))
-    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
-}
-
-/** The tokens of a value, joined by single spaces. */
-function tokensOf(text: string): string {
-  return text.trim().split(/\s+/).join(" ");
-}
-
-/** A local date: `2026-01-25`. */
-function date(text: string, what: string): void {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text))
-    throw new BlockError("parse.syntax", `${what} takes a date: "${text}"`);
-  const error = timeTextError(text, false);
-  if (error) throw new BlockError("parse.invalid-time", error);
-}
-
-/** `override <selector> <parameter> <value>`: `close` and `date` take a date, `due` a due,
- * and the figures of a plan an amount. */
-function override(text: string, params: readonly OverrideParam[]): void {
-  const [periods = "", param = "", ...rest] = text.split(" ");
-  const value = rest.join(" ");
-  if (!(params as readonly string[]).includes(param) || value === "")
-    throw new BlockError(
-      "parse.syntax",
-      `override takes periods, ${params.join(" or ")}, and a value: "${text}"`,
-    );
-  selector(periods);
-  if (param === "close" || param === "date") date(value, param);
-  else if (param === "rate") rateText(value);
-  else if (param !== "due") moneyText(param, value);
-  else if (!DUE.test(value))
-    throw new BlockError("parse.syntax", `due is "+<n> days" or "next-month <day>": "${value}"`);
-}
-
-/** The periods a line selects: a label or a period number, or a range of either. */
-function selector(text: string): void {
-  const ends = text.split("..");
-  if (ends.length > 2 || ends.some((e) => e === "") || /\s/.test(text))
-    throw new BlockError("parse.syntax", `"${text}" is not a period or a range of periods`);
-  const kinds = ends.map((e) => (period(e).startsWith("n") ? "n" : "label"));
-  if (kinds.length === 2 && kinds[0] !== kinds[1])
-    throw new BlockError("parse.syntax", `"${text}" mixes a label and a period number`);
 }
