@@ -30,7 +30,7 @@ import {
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 import type { HuekeOptions } from "../hueke.js";
-import { billingCycleOf } from "./cycles.js";
+import { cycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
 /** A declaration with its module. */
@@ -412,7 +412,7 @@ function statementOf(
     );
     return undefined;
   }
-  return billingCycleOf(line.children ?? [], line.span, weekStart, report);
+  return cycleOf(line.children ?? [], line.span, weekStart, report);
 }
 
 const SHARED_PROPERTIES = new Set(["source", "self", "map"]);
@@ -490,7 +490,7 @@ export function inherit(account: Account, obligations: ReadonlyMap<Id, Account>)
 }
 
 /** A commodity with its parent; the other fields are as for one used without a declaration. */
-export function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity {
+function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity {
   const parent = parentOf(id);
   return {
     id,
@@ -523,7 +523,7 @@ export function settledCommodity(
  * when it does not have them (docs/core/commodities.md, "Commodity hierarchy"). `declared` holds
  * the declared commodities, those above `c` already with what they inherit.
  */
-export function inheritCommodity(c: Commodity, declared: ReadonlyMap<Id, Commodity>): Commodity {
+function inheritCommodity(c: Commodity, declared: ReadonlyMap<Id, Commodity>): Commodity {
   let above: Commodity | undefined;
   for (let id = c.parent; id !== undefined && !above; id = parentOf(id)) above = declared.get(id);
   if (!above) return c;

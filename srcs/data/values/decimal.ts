@@ -80,6 +80,14 @@ export const isInteger = (a: Rational): boolean => a.d === 1n;
 /** 10^-k as a Rational. */
 export const tenToMinus = (k: number): Rational => make(1n, 10n ** BigInt(k));
 
+/** At most `places` decimal places, rounded half away from zero. */
+export function rounded(r: Rational, places: number): Rational {
+  const scale = 10n ** BigInt(places);
+  if (scale % r.d === 0n) return r;
+  const size = (2n * (r.n < 0n ? -r.n : r.n) * scale + r.d) / (2n * r.d);
+  return make(r.n < 0n ? -size : size, scale);
+}
+
 /** Sums Decimal strings. */
 export function sum(values: Iterable<Decimal>): Decimal {
   let total = ZERO;

@@ -45,8 +45,8 @@ flowchart LR
 | --- | --- |
 | Accounting data core | Value types and records: numbers and commodities, time, the Raw model, the derived model, the account hierarchy, the values each ledger setting accepts, logical paths and their resolution, text patches, diagnostic codes and their severities. No rules that need the whole ledger. |
 | Ledger engine | Loading and normalization, anchors and tags, group ledger conversion, splits and rules, validation, queries, `balance`, Balance assertions and `pad`, the reconciliation view. |
-| Financial modules | Views derived after loading that are not plain queries: obligations, refunds, valuation. |
-| File I/O | String conversion only: the parser (text to Raw model), serialization and formatting (Raw model to text; formatting a module is a draft), and the text patches that change a setting. Never reads or writes files. |
+| Financial modules | Views derived after loading that are not plain queries: obligations, refunds, cycles and statements, schedules, installment plans, valuation. |
+| File I/O | String conversion only: the parser (text to Raw model), serialization and formatting (Raw model to text; formatting a module is a draft), and the text patches that change a setting or add, change or remove records. Never reads or writes files. |
 | API | The only entry point. It combines the modules and adds no rules of its own. |
 | CLI | The `hueke` command: reads ledger files, calls the API and prints the result (see [cli.md](cli.md)). |
 
@@ -65,7 +65,7 @@ flowchart LR
 - An arrow points at the module depended on. Reverse dependencies are not allowed.
 - The accounting data core depends on nothing else.
 - The ledger engine does not know the DSL: its input is parsed Raw records.
-- File I/O depends on the accounting data core only. Serialization, formatting and changing a setting need the ledger's settings, commodities and Raw models; they read them from the initialized ledger as plain data-core values and call no engine code.
+- File I/O depends on the accounting data core only. Serialization, formatting and the text patches need the ledger's settings, commodities and Raw models; they read them from the initialized ledger as plain data-core values and call no engine code.
 - Which values a setting accepts is in the data core, because both the engine (reading settings) and File I/O (refusing a value when changing a setting) apply it.
 - Path resolution is in the data core, not in File I/O, because the engine resolves `include` during initialization.
 - The CLI uses only the public API. Linting rejects Node imports and globals everywhere else.
@@ -86,11 +86,11 @@ Each subdirectory of `srcs/` is one module. Unit tests in `tests/` mirror `srcs/
 | `srcs/data/raw/` | Accounting data core | Raw model, anchor keys, `referencedSources` |
 | `srcs/data/model/` | Accounting data core | Derived model, the account hierarchy, `timeOnAxis`, text order, the values each ledger setting accepts, values written for display (`display.ts`) |
 | `srcs/engine/hueke.ts` | Ledger engine | `Hueke` (`load`, `init`, its options) and `check` |
-| `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, billing cycles and period anchors (`cycles.ts`), records, anchors and tags, group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus one file of helpers the steps share, which the query code and the financial modules also use |
+| `srcs/engine/normalize/` | Ledger engine | One file per normalization step, in order: unsupported syntax, modules (include order, referenced modules and `module.*`), declarations, billing cycles and period anchors (`cycles.ts`), records, what periods' transactions take from their templates (`fill.ts`), anchors and tags, periods posted by themselves (`recurring.ts`), group ledger conversion (`groups.ts`), splits and rules (`generate.ts`, once written), `pad` expansion, validation; plus one file of helpers the steps share, which the query code and the financial modules also use |
 | `srcs/engine/query/` | Ledger engine | Query filters, grouping, the account tree, `balance` and `register` with settled obligations left out, and the progress of obligations they need for that; `reconcile` |
-| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; valuation (`valuation.ts`): `prices`, `priceAt` and `convert`, and `trades` and `holdings` once written |
+| `srcs/finance/` | Financial modules | `obligations`, `refunds`; cycles and statements (`cycles.ts`): `periods`, `periodRange` and `reconcile`, which builds on the engine's for an account without a billing cycle; schedules (`schedules.ts`): `plannedTransactions` and `installments`; valuation: `prices`, `priceAt` and `convert` (`valuation.ts`), `trades` and `holdings` (`holdings.ts`), and the price tables they take (`price-table.ts`) |
 | `srcs/io/parser/` | File I/O | ANTLR grammar, hand-written lexer, error recovery, `parse` |
-| `srcs/io/format/` | File I/O | `serialize`; the functions that return text patches: `setOption` (`option.ts`), `addPrice` (`price.ts`), `addRecords`, `addTransaction`, `replaceTransaction`, `removeTransaction` and `addBalance` (`record.ts`), `markStatus` and `setOccurrence` (`marks.ts`) |
+| `srcs/io/format/` | File I/O | `serialize`; the functions that return text patches: `setOption` (`option.ts`), `addPrice` (`price.ts`), `addRecords`, `addTransaction`, `replaceTransaction`, `removeTransaction`, `replaceRule` and `addBalance` (`record.ts`), `markStatus` and `setOccurrence` (`marks.ts`) |
 | `srcs/cli/` | CLI | `main.ts` (the `hueke` binary); argument handling and loading, including following `referencedSources`; one file per subcommand; output formats |
 
 - `srcs/io/parser/generated/` is generated from `Hueke.g4` by `pnpm generate` and not committed. `prepare` (run by `pnpm install`), `typecheck`, `test` and `lint` run `generate` first.
@@ -114,16 +114,18 @@ Each document drives the code and tests listed here. When a document changes, th
 | [core/transactions.md](core/transactions.md) | `srcs/data/model/`, `srcs/engine/normalize/records.ts`, `srcs/engine/normalize/validate.ts`, `srcs/io/format/` (writing transactions) | `tests/cases/transactions.test.ts` |
 | [core/balance.md](core/balance.md) | `srcs/engine/normalize/pad.ts`, `srcs/engine/normalize/validate.ts`, `srcs/engine/normalize/records.ts` (Balances), `srcs/engine/normalize/shared.ts` (Balance totals), `srcs/engine/query/reconcile.ts`, `srcs/engine/hueke.ts` (`balanceChecks`), `srcs/io/format/` (`addBalance`) | `tests/cases/balance.test.ts` |
 | [core/cycles.md](core/cycles.md) | `srcs/data/model/cycle.ts` (dates, labels, closing and due dates), `srcs/engine/normalize/cycles.ts` (billing cycles, period anchors, checks), `srcs/engine/normalize/unsupported.ts` and `anchors.ts` (period anchors, `#statement:`), `srcs/finance/cycles.ts` | `tests/cases/cycles.test.ts` |
+| [core/schedules.md](core/schedules.md) | `srcs/data/model/cycle.ts` (dates, labels), `srcs/engine/normalize/schedules.ts` (schedules, templates, checks), `srcs/engine/normalize/fill.ts` (writing only what differs), `srcs/engine/normalize/recurring.ts` (what became of a period, automatic posting), `srcs/finance/schedules.ts` (`plannedTransactions`), `srcs/finance/cycles.ts` (`periods`) | `tests/cases/schedules.test.ts` |
+| [core/installments.md](core/installments.md) | `srcs/engine/normalize/installments.ts` (dates, template, progress), `srcs/engine/normalize/installment-plan.ts` (figures), `srcs/engine/normalize/fill.ts` and `srcs/engine/normalize/recurring.ts` (as for schedules), `srcs/finance/schedules.ts` (`installments`) | `tests/cases/installments.test.ts` |
 | [core/generators.md](core/generators.md) | `srcs/data/model/`, `srcs/engine/normalize/generate.ts` (once written), `srcs/engine/normalize/shared.ts` (tolerance), `srcs/engine/normalize/records.ts` (omitted amounts), `srcs/engine/normalize/validate.ts` | `tests/cases/generators.test.ts` (once written); the tolerance in `tests/cases/group-ledgers.test.ts` |
 | [core/group-ledgers.md](core/group-ledgers.md) | `srcs/data/model/`, `srcs/engine/normalize/modules.ts`, `srcs/engine/normalize/declarations.ts`, `srcs/engine/normalize/groups.ts`, `srcs/engine/query/pairs.ts` | `tests/cases/group-ledgers.test.ts` |
 | [core/query.md](core/query.md) | `srcs/engine/query/`, `srcs/data/time/` (predicates) | `tests/cases/query.test.ts` |
-| [core/valuation.md](core/valuation.md) | `srcs/finance/valuation.ts`, `srcs/engine/normalize/records.ts` (price records), `srcs/engine/hueke.ts` (`prices`, `price.duplicate`), `srcs/io/format/price.ts` (`addPrice`) | `tests/cases/valuation.test.ts` |
+| [core/valuation.md](core/valuation.md) | `srcs/finance/valuation.ts`, `srcs/finance/holdings.ts`, `srcs/finance/price-table.ts`, `srcs/engine/normalize/records.ts` (price records), `srcs/engine/hueke.ts` (`prices`, `price.duplicate`), `srcs/io/format/price.ts` (`addPrice`) | `tests/cases/valuation.test.ts`, `tests/cases/holdings.test.ts` |
 | [core/ledger.md](core/ledger.md) | `srcs/engine/hueke.ts`, `srcs/engine/normalize/`, `srcs/data/source/` (source positions, text patches), `srcs/io/format/` (writing records), `srcs/io/parser/` (the module's text), `srcs/data/model/order.ts` (`compareText`) | `tests/cases/ledger.test.ts`; writing records in `tests/cases/transactions.test.ts` |
 | [core/modules.md](core/modules.md) | `srcs/engine/normalize/modules.ts`, `srcs/data/source/` (paths), `srcs/data/raw/` (`referencedSources`, including `source`) | `tests/cases/modules.test.ts`, `tests/data/source/paths.test.ts`, `tests/data/raw/include.test.ts` |
 | [core/settings.md](core/settings.md) | `srcs/data/model/` (setting values), `srcs/engine/normalize/declarations.ts`, `srcs/io/format/` (`setOption`) | `tests/cases/settings.test.ts` |
 | [core/diagnostics.md](core/diagnostics.md) | `srcs/data/source/`, `srcs/engine/normalize/unsupported.ts` | Every file in `tests/cases/` |
 | [dsl/](dsl/README.md) | `srcs/io/parser/`, `srcs/data/raw/`, `srcs/data/values/number.ts`, `srcs/data/time/` | `tests/cases/dsl.test.ts`, `tests/io/parser/`, `tests/data/raw/` |
-| [dsl/formatting.md](dsl/formatting.md) | `srcs/io/format/` | `tests/cases/formatting.test.ts`, `tests/io/format/` |
+| [dsl/formatting.md](dsl/formatting.md) | `srcs/io/format/` | `tests/cases/formatting.test.ts`, `tests/cases/rules-written.test.ts`, `tests/io/format/` |
 | [cli.md](cli.md) | `srcs/cli/` | `tests/cli/cli.test.ts` |
 
 `tests/cases/ledger.ts` holds the helpers and the shared declarations that every acceptance test loads.
@@ -140,9 +142,9 @@ Each document drives the code and tests listed here. When a document changes, th
 | Export | Described in |
 | --- | --- |
 | `parse` | [core/ledger.md](core/ledger.md), "API" |
-| `Hueke` (`load`, `init`), `check`, `position`, `anchorKey`, `compareText`, `addRecords` | [core/ledger.md](core/ledger.md), "API" |
+| `Hueke` (`load`, `init`), `check`, `position`, `anchorKey`, `compareText`, `addRecords`, `replaceRule` | [core/ledger.md](core/ledger.md), "API" |
 | `resolvePath`, `referencedSources` | [core/modules.md](core/modules.md), "API" |
-| `timeOnAxis`, `timeText` | [core/time.md](core/time.md), "API" |
+| `timeOnAxis`, `timeText`, `compareTime` | [core/time.md](core/time.md), "API" |
 | `inAccount` | [core/accounts.md](core/accounts.md), "API" |
 | `valueText`, `formatText` | [core/commodities.md](core/commodities.md), "API" |
 | `sumValues`, `multiplyValues`, `negateValue`, `compareValues` | [core/values.md](core/values.md), "API" |
@@ -150,9 +152,11 @@ Each document drives the code and tests listed here. When a document changes, th
 | `query`, `balance`, `register`, `periodLabel` | [core/query.md](core/query.md), "API" |
 | `reconcile`, `balanceChecks`, `addBalance` | [core/balance.md](core/balance.md), "API" |
 | `periods`, `periodRange` | [core/cycles.md](core/cycles.md), "API" |
+| `plannedTransactions` | [core/schedules.md](core/schedules.md), "API" |
+| `installments` | [core/installments.md](core/installments.md), "API" |
 | `pairedPostings` | [core/group-ledgers.md](core/group-ledgers.md), "API" |
 | `obligations`, `obligationPlace` | [core/obligations.md](core/obligations.md), "API" |
-| `prices`, `priceAt`, `convert`, `addPrice`; `trades`, `holdings` (once written) | [core/valuation.md](core/valuation.md), "API" |
+| `prices`, `priceAt`, `convert`, `addPrice`, `trades`, `holdings` | [core/valuation.md](core/valuation.md), "API" |
 | `refunds` | [core/anchors.md](core/anchors.md), "API" |
 | `serialize` | [dsl/formatting.md](dsl/formatting.md), "API" |
 | `setOption` | [core/settings.md](core/settings.md), "API" |

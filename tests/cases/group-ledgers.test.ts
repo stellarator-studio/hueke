@@ -240,6 +240,27 @@ describe("actual payments", () => {
     expect(of("~2")).not.toHaveProperty("pays");
     expect(of("shared:tokyo-trip:dinner")).not.toHaveProperty("payment");
   });
+  it("pairs it with a payment that a schedule posts by itself", () => {
+    const main = `${OPEN}
+schedule %hotel-bill "Hotel" #shared:tokyo-trip:hotel
+    from 2026-10-20
+    every 1 month
+    count 1
+    Shared:tokyo-trip   10000 NTD
+    Liabilities:Card   -10000 NTD
+`;
+    const files = { "main.hueke": main, "trips/tokyo.hueke": GROUP };
+    const of = (h: Hueke, id: string) => h.transactions.find((t) => t.id === id);
+    const h = modules(files, "main.hueke", { now: "2026-10-20" });
+    expect(codes(h)).toEqual([]);
+    expect(of(h, "hotel-bill/2026-10")?.pays).toBe("shared:tokyo-trip:hotel");
+    expect(of(h, "shared:tokyo-trip:hotel")?.payment).toBe("hotel-bill/2026-10");
+    // The card pays once, on the day of the payment.
+    expect(balanceOf(h, "Liabilities:Card", "2026-10-19")).toBe("0");
+    expect(balanceOf(h, "Liabilities:Card", "2026-10-20")).toBe("-10000");
+    const before = modules(files, "main.hueke", { now: "2026-10-19" });
+    expect(of(before, "shared:tokyo-trip:hotel")).not.toHaveProperty("payment");
+  });
   it("leaves a payment unpaired when nothing of its group transaction converts", () => {
     const h = trip(
       `${OPEN}\n2026-10-30 * "From BOB" #shared:tokyo-trip:pay-bob\n    Bank:Checking  3540 NTD\n    Shared:tokyo-trip  -3540 NTD\n`,

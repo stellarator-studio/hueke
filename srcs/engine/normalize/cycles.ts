@@ -5,8 +5,10 @@
 import type {
   Account,
   BillingCycle,
+  Cycle,
   CycleOverride,
   CycleSegment,
+  CycleSkip,
   CycleUnit,
   Due,
   Id,
@@ -17,9 +19,11 @@ import {
   closingsOf,
   emptySegments,
   findPeriod,
+  findPlanPeriod,
   labelMonth,
   selectedPeriods,
   statementDates,
+  type PeriodDate,
 } from "../../data/model/cycle.js";
 import { anchorKey } from "../../data/raw/anchor.js";
 import type { AnchorRef, ItemChild } from "../../data/raw/model.js";
@@ -30,18 +34,19 @@ import type { SourcedItem } from "./shared.js";
 type Report = (code: Code, message: string, span: SourceSpan | undefined) => void;
 
 /**
- * The billing cycle written under `statement`, or undefined when it is incomplete. The parser has
- * checked the shape of each line; overrides naming periods the cycle lacks are reported and left
- * out, and segments with no period are reported.
+ * The cycle written under `statement`, with its `due`, or on a schedule; undefined when it is
+ * incomplete. The parser has checked the shape of each line; overrides and skips naming periods
+ * the cycle lacks are reported and left out, and segments with no period are reported.
  */
-export function billingCycleOf(
+export function cycleOf(
   lines: readonly ItemChild[],
-  statementSpan: SourceSpan | undefined,
+  owner: SourceSpan | undefined,
   weekStart: Weekday,
   report: Report,
 ): BillingCycle | undefined {
   const segments: { from: string; every?: CycleSegment["every"]; span?: SourceSpan }[] = [];
   const overrides: CycleOverride[] = [];
+  const skips: CycleSkip[] = [];
   let count: number | undefined;
   let until: string | undefined;
   let due: Due | undefined;
@@ -58,15 +63,19 @@ export function billingCycleOf(
     } else if (key === "count") count = Number(value);
     else if (key === "until") until = value;
     else if (key === "due") due = dueOf(value);
+    else if (key === "skip")
+      skips.push({ ...selectorOf(value), ...(line.span && { span: line.span }) });
     else if (key === "override") {
       const [selector = "", param = "", ...rest] = value.split(" ");
-      const [from = "", to] = selector.split("..");
       const written = rest.join(" ");
       overrides.push({
-        from,
-        ...(to !== undefined && { to }),
+        ...selectorOf(selector),
         param: param as CycleOverride["param"],
-        ...(param === "close" ? { close: written } : { due: dueOf(written) }),
+        ...(param === "close"
+          ? { close: written }
+          : param === "date"
+            ? { date: written }
+            : { due: dueOf(written) }),
         ...(line.span && { span: line.span }),
       });
     }
@@ -76,7 +85,7 @@ export function billingCycleOf(
     report(
       "cycle.incomplete",
       segments.length === 0 ? "the cycle has no from" : "a segment of the cycle has no every",
-      statementSpan,
+      owner,
     );
     return undefined;
   }
@@ -95,16 +104,31 @@ export function billingCycleOf(
       `the segment from ${order[i]?.s.from ?? ""} has no period: a later segment replaces it, or the cycle ends before it`,
       order[i]?.span,
     );
-  const known = overrides.filter((o) => {
-    if (selectedPeriods(cycle, weekStart, o.from, o.to) !== undefined) return true;
-    report(
-      "cycle.unknown-period",
-      `override ${o.to === undefined ? o.from : `${o.from}..${o.to}`}: the cycle has no such period`,
-      o.span,
-    );
-    return false;
-  });
-  return { cycle: { ...cycle, overrides: known }, ...(due && { due }) };
+  const known =
+    (key: string) =>
+    (o: CycleSkip): boolean => {
+      if (selectedPeriods(cycle, weekStart, o.from, o.to) !== undefined) return true;
+      report(
+        "cycle.unknown-period",
+        `${key} ${o.to === undefined ? o.from : `${o.from}..${o.to}`}: the cycle has no such period`,
+        o.span,
+      );
+      return false;
+    };
+  const skipped = skips.filter(known("skip"));
+  return {
+    cycle: {
+      ...cycle,
+      overrides: overrides.filter(known("override")),
+      ...(skipped.length > 0 && { skips: skipped }),
+    },
+    ...(due && { due }),
+  };
+}
+
+function selectorOf(text: string): { from: string; to?: string } {
+  const [from = "", to] = text.split("..");
+  return { from, ...(to !== undefined && { to }) };
 }
 
 function dueOf(text: string): Due {
@@ -113,19 +137,24 @@ function dueOf(text: string): Due {
   return { kind: "next-month", day: Number(text.split(" ")[1]) };
 }
 
-/** How periods of billing cycles are named: by their labels (docs/core/cycles.md). */
+/** How periods of billing cycles and schedules are named: by their labels (docs/core/cycles.md). */
 export interface PeriodNames {
-  /** The anchor's key, with a billing cycle's period written as its label: `card/2026-10`. */
+  /**
+   * The anchor's key, with a cycle's period written as its label, `card/2026-10`, or for an
+   * installment plan as its number, `phone/n3`.
+   */
   readonly key: (ref: AnchorRef) => string;
-  /** The label of a billing cycle's period; undefined when the anchor names none. */
+  /** The label of a cycle's period; undefined when the anchor names none. */
   readonly label: (ref: AnchorRef) => string | undefined;
   /** The anchors whose accounts write `statement`, whether or not the cycle loads. */
   readonly billing: ReadonlySet<string>;
+  /** The anchors of the installment plans, whether or not they load. */
+  readonly plans: ReadonlySet<string>;
 }
 
 /**
- * How the periods of the billing cycles are named, and the checks on closing transactions'
- * anchors (docs/core/cycles.md, "Closing transactions"): a period the cycle does not have
+ * How the periods of the billing cycles and the schedules are named, and the checks on the
+ * anchors of the transactions that define them (docs/core/cycles.md, "Closing transactions"): a period the cycle does not have
  * (`cycle.unknown-period`; the transaction keeps the anchor as written and defines no period), and
  * an accounting time written on a closing transaction (`cycle.period-accounting-time`). The Raw
  * records are not changed.
@@ -133,27 +162,51 @@ export interface PeriodNames {
 export function periodNames(
   items: readonly SourcedItem[],
   accounts: ReadonlyMap<Id, Account>,
-  billing: ReadonlySet<string>,
+  anchors: { readonly billing: ReadonlySet<string>; readonly schedules: ReadonlySet<string> },
+  schedules: readonly { readonly id: string; readonly cycle: Cycle }[],
+  plans: readonly { readonly id: string; readonly dates: readonly PeriodDate[] }[],
   weekStart: Weekday,
   out: Diagnostic[],
 ): PeriodNames {
-  const cycles = new Map<string, BillingCycle>();
-  for (const a of accounts.values())
-    if (a.anchor !== undefined && a.statement) cycles.set(a.anchor, a.statement);
-  const label = (ref: AnchorRef): string | undefined => {
-    const billingCycle = ref.scope === undefined ? cycles.get(ref.name) : undefined;
-    if (ref.period === undefined || !billingCycle) return undefined;
-    return findPeriod(billingCycle.cycle, weekStart, ref.period)?.label;
+  const { billing } = anchors;
+  type Find = (period: string) => { readonly label: string; readonly name: string } | undefined;
+  const cycles = new Map<string, Find>();
+  // An anchor of two cycles names the periods of neither, whichever comes first.
+  const shared = new Set<string>();
+  const add = (anchor: string, find: Find): void => {
+    if (cycles.has(anchor)) shared.add(anchor);
+    cycles.set(anchor, find);
   };
+  const labelled =
+    (cycle: Cycle): Find =>
+    (period) => {
+      const p = findPeriod(cycle, weekStart, period);
+      return p && { label: p.label, name: p.label };
+    };
+  for (const s of schedules) add(s.id, labelled(s.cycle));
+  // The periods of an installment plan are counted: they go by their numbers.
+  for (const plan of plans)
+    add(plan.id, (period) => {
+      const p = findPlanPeriod(plan.dates, period);
+      return p && { label: p.label, name: `n${String(p.n)}` };
+    });
+  for (const a of accounts.values())
+    if (a.anchor !== undefined && a.statement) add(a.anchor, labelled(a.statement.cycle));
+  for (const anchor of shared) cycles.delete(anchor);
+  const named = (ref: AnchorRef): ReturnType<Find> =>
+    ref.scope === undefined && ref.period !== undefined
+      ? cycles.get(ref.name)?.(ref.period)
+      : undefined;
+  const label = (ref: AnchorRef): string | undefined => named(ref)?.label;
   const key = (ref: AnchorRef): string => {
-    const own = label(ref);
-    return own === undefined ? anchorKey(ref) : `${ref.name}/${own}`;
+    const own = named(ref);
+    return own === undefined ? anchorKey(ref) : `${ref.name}/${own.name}`;
   };
   for (const { item, source } of items) {
     if (item.kind !== "transaction") continue;
     const anchor = item.anchor;
-    if (anchor?.period === undefined || anchor.scope !== undefined || !billing.has(anchor.name))
-      continue;
+    if (anchor?.period === undefined || anchor.scope !== undefined) continue;
+    if (!billing.has(anchor.name) && !anchors.schedules.has(anchor.name)) continue;
     const own = label(anchor);
     if (own === undefined)
       out.push(
@@ -168,13 +221,18 @@ export function periodNames(
       out.push(
         diagnostic(
           "cycle.period-accounting-time",
-          `%${anchor.name}/${own} defines a period: its accounting time is ${labelMonth(own)}, not ${item.accounting}`,
+          `%${key(anchor)} defines a period: its accounting time is ${labelMonth(own)}, not ${item.accounting}`,
           source,
           item.span,
         ),
       );
   }
-  return { key, label, billing };
+  const written = new Set(
+    items.flatMap(({ item }) =>
+      item.kind === "installment" && item.anchor ? [item.anchor.name] : [],
+    ),
+  );
+  return { key, label, billing, plans: written };
 }
 
 /**

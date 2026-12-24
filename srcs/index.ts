@@ -11,6 +11,7 @@ export { timeOnAxis } from "./data/model/axis.js";
 export { formatText, valueText } from "./data/model/display.js";
 export { compareText } from "./data/model/order.js";
 export { timeText } from "./data/time/text.js";
+export { compareTime } from "./data/time/time.js";
 export { compareValues, multiplyValues, negateValue, sumValues } from "./data/values/decimal.js";
 export { parse } from "./io/parser/parse.js";
 export { serialize } from "./io/format/serialize.js";
@@ -22,11 +23,13 @@ export {
   addRecords,
   addTransaction,
   removeTransaction,
+  replaceRule,
   replaceTransaction,
   type AddBalanceOptions,
   type AddRecordsOptions,
   type AddTransactionOptions,
   type RemoveTransactionOptions,
+  type ReplaceRuleOptions,
   type ReplaceTransactionOptions,
 } from "./io/format/record.js";
 export {
@@ -45,10 +48,10 @@ export {
 } from "./engine/query/query.js";
 export {
   periodLabel,
-  type Bucket,
   type Group,
   type GroupKey,
   type Grouped,
+  type TimeKey,
 } from "./engine/query/group.js";
 export type { AccountTreeRow, RegisterRow } from "./engine/query/tree.js";
 export { balance, register, type BalanceOptions } from "./engine/query/balance.js";
@@ -61,9 +64,19 @@ export {
   type PeriodsOptions,
   type ReconcileOptions,
 } from "./finance/cycles.js";
+export {
+  installments,
+  plannedTransactions,
+  type InstallmentPeriodView,
+  type InstallmentProgress,
+  type InstallmentsOptions,
+  type PlannedTransactionsOptions,
+} from "./finance/schedules.js";
 export { pairedPostings } from "./engine/query/pairs.js";
 export type * from "./finance/valuation.js";
 export { convert, priceAt, prices } from "./finance/valuation.js";
+export type * from "./finance/holdings.js";
+export { holdings, trades } from "./finance/holdings.js";
 export {
   obligationPlace,
   obligations,

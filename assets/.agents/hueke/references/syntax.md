@@ -211,6 +211,61 @@ account Liabilities:CreditCard %card
 
 Spec: `dsl/records.md` "Billing cycles", `core/cycles.md`.
 
+## Schedules
+
+A transaction that recurs, such as rent. Each period counts by itself from its date on, not cleared, without anything written. A transaction that names the period takes its place:
+
+```hueke
+schedule %rent "Rent" @landlord
+    from 2026-09-05
+    every 1 month
+    skip 2026-12
+    override 2027-01 date 2027-01-08
+    Expenses:Housing   15000 NTD
+    Bank:Checking
+
+2026-10-06 * %rent/2026-10 "October rent"
+    Expenses:Housing   15800 NTD
+    Bank:Checking
+```
+
+- Written in the root file. Template lines take no mark, cost, `[time]` or `%anchor`.
+- `schedule %power ! "Electricity"`: nothing counts by itself; each period waits to be written, and is overdue after its date.
+- A period's transaction has its own date, and no accounting time. It may write only what differs: `2026-11-05 * %rent/2026-11` alone is the template, cleared; with one line on a template account, that line replaces the template's. Lines that balance by themselves, or with one amount omitted, are taken exactly as written. A cancelled one (`#`) skips its period; a planned one (`!`) keeps it from counting by itself.
+- Never write a period's transaction without its `%rent/2026-11`: it would count twice. `from` in the past counts every period since then.
+- A new amount: end the schedule with `until <date>` and write another one with its own anchor.
+- `hueke periods rent --at <time>` and `hueke planned --period <time> --at <time>` list what is due.
+
+Spec: `dsl/records.md` "Schedules", `core/schedules.md`.
+
+## Installments
+
+```hueke
+2026-10-12 * "Phone, 12 installments"
+    Assets:Equipment             36000 NTD
+    Liabilities:Installments    -36000 NTD  #installment:phone
+
+installment %phone "Phone"
+    principal 36000 NTD
+    count 12
+    method zero-rate
+    follows card
+    Liabilities:Installments     amount
+    Liabilities:CreditCard
+
+2026-10-25 * %phone/n1 "Phone, period 1"
+    Liabilities:Installments      3000 NTD
+    Liabilities:CreditCard       -3000 NTD
+```
+
+- `follows <card anchor>`: each period is on the card's closing day, from the first one after the purchase. A loan paid from a bank account writes `from <date>` and `every 1 month` instead.
+- With interest: `method amortized`, `rate 12%`, and a template line with `interest`. A new rate: `override n7..n12 rate 6%`.
+- As with a schedule, each period counts by itself from its date on; `installment %phone ! "Phone"` turns that off, and a written transaction may hold only what differs.
+- Each period is written with its number, `%phone/n1`. Paid off early: tag the repayment `#installment:phone` and add `skip n4..n12`.
+- `hueke installments --at <day>` shows what is left.
+
+Spec: `dsl/records.md` "Installments", `core/installments.md`.
+
 ## Group ledgers
 
 A shared expense file (a trip with friends) starts with `module shared "description"` and `share @<entity> <ratio>` lines, and is read into the user's ledger through an account under a root of type `shared` with `source <path> as <name>`, `self @<entity>` and `map` lines. It is advanced; read `core/group-ledgers.md` before writing one.
@@ -220,9 +275,9 @@ A shared expense file (a trip with friends) starts with `module shared "descript
 These are reserved or specified but not implemented; `check` reports them as `syntax.unsupported` and the record that writes them is not loaded. Do not write them:
 
 - `split` and `paid-by` under a posting (a group ledger takes `split` among its members), and `share`/`into` on a transaction; `rule` declarations.
-- `schedule`, `installment`; a period after an anchor other than a card's (`%rent/2026-11`).
+- `follows` on a schedule; `first-period` on an installment; a period after an anchor that is not a card's, a schedule's or an installment plan's.
 - `allow`, `deny`, `active` under an account.
 
-The commands `trades` and `holdings` and the option `--meta` do not work yet either: using them is a usage error.
+The option `--meta` does not work yet either: using it is a usage error.
 
 Splitting a bill today: write each person's share as a receivable posting (see `recipes.md`).

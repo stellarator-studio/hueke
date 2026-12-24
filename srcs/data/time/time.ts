@@ -94,6 +94,22 @@ function readTime(literal: string, context: TimeContext): TimeValue {
   };
 }
 
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * The local date in `timezone` at `now`: an instant written with its offset from UTC, such as
+ * `2026-11-05T09:00:00+08:00`, or a day, which is that day in any zone.
+ */
+export function dayAt(now: string, timezone: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(now) && timeTextError(now, false) === undefined) return now;
+  try {
+    if (!INSTANT.test(now)) throw new RangeError("not an instant");
+    return Temporal.Instant.from(now).toZonedDateTimeISO(timezone).toPlainDate().toString();
+  } catch (cause) {
+    throw new Error(`now: "${now}" is not a day, nor a time with its offset from UTC`, { cause });
+  }
+}
+
 const zones = new Map<string, boolean>();
 
 /**

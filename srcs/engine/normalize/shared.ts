@@ -89,6 +89,25 @@ const halfUnit = (precision: number, k = 1): Rational =>
 export const withinHalfUnit = (difference: Rational, precision: number, k = 1): boolean =>
   cmp(abs(difference), halfUnit(precision, k)) <= 0;
 
+/** The commodities in which postings do not balance, each with what is left over. */
+export function imbalances(
+  postings: readonly Posting[],
+  precision: (id: Id) => number,
+): { commodity: Id; total: Rational }[] {
+  const groups = new Map<Id, { total: Rational; converted: number }>();
+  for (const p of postings) {
+    const w = weightOf(p);
+    const g = groups.get(w.commodity) ?? { total: ZERO, converted: 0 };
+    g.total = add(g.total, rational(w.value));
+    if (p.cost ?? p.price) g.converted++;
+    groups.set(w.commodity, g);
+  }
+  // k counts the weights converted by a price or cost, at least 1.
+  return [...groups]
+    .filter(([id, g]) => !withinHalfUnit(g.total, precision(id), Math.max(1, g.converted)))
+    .map(([commodity, { total }]) => ({ commodity, total }));
+}
+
 /** The key of one account and one commodity, such as a line a refund is measured on. */
 export const lineKey = (account: Id, commodity: Id): string => `${account}\u0000${commodity}`;
 

@@ -47,7 +47,8 @@ export interface Hit {
   readonly postings: Posting[];
 }
 
-export type Bucket = "day" | "week" | "month" | "quarter" | "year";
+/** The time keys of `groupBy`, each a period of one length. */
+export type TimeKey = "day" | "week" | "month" | "quarter" | "year";
 
 export class GroupedQuery implements Grouped {
   constructor(
@@ -140,7 +141,7 @@ export class GroupedQuery implements Grouped {
   }
 
   /** Every bucket the record overlaps, limited to the query's time range. */
-  private buckets(k: Bucket, time: TimeValue): string[] {
+  private buckets(k: TimeKey, time: TimeValue): string[] {
     let first = time.localDate;
     let last = time.localEnd;
     for (const c of this.times) {
@@ -154,7 +155,7 @@ export class GroupedQuery implements Grouped {
 }
 
 /** The label of the period a local date falls in, for one time key, as `groupBy` writes it. */
-export function periodLabel(ledger: Hueke, date: string, key: Bucket): string {
+export function periodLabel(ledger: Hueke, date: string, key: TimeKey): string {
   // Checked first, so that a time of day is also parse.invalid-time, not query.time-of-day.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
     throw new Error(`parse.invalid-time: "${date}" is not a day`);
@@ -165,7 +166,7 @@ export function periodLabel(ledger: Hueke, date: string, key: Bucket): string {
   return bucketOf(key, time.localDate, ledger.settings.weekStart);
 }
 
-function bucketOf(k: Bucket, date: string, weekStart: Weekday): string {
+function bucketOf(k: TimeKey, date: string, weekStart: Weekday): string {
   switch (k) {
     case "day":
       return date;

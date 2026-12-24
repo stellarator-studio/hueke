@@ -74,6 +74,18 @@ commodity MILE
     // MILE: 4 places from the Balance, none from the price or the filled-in amount.
     expect(h.commodities.find((c) => c.id === "MILE")?.precision).toBe(4);
   });
+  it("does not count the difference a pad writes", () => {
+    const h = ledger(`
+2026-10-12 * "Points bought with miles"
+    Assets:Points      3 POINT @ 1.2345 MILE
+    Assets:Miles
+
+2026-10-14 balance Assets:Miles -3 MILE pad -> Expenses:ReconcileDiff
+`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceOf(h, "Expenses:ReconcileDiff", "2026-10-14", "MILE")).toBe("-0.7035");
+    expect(h.commodities.find((c) => c.id === "MILE")?.precision).toBe(0);
+  });
 });
 
 describe("commodity declarations", () => {

@@ -174,7 +174,7 @@ Group its records with a primary tag; an empty transaction defining the anchor h
 
 ## Card statements and reconciliation
 
-Statements need the card's account declared with an anchor and a `statement` (see [syntax.md](syntax.md), "Card statements"). Without them, write only the Balance, and the payment without its tag.
+Statements need the card's account declared with an anchor and a `statement` (see [syntax.md](syntax.md), "Card statements (billing cycles)"). Without them, write only the Balance, and the payment without its tag.
 
 The statement closes; the closing transaction and a Balance record it:
 

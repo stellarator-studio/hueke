@@ -51,7 +51,7 @@ Exact versions are pinned in `package.json`.
 | --- | --- | --- |
 | Language | TypeScript 6.0, strict | Stays on 6.0 until typescript-eslint supports 7 |
 | Tests | Vitest | `tests/**/*.test.ts` |
-| Lint | ESLint with typescript-eslint `strictTypeChecked` | Also enforces the module boundaries in [docs/architecture.md](docs/architecture.md) |
+| Lint | ESLint with typescript-eslint `strictTypeChecked` | Also enforces some rules of [docs/architecture.md](docs/architecture.md): no Node APIs outside the CLI, and the layers of the data core. The other module boundaries are not checked |
 | Format | Prettier, print width 100 | Does not format Markdown |
 | Parser | ANTLR grammar with a hand-written lexer | antlr-ng generates the parser without Java; antlr4ng is the runtime |
 | Time | temporal-polyfill | IANA time zones and daylight saving time only; calendar arithmetic is Core's own |

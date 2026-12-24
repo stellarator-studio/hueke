@@ -36,7 +36,7 @@ A module includes another with `include <path>` (see [../dsl/records.md](../dsl/
 
 - Records (transactions and Balances) and `include` lines load from every module, and records share one namespace: a record does not depend on which file it is in.
 - **Module order.** The modules are ordered depth-first: each included module stands at the place of its `include` line, before the records that follow that line. "Source position" anywhere in these documents means a place in this order.
-- A path that resolves to a module that was not loaded is `module.missing`, reported on the `include` line; that `include` is ignored and the rest loads.
+- A path that resolves to a module that was not loaded is `module.missing`, reported on the `include` line; that `include` is ignored and the rest loads. A module that was not loaded is never in the ledger, so including it twice is `module.missing` twice, not `module.duplicate`.
 - Each module appears once in a ledger. Including a module that is already in it, including twice or in a cycle, is `module.duplicate`, reported on the `include` line; that `include` is ignored.
 - Loaded modules that the root does not reach are not part of the ledger, and get no diagnostics.
 - How the platform finds and loads the modules is in [ledger.md](ledger.md), "Loading and initialization".

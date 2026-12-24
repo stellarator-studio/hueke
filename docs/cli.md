@@ -11,8 +11,10 @@
 | `obligations` and `group` | `implemented` |
 | Filters | `implemented` |
 | Settled obligations, display names and pairs | `implemented` |
-| `trades` and `holdings` | `specified` |
+| `trades` and `holdings` | `implemented` |
 | `periods` and statements | `implemented` |
+| `planned` | `implemented` |
+| `installments` | `implemented` |
 | Metadata columns | `specified` |
 | Output | `implemented` |
 | Exit status | `implemented` |
@@ -36,6 +38,7 @@ Status: `implemented`
 | `--root <dir>` | The ledger's root directory; logical paths start here. Default: the current directory. |
 | `--file <path>` | The root file. Required. An absolute path is used as is; any other path starts from the current directory. Either way it must be inside `--root`. |
 | `--strict` | Strict mode for every kind, whatever the ledger says, as when creating the ledger with strict mode. |
+| `--now <time>` | The time it is, a day or an instant with its offset from UTC (see [core/time.md](core/time.md), "Today"): schedules and installment plans post their periods up to that day. Default: the computer's clock. Give it to get the same result on another day. One that cannot be read is a usage error. |
 
 - Files are read as UTF-8 and parsed. Each is loaded under its path relative to `--root`, with `/` separators.
 - Starting from the root file, `hueke` reads every file the modules include, and every group ledger that shared accounts refer to, as `referencedSources` lists them (see [core/modules.md](core/modules.md), "API"); then it initializes the ledger from the root file. An included file that cannot be read is left out, so Core reports `module.missing` for it; a group ledger that cannot be read, `shared.unknown-module`. A root file that cannot be read is a usage error (see "Exit status").
@@ -55,6 +58,8 @@ Status: `implemented`
 
 - `obligations` and `group` are described in "`obligations` and `group`".
 - `hueke --help` and `hueke <command> --help` print usage to standard output and exit 0; `-h` is the same as `--help`.
+- `hueke --version` prints the package's version, such as `0.1.1`, to standard output and exits 0. With a command, it is a usage error.
+- **Unknown accounts.** An account argument of `balance`, `query`, `register`, `reconcile`, `obligations`, `trades` or `holdings` that names no account of the ledger, probably a typing mistake, is reported on standard error after the result, before the ledger's diagnostics: `hueke: no account "Bank:Cheking"`, once per name. The result and the exit status are not changed. When the command fails instead, the names are reported before its error. An account is named by its ID or by that of an account above it. A root the ledger knows, such as `Income`, is never reported, even when no account is under it; neither, for every command but `obligations`, `trades` and `holdings`, is the merged income and expense root or a name under it that stands for an account (see [core/accounts.md](core/accounts.md), "Combined income and expense").
 - `hueke` with no command prints the usage to standard error and exits 2.
 
 ### `obligations` and `group`
@@ -67,7 +72,7 @@ Status: `implemented`
 | `group` | Exactly one tag written in full, `#<scope>:<anchor>`, or one primary tag, `^anchor` (also written `^tag:anchor`) or `^shared:<name>` | `query(…).ids(…)` for the anchor's record, and `query(…).tags(…)` or `query(…).primaryTag(…)` for the members |
 
 - `obligations` takes `--at`, `--who` with one entity, `--all` and `--name`. It reads `--at` as its `at`; without `--at`, it counts the whole ledger.
-- `group` takes no options besides loading and output. It lists the anchor's record, when one defines the anchor, then the group's members (see [core/anchors.md](core/anchors.md), "Groups"). The anchor's record is looked up among `occurred` transactions, and then among `planned` and `cancelled` ones when none matched; members are `occurred` transactions.
+- `group` takes no options besides loading and output. It lists the anchor's record, when one defines the anchor, then the group's members (see [core/anchors.md](core/anchors.md), "Groups"). The anchor's record is looked up among `occurred` transactions, and then among `planned` and `cancelled` ones when none matched; members are `occurred` transactions. The transaction that defines the anchor is not a member of its group, even when one of its postings carries the tag (see [core/anchors.md](core/anchors.md), "Groups").
 - A tag without a scope, such as `#travel`, is a usage error: write `#tag:travel`.
 - In a shell, quote an argument that starts with `#` or `^`: `hueke group '#refund:t_book' --file main.hueke`.
 
@@ -94,7 +99,7 @@ Status: `implemented`
 | `--primary <anchor>` | `primaryTag` |
 | `--breakdown <name,…>` | `breakdown`: the posting has a breakdown line with one of the names, matched exactly (see [core/query.md](core/query.md), "Breakdown lines"); a name with `,` cannot be given |
 
-- Each option is written at most once; writing one twice is a usage error. In a comma-separated list, spaces around each item are dropped.
+- Each option but `--price` (see "`trades` and `holdings`") is written at most once; writing another twice is a usage error. In a comma-separated list, spaces around each item are dropped.
 - Times are text, read as the API reads them (see [core/time.md](core/time.md), "Times given to the API"): `--period 2026-10`, `--at 2026-10-31`, `--period 2026-11..2026-12`. A time the API rejects is a usage error.
 - Without `--axis`, these commands use the API's default, `effective` (see [core/query.md](core/query.md), "Axis of a query").
 - `--depth <n>` (`balance` only, n from 1) leaves out rows whose account has more than n segments. It changes only what is shown.
@@ -110,25 +115,26 @@ Status: `implemented`
 
 ### `trades` and `holdings`
 
-Status: `specified`
+Status: `implemented`
 
 | Command | Arguments | API |
 | --- | --- | --- |
-| `trades` | The held commodity, then accounts, sub-accounts included; no accounts means all | `trades` |
-| `holdings` | Optionally the held commodity, then accounts, sub-accounts included; no accounts means all | `holdings` |
+| `trades` | The held commodity, then accounts, sub-accounts included; no accounts means every asset account | `trades` |
+| `holdings` | Optionally the held commodity, then accounts, sub-accounts included; no accounts means every asset account | `holdings` |
 
 | Option | Commands | Meaning |
 | --- | --- | --- |
 | `--in <commodity>` | Both; required | The quote commodity |
 | `--period <time>` | `trades` | The range of rows listed |
 | `--at <time>` | `holdings`; required | The point |
-| `--convert` | Both | Convert costs in other commodities to the quote |
+| `--convert-costs` | Both | Convert prices and costs in other commodities to the quote, at the price of each posting's own day |
 | `--value ledger`, `--value cost` | `holdings` | Value from the ledger's prices, or at cost |
 | `--price <commodity>=<unit price>` | `holdings`; may repeat | An `override` entry in the quote commodity, such as `--price AAPL=175`, and valuation from the ledger's prices; commodities not listed are valued from the ledger. Not together with `--value` |
 
-- The first argument of `holdings` is the held commodity when its first segment is not the first segment of any account of the ledger; otherwise every argument is an account, and every commodity held is listed.
+- The first argument of `holdings` is the held commodity when its first segment is neither a root the ledger knows nor the first segment of any account of the ledger; otherwise every argument is an account, and every commodity held is listed.
 - What they compute is described in [core/valuation.md](core/valuation.md). The `valuation.*` warnings of the result are printed to standard error after it, in the format of ledger diagnostics, without a place.
-- `--price` and `--value` written together, or a price that is not a number, is a usage error.
+- `--price` and `--value` written together, or a price that is not a positive number, is a usage error. The number has `.` as its decimal mark and no group mark, whatever the ledger's settings.
+- A held commodity the ledger never uses, probably a typing mistake, is reported as an unknown account is (see "Commands"): `hueke: no commodity "APPL"`.
 
 ### `periods` and statements
 
@@ -136,18 +142,37 @@ Status: `implemented`
 
 | Command | Arguments | API |
 | --- | --- | --- |
-| `periods` | Exactly one anchor: that of the record the cycle belongs to, such as an account's anchor; `--at` is required | `periods`; for a billing cycle, also `reconcile` on its account |
+| `periods` | Exactly one anchor: that of the record the cycle belongs to, such as an account's anchor, a schedule's or an installment plan's; `--at` is required | `periods`; for a billing cycle, also `reconcile` on its account |
 
 | Option | Commands | Meaning |
 | --- | --- | --- |
-| `--at <time>` | `periods`; required | The point at which periods are judged |
-| `--period <time>` | `periods` | The `range` of periods listed |
-| `--overdue` | `periods`, `reconcile` | Only overdue statements: for `periods`, the rows whose statement is overdue |
+| `--at <time>` | `periods`, `planned`; required | The point at which periods are judged |
+| `--period <time>` | `periods`; `planned`, required | The `range` of periods listed |
+| `--overdue` | `periods`, `reconcile` | Only overdue statements: for `periods`, the rows whose statement, or whose period on a schedule or an installment plan, is overdue |
 | `--statement <period>` | `reconcile` | Only that statement, for an account with a billing cycle: a label, such as `2026-10` or `2026-10/2`, or `n` and a number |
 
 - For a billing cycle, `periods` lists one row per period and commodity: the period from `periods`, with the statement's due date, progress, whether it is checked and whether it is overdue from the account's `reconcile` views at the same `--at`. A period with no view, because the account has nothing in it yet, has one row without a commodity.
 - On an account with a billing cycle, `reconcile` prints one view per statement (see [core/balance.md](core/balance.md), "Statements in the reconciliation view").
 - A `periods` anchor that names no record with a cycle, and `--statement` or `--overdue` on `reconcile` for an account without a billing cycle, are usage errors: the API throws for them.
+
+### `planned`
+
+Status: `implemented`
+
+`planned [<schedule>…] --period <time> --at <time>` lists the planned transactions of schedules and installment plans, from `plannedTransactions` (see [core/schedules.md](core/schedules.md), "API").
+
+- The arguments are the anchors of schedules and plans; without any, all of them. An anchor that names neither is a usage error. `--period` and `--at` are required.
+- It prints one row per posting: `date`, `id` (the period anchor), `description`, `account`, `amount`, `commodity`, `overdue`. In a table, `overdue` is shown as `overdue` or empty; in CSV, as `true` or `false`.
+- `periods` takes the anchor of a schedule or a plan too, and then prints `n`, `label`, `date`, `realization` and `overdue`, and for a plan each period's `amount`, `interest`, `fee` and `commodity`. `--overdue` keeps the overdue periods.
+
+### `installments`
+
+Status: `implemented`
+
+`installments [<installment>…] --at <time> [--all]` lists the installment plans and what is left to repay, from `installments` (see [core/installments.md](core/installments.md), "API").
+
+- The arguments are the anchors of plans; without any, every plan that is not settled, and with `--all` the settled ones too. An anchor that names no plan is a usage error. `--at` is required.
+- It prints one row per plan: `id`, `description`, `original`, `repaid`, `remaining`, `commodity`, `fulfilled`, `count`, `settled`. In a table, the commodity stands with `remaining`, `fulfilled` and `count` are written `3/12`, and `settled` is `settled` or empty; in CSV it is `true` or `false`.
 
 ### Metadata columns
 
@@ -169,21 +194,24 @@ Status: `implemented`
 | `balance` | Row of `balance`, in its order, and then one line per commodity | `account`, `subtotal`, `depth`, `value`, `commodity` |
 | `register` | Row of `register`, in its order, and then one line per commodity; after a row, its postings as `query` rows | Table only |
 | `query` | Matched posting, in query order | `date`, `transaction`, `posting`, `occurrence`, `status`, `account`, `value`, `commodity`, `description`, then the metadata columns [specified] |
-| `trades` [specified] | Trade row, in its order | `date`, `transaction`, `posting`, `quantity`, `commodity`, `unit_price`, `total`, `cost`, `realized`, `average_cost`, `quote` |
-| `holdings` [specified] | Holding, in its order | `commodity`, `quantity`, `cost`, `average_cost`, `unit_price`, `value`, `unrealized`, `value_source`, `quote` |
-| `periods` | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
+| `trades` | Trade row, in its order | `date`, `transaction`, `posting`, `quantity`, `commodity`, `unit_price`, `total`, `cost`, `realized`, `average_cost`, `quote` |
+| `holdings` | Holding, in its order | `commodity`, `quantity`, `cost`, `average_cost`, `unit_price`, `value`, `unrealized`, `value_source`, `quote` |
+| `planned` | Posting of a planned transaction, in the order of `plannedTransactions` | `date`, `id`, `description`, `account`, `amount`, `commodity`, `overdue` |
+| `installments` | Installment plan, in the order declared | `id`, `description`, `original`, `repaid`, `remaining`, `commodity`, `fulfilled`, `count`, `settled` |
+| `periods` | Period, by number; for a billing cycle, one per period and commodity | `n`, `label`, `date`, `realization`; for a schedule also `overdue`; for an installment plan also `overdue`, `amount`, `interest`, `fee`, `commodity`; for a billing cycle also `commodity`, `due`, `original`, `repaid`, `remaining`, `checked`, `overdue`, empty where a period has none |
 | `obligations` | Row of `obligations`, in its order | `account`, `commodity`, `entities` (separated by `,`), `original`, `repaid`, `remaining`, `settled`, `last_repaid` |
-| `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty. A table shows the same columns, without a header |
+| `group` | The anchor's record, then each member transaction in query order | `role` (`anchor` or `member`), `date`, `kind`, `id`, `description`. The date is the effective time, a posting's own for a posting; a posting's `description` is its transaction's; for an account, `date` and `description` are empty, and for a schedule or an installment plan, `date` is. `kind` is `transaction`, `posting`, `account`, `schedule` or `installment`; a member is always a `transaction`. A table shows the same columns, without a header |
 | `reconcile` | View, one per commodity | A heading `<account>  <commodity>  <after> .. <until>`, with `start` when the period starts at the beginning of the ledger; opening, the period's postings, closing; asserted and difference when a Balance sits at `--at`; then the uncleared postings as `query` rows. With `--balance`, see "Filters". For an account with a billing cycle, one view per statement and commodity, with the heading `<account>  <commodity>  <label>  <after> .. <until>  due <date>`, `start` for `<after>` in the first period; asserted and difference come from a Balance at the closing date, and original, repaid, remaining and `overdue` follow closing, left out before the closing date |
 
 - `date` is the posting's time on the query's axis, as written, as `timeOnAxis` gives it (see [core/time.md](core/time.md), "API"). In `reconcile`, it is always the posting's effective time.
 - **Time zones of records.** A record's time, in `date` and `last_repaid`, is written by `timeText` with the ledger's `settings.timezone` (see [core/time.md](core/time.md), "API"), so a time read in another zone, such as a group ledger's, shows it: `2025-01-26T20:11[Asia/Tokyo]`.
-- **Tables.** Each table is aligned on its own: in `register`, the account rows share one alignment and each row's postings another; in `reconcile`, each view has its own. Amounts are written as `valueText` and `formatText` write them (see [core/commodities.md](core/commodities.md), "API"), never rounded. Where the commodity has a column of its own, as in `obligations`, the value is written alone and no format is used; a `reconcile` view names its commodity in its heading by code, and its amounts still use the format. `balance` indents each account two spaces per segment after the first and marks subtotal rows `(total)`. `query` shows a mark: `!` planned, `#` cancelled, `*` cleared. `check` prints `<source>:<line>:<column>: <severity> <code>: <message>`, leaving out the parts of the place a diagnostic does not have: `main.hueke: warning option.missing-timezone: …`. Several `reconcile` views are separated by a blank line.
-- In `periods`, `checked` and `overdue` are shown as `checked` and `overdue`, or empty, in tables, and as `true` or `false` in CSV.
+- **Tables.** Each table is aligned on its own: in `register`, the account rows share one alignment and each row's postings another; in `reconcile`, each view has its own. Amounts are written as `valueText` and `formatText` write them (see [core/commodities.md](core/commodities.md), "API"), never rounded except in `trades` and `holdings`. Where the commodity has a column of its own, as in `obligations`, the value is written alone and no format is used; a `reconcile` view names its commodity in its heading by code, and its amounts still use the format. `balance` indents each account two spaces per segment after the first and marks subtotal rows `(total)`. `query` shows a mark: `!` planned, `#` cancelled, `*` cleared. `check` prints `<source>:<line>:<column>: <severity> <code>: <message>`, leaving out the parts of the place a diagnostic does not have: `main.hueke: warning option.missing-timezone: …`. Several `reconcile` views are separated by a blank line.
+- In `periods` and `planned`, `checked` and `overdue` are shown as `checked` and `overdue`, or empty, in tables, and as `true` or `false` in CSV.
 - In `obligations`, `settled` is shown as `settled` or `open` in tables, and as `true` or `false` in CSV; `last_repaid` is the time as written, empty when there is none.
 - **CSV.** A header row, then the fields as plain text; amounts are the API's values, with `.` as the decimal mark, no group mark and no padding. Fields containing `,`, `"` or a line break are quoted.
-- In `trades` and `holdings`, a field the API leaves out is empty. [specified]
+- In `trades` and `holdings`, a field the API leaves out is empty. Their tables start with a line of headings, unless there are no rows, and write each amount with its commodity, so the columns `commodity` and `quote` are only in CSV. In the tables, an amount is rounded, half away from zero, to two decimal places past its commodity's precision, and a unit price or average cost to four, when it has more; CSV has them exact.
 - JSON output is not available.
+- **Closed output.** When the reader of standard output or standard error closes it early, as `head` does, the rest of the text for that stream is dropped without a message. The exit status is not changed.
 
 ### Exit status
 
@@ -193,7 +221,7 @@ Status: `implemented`
 | --- | --- |
 | 0 | Success. For `check`: no diagnostic of severity `error`. For the other commands, also when the ledger has errors (see "Loading"). |
 | 1 | `check` found an error. |
-| 2 | A usage error: an unknown command or option, an option written twice, an option that does not apply to the command, an argument the command does not take, such as one after `check`, a missing `--file`, a root file outside `--root` or that cannot be read, or an invalid value such as a time the API rejects. Any other error thrown while running a command is treated the same way. The message goes to standard error as `hueke: <message>`, except with no command (see "Commands"). |
+| 2 | A usage error: an unknown command or option, an option other than `--price` written twice, an option that does not apply to the command, an argument the command does not take, such as one after `check`, a missing `--file`, a root file outside `--root` or that cannot be read, or an invalid value such as a time the API rejects. Any other error thrown while running a command is treated the same way. The message goes to standard error as `hueke: <message>`, except with no command (see "Commands"). |
 
 ## Examples
 
@@ -375,7 +403,7 @@ With these lines also added to `main.hueke`:
 | `hueke query Assets --file main.hueke --breakdown 'Black tea'` | No postings: the cash postings have no lines of their own |
 | `hueke query --file main.hueke --breakdown 'black tea'` | No postings: names match exactly |
 
-**Valuation and metadata columns** [specified]
+**Valuation and metadata columns** (`--meta` and `view_meta`: [specified])
 
 With these lines added to `main.hueke`:
 
@@ -402,9 +430,9 @@ commodity AAPL
 | Command | Result |
 | --- | --- |
 | `hueke trades AAPL Assets:Broker --in USD --file main.hueke --format csv` | A header, then `2026-10-01,buy,buy.1,10,AAPL,150,1500,1500,,150,USD` and `2026-10-10,sell,sell.1,-5,AAPL,180,900,750,150,150,USD` |
-| `hueke holdings AAPL Assets:Broker --in USD --at 2026-10-31 --file main.hueke` | 5 AAPL, cost 750 USD, average cost 150 USD |
-| The same with `--value ledger` | Also unit price 180 USD, value 900 USD, unrealized 150 USD, source `ledger` |
-| The same with `--price AAPL=200` | Unit price 200 USD, value 1,000 USD, unrealized 250 USD, source `table` |
+| `hueke holdings AAPL Assets:Broker --in USD --at 2026-10-31 --file main.hueke` | 5 AAPL, cost 750.00 USD, average cost 150.00 USD |
+| The same with `--value ledger` | Also unit price 180.00 USD, value 900.00 USD, unrealized 150.00 USD, source `ledger` |
+| The same with `--price AAPL=200` | Unit price 200.00 USD, value 1,000.00 USD, unrealized 250.00 USD, source `override` |
 | `hueke holdings Assets:Broker --in USD --at 2026-10-31 --file main.hueke` | The same row: `Assets` is an account's first segment, so every argument is an account |
 | `hueke holdings AAPL --in USD --file main.hueke` | Status 2: `--at` is required |
 | `hueke holdings AAPL --in USD --at 2026-10-31 --value ledger --price AAPL=200 --file main.hueke` | Status 2 |

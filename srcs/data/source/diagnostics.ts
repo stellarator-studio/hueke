@@ -44,6 +44,13 @@ const SEVERITY = {
   "cycle.unknown-period": "error",
   "cycle.override-conflict": "warning",
   "cycle.period-accounting-time": "error",
+  "template.unknown-slot": "error",
+  "template.missing-slot": "error",
+  "installment.unknown-cycle": "error",
+  "installment.unknown-start": "error",
+  "installment.too-few-periods": "error",
+  "installment.invalid-amount": "error",
+  "installment.principal-mismatch": "warning",
   "statement.missing-anchor": "error",
   "statement.close-out-of-range": "error",
   "txn.cleared-not-occurred": "error",
@@ -94,6 +101,9 @@ const SEVERITY = {
   "shared.multiple-replacement": "error",
   "path.invalid": "error",
   "path.outside-root": "error",
+  "valuation.missing-price": "warning",
+  "valuation.incomplete-cost": "warning",
+  "valuation.negative-position": "warning",
   "syntax.unsupported": "error",
 } as const satisfies Record<string, Diagnostic["severity"]>;
 

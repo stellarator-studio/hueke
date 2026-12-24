@@ -239,6 +239,25 @@ describe("anchors", () => {
       { scope: "tag", ref: { name: "t_book" } },
     ]);
   });
+  it("defined three times: both later ones name the first, and no record has it", () => {
+    const h = ledger(`${BOOK}
+2026-10-05 * %t_book "Bookstore once more"
+    Expenses:Other     200 NTD
+    Assets:Cash       -200 NTD
+`);
+    expect(codes(h)).toEqual(["anchor.duplicate", "anchor.duplicate"]);
+    const data = h.data.get("main.hueke");
+    const starts = (data?.items ?? []).flatMap((i) =>
+      i.kind === "transaction" && i.span ? [i.span.start] : [],
+    );
+    expect(starts).toHaveLength(3);
+    const found = diagnostics(h, "anchor.duplicate");
+    expect(found.map((d) => d.span?.start)).toEqual(starts.slice(1));
+    const line = data && position(data, starts[0] ?? 0).line;
+    const message = `%t_book is already defined at main.hueke:${String(line)}; no definition of it counts`;
+    expect(found.map((d) => d.message)).toEqual([message, message]);
+    expect(h.transactions.map((t) => t.id)).toEqual(["~1", "~2", "~3"]);
+  });
   it("defined twice: the result does not depend on which comes first", () => {
     const h = ledger(`
 2026-10-03 * %x "First"
@@ -897,6 +916,37 @@ describe("the refunds function", () => {
     expect(refunds(h, { ids: [] }).map(line)).toEqual(refunds(h).map(line));
     expect(refunds(h, { ids: [] })).toHaveLength(5);
   });
+  it("counts a refund once for a record it names twice", () => {
+    const g = ledger(`
+2026-10-03 * %t_book "Bookstore"
+    Expenses:Other     500 NTD
+    Assets:Cash       -500 NTD
+
+2026-10-10 * %r_book "Refund" #refund:t_book #refund:t_book
+    Assets:Cash        300 NTD
+    Expenses:Other    -300 NTD
+`);
+    expect(codes(g)).toEqual([]);
+    expect(refunds(g).map(line)).toEqual(["t_book Expenses:Other 500/300/200 [r_book]"]);
+  });
+  it("counts a refund naming a transaction and a posting of it for each", () => {
+    const g = ledger(`
+2026-10-04 * %t_trip "Trip"
+    Expenses:Lodging     1000 NTD
+    Expenses:Food         400 NTD  %p_food
+    Bank:Checking       -1400 NTD
+
+2026-10-10 * %r_food "Food back" #refund:t_trip #refund:p_food
+    Bank:Checking         300 NTD
+    Expenses:Food        -300 NTD
+`);
+    expect(codes(g)).toEqual([]);
+    expect(refunds(g).map(line)).toEqual([
+      "t_trip Expenses:Lodging 1000/0/1000 [r_food]",
+      "t_trip Expenses:Food 400/300/100 [r_food]",
+      "p_food Expenses:Food 400/300/100 [r_food]",
+    ]);
+  });
   it("a record named only by a planned refund is listed with nothing refunded", () => {
     const g = ledger(`
 2026-10-03 * %t_book "Bookstore"
@@ -1063,7 +1113,7 @@ describe("refunds in order and across modules", () => {
 
 describe("anchors of a transaction dropped for unsupported syntax", () => {
   const DROPPED = `
-2026-10-01 * %t_card "Card payment" #installment:card
+2026-10-01 * %t_card "Card payment" #fulfills:card
     Liabilities:Card     900 NTD  %p_card
     Bank:Checking       -900 NTD
 
