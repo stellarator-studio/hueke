@@ -47,6 +47,7 @@ const SEVERITY = {
   "template.unknown-slot": "error",
   "template.missing-slot": "error",
   "template.unknown-account": "error",
+  "schedule.possible-duplicate": "warning",
   "installment.unknown-cycle": "error",
   "installment.unknown-start": "error",
   "installment.too-few-periods": "error",

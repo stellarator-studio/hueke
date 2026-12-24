@@ -10,7 +10,7 @@ import type { Modules } from "./modules.js";
 import type { Names } from "./names.js";
 import { expandPads } from "./pad.js";
 import type { ReadLedger } from "./read.js";
-import { automaticTransactions } from "./recurring.js";
+import { automaticTransactions, possibleDuplicates } from "./recurring.js";
 import { obligationEntities } from "./shared.js";
 
 export interface Expanded {
@@ -60,6 +60,7 @@ export function expand(
     },
     named,
   );
+  possibleDuplicates(automatic, read.transactions, out);
   add(automatic);
   const converted = convertGroups(groups, all, read.precision, out);
   add(converted);

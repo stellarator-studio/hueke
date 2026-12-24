@@ -84,6 +84,7 @@ Status: `implemented`
 - The result therefore depends on the day: the same files give other balances tomorrow. A platform that stays open loads the ledger again when the day changes.
 - Nothing is written to the files. A period that was posted by itself follows its schedule: changing the template's amounts changes the past periods that are not written, too. Writing the transaction of a period in full settles its amounts; for a change from some period on, write `override <period>.. posting` (see "Schedules").
 - A schedule whose `from` is in the past posts every period since then. A transaction already written for one of them counts besides it unless it names the period, `%rent/2026-09`.
+- Such a transaction is reported, not left out: an `occurred` transaction whose postings have the same accounts and amounts as those of a period posted by itself, dated within seven days of it, is `schedule.possible-duplicate`, a warning on the transaction that names the period. Each transaction and each period are matched at most once, the nearest first. A transaction with its own `%anchor`, or one tagged `#installment:` with the plan the period belongs to, says what it is and is not reported; an anchor such as `%rent-extra` is how to say that a second payment is meant.
 
 ### Fulfilling a period
 
@@ -183,6 +184,7 @@ Without `now`, `periods(ledger, { cycle: "rent", range: "2026-09..2027-01", at: 
 | `override 2027-01.. posting Expenses:Housing 16000 NTD` and the same with `Bank:Checking -16000 NTD` | `rent/2027-01` and every later period are 16000 NTD; earlier ones stay 15000 NTD |
 | Only the first of those two lines | `txn.unbalanced`, on the declaration |
 | `override 2027-01.. posting Assets:Cash 16000 NTD` | `template.unknown-account`; every period stays 15000 NTD |
+| `now: "2026-11-20"`, and `2026-11-03 "Rent"` with the template's postings, without an anchor | `schedule.possible-duplicate`: it and `rent/2026-11` both count |
 
 With the schedule `%power` below and `now: "2026-11-21"`, each written transaction gives:
 

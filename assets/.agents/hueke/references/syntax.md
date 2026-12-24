@@ -234,6 +234,7 @@ schedule %rent "Rent" @landlord
 - A period's transaction has its own date, and no accounting time. It may write only what differs: `2026-11-05 * %rent/2026-11` alone is the template, cleared; with one line on a template account, that line replaces the template's. Lines that balance by themselves, or with one amount omitted, are taken exactly as written. A cancelled one (`#`) skips its period; a planned one (`!`) keeps it from counting by itself.
 - Never write a period's transaction without its `%rent/2026-11`: it would count twice. `from` in the past counts every period since then.
 - A new amount from some period on: `override 2027-01.. posting Expenses:Housing 16000 NTD`, one line per template line whose amount is written. New accounts: end the schedule with `until <date>` and write another one with its own anchor.
+- A payment written without its period's anchor counts besides the period: `schedule.possible-duplicate` warns when the amounts are the same. Write `%rent/2026-11` on it.
 - `hueke periods rent --at <time>` and `hueke planned --period <time> --at <time>` list what is due.
 
 Spec: `dsl/records.md` "Schedules", `core/schedules.md`.

@@ -1631,6 +1631,32 @@ describe("automatic posting", () => {
     });
     expect(byId(closed("2026-11-23", "2026-11-22"), "phone/n2")).toBeUndefined();
   });
+  it("reports a repayment that names no period beside the one posted by itself", () => {
+    const text = `${card()}${bought()}${phone()}`;
+    const h = ledger(`${text}${repaid('2026-10-27 * "Phone"')}`, { now: "2026-10-31" });
+    expect(codes(h)).toEqual(["schedule.possible-duplicate"]);
+    expect(diagnostics(h, "schedule.possible-duplicate")[0]).toMatchObject({
+      severity: "warning",
+      span: h.transactions.find((t) => t.effective.localDate === "2026-10-27")?.span,
+    });
+    expect(diagnostics(h, "schedule.possible-duplicate")[0]?.message).toContain("phone/n1");
+    expect(balanceOf(h, "Liabilities:Installments", "2026-10-31")).toBe("-30000");
+    expect(codes(ledger(`${text}${repaid('2026-10-27 * "Phone"')}`))).toEqual([]);
+  });
+  it("does not report a repayment tagged with the plan the period belongs to", () => {
+    const again = (header: string, tag = "") =>
+      codes(
+        ledger(
+          `${card()}${bought()}${phone()}${header}
+    Liabilities:Installments   3000 NTD  ${tag}
+    Liabilities:CreditCard    -3000 NTD\n`,
+          { now: "2026-10-31" },
+        ),
+      ).filter((c) => c === "schedule.possible-duplicate");
+    expect(again('2026-10-27 * "Early" #installment:phone')).toEqual([]);
+    expect(again('2026-10-27 * "Early"', "#installment:phone")).toEqual([]);
+    expect(again('2026-10-27 * "Early" #phone')).toHaveLength(1);
+  });
   it("uses accounts only the template names", () => {
     const text = loan([], LOAN_TERMS, [
       "Liabilities:Scooter  amount",

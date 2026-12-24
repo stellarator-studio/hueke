@@ -231,6 +231,16 @@ describe("the examples of other amounts and of a possible duplicate", () => {
     expect(codes(h)).toEqual(["template.unknown-account"]);
     expect(housing(h)).toEqual(each(15000));
   });
+  it("a payment of the same amounts that names no period counts besides it", () => {
+    const text = `${EXAMPLE}
+2026-11-03 "Rent"
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+`;
+    const h = ledger(text, { now: AT });
+    expect(codes(h)).toEqual(["schedule.possible-duplicate"]);
+    expect(balanceOf(h, "Expenses:Housing", AT)).toBe("60800");
+  });
 });
 
 describe("the example of what is written for a period", () => {
@@ -1479,6 +1489,76 @@ describe("automatic posting", () => {
     const h = ledger(`${schedule()}${paid('2026-09-05 * "Rent" #rent')}`, { now: "2026-09-05" });
     expect(codes(h)).toEqual([]);
     expect(balanceOf(h, "Expenses:Housing", "2026-09-05")).toBe("30500");
+  });
+  describe("beside a transaction that names no period", () => {
+    const CODE = "schedule.possible-duplicate";
+    const same = (header: string, value = "15000", from = "Bank:Checking"): string =>
+      `\n${header}\n    ${from}  -${value} NTD\n    Expenses:Housing  ${value} NTD\n`;
+    /** The dates of the transactions reported, each with the period its message names. */
+    const reported = (h: Ledger): string[] =>
+      diagnostics(h, CODE).map((d) => {
+        const t = h.transactions.find((x) => x.origin && x.span === d.span);
+        return `${t?.effective.localDate ?? "?"} ${/rent\/\d{4}-\d{2}/.exec(d.message)?.[0] ?? "?"}`;
+      });
+    const beside = (text: string) => ledger(`${schedule()}${text}`, { now: AT });
+    it("warns on it, and both count", () => {
+      const h = beside(same('2026-11-03 "Rent"'));
+      expect(codes(h)).toEqual([CODE]);
+      expect(diagnostics(h, CODE)[0]?.severity).toBe("warning");
+      expect(reported(h)).toEqual(["2026-11-03 rent/2026-11"]);
+      expect(balanceOf(h, "Expenses:Housing", AT)).toBe("60000");
+    });
+    it.each([
+      ["seven days before", "2026-10-29", 1],
+      ["seven days after", "2026-11-12", 1],
+      ["eight days before", "2026-10-28", 0],
+      ["eight days after", "2026-11-13", 0],
+    ])("goes by the days between them: %s", (_, day, count) => {
+      expect(reported(beside(same(`${day} * "Rent"`)))).toHaveLength(count);
+    });
+    it.each([
+      ["with its own anchor", same('2026-11-03 %rent-extra "Second payment"')],
+      ["that names the period", same("2026-11-03 * %rent/2026-11")],
+      ["that is planned", same('2026-11-03 ! "Rent"')],
+      ["that is cancelled", same('2026-11-03 # "Rent"')],
+      ["of another amount", same('2026-11-03 "Rent"', "15001")],
+      ["from another account", same('2026-11-03 "Rent"', "15000", "Assets:Cash")],
+      ["near a period not posted yet", same('2026-12-05 "Rent"')],
+    ])("says nothing of one %s", (_, text) => {
+      expect(codes(beside(text))).toEqual([]);
+    });
+    it("says nothing without now, when nothing is posted by itself", () => {
+      expect(codes(ledger(`${schedule()}${same('2026-11-03 "Rent"')}`))).toEqual([]);
+    });
+    it("matches the nearest first, and each period once", () => {
+      const h = beside(`${same('2026-11-02 "One"')}${same('2026-11-06 "Two"')}`);
+      expect(reported(h)).toEqual(["2026-11-06 rent/2026-11"]);
+    });
+    it("matches each transaction once, with the nearest period", () => {
+      const weekly = schedule(["from 2026-11-02", "every 1 week"]);
+      const h = ledger(`${weekly}${same('2026-11-08 "Rent"')}`, { now: "2026-11-10" });
+      const found = diagnostics(h, CODE);
+      expect(found).toHaveLength(1);
+      expect(found[0]?.message).toContain("rent/2026-11/2");
+    });
+    it("gives a second transaction the next period, when the nearest is taken", () => {
+      const weekly = schedule(["from 2026-11-02", "every 1 week"]);
+      const text = `${weekly}${same('2026-11-07 "Early"')}${same('2026-11-09 "On the day"')}`;
+      const messages = diagnostics(ledger(text, { now: "2026-11-10" }), CODE).map((d) => d.message);
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toMatch(/rent\/2026-11(?!\/)/);
+      expect(messages[1]).toContain("rent/2026-11/2");
+    });
+    it("goes by the amounts an override gives the period", () => {
+      const raised = schedule(
+        [...MONTHLY, "override 2026-11.. posting Expenses:Housing 16000 NTD"],
+        ["Expenses:Housing  15000 NTD", "Bank:Checking"],
+      );
+      const near = (value: string) =>
+        reported(ledger(`${raised}${same('2026-11-03 "Rent"', value)}`, { now: AT }));
+      expect(near("16000")).toEqual(["2026-11-03 rent/2026-11"]);
+      expect(near("15000")).toEqual([]);
+    });
   });
   it("fulfils a period from its date on, and plans it before", () => {
     const h = ledger(schedule(), { now: AT });
