@@ -2,7 +2,14 @@
 // or several modules of one ledger.
 
 import { balance, check, Hueke, parse, query, type HuekeOptions } from "../../srcs/index.js";
-import type { AccountTreeRow, Amount, Diagnostic, Transaction } from "../../srcs/index.js";
+import type {
+  AccountTreeRow,
+  Amount,
+  Diagnostic,
+  Period,
+  Transaction,
+  TransactionData,
+} from "../../srcs/index.js";
 
 /** The shared declarations (docs/README.md, "Shared declarations"). */
 export const SHARED = `option timezone Asia/Taipei
@@ -102,6 +109,29 @@ export function rows(tree: readonly AccountTreeRow[]): string[] {
     .filter((r) => !r.subtotal)
     .flatMap((r) => r.amounts.map((a) => `${r.account} ${a.value} ${a.commodity}`));
 }
+
+/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
+export const allRows = (tree: readonly AccountTreeRow[]): string[] =>
+  tree.flatMap((r) =>
+    r.amounts.map(
+      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
+    ),
+  );
+
+/** A period as "n label date realization", with "overdue" when it is. */
+export const brief = (p: Period): string =>
+  `${String(p.n)} ${p.label} ${p.date} ${p.realization}${p.overdue === true ? " overdue" : ""}`;
+
+/** The postings of a transaction as "account value commodity". */
+export const lines = (t: Transaction | undefined): string[] =>
+  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
+
+/** The one transaction written in a text, as parsed. */
+export const raw = (text: string): TransactionData => {
+  const [item] = parse("new.hueke", text).items;
+  if (item?.kind !== "transaction") throw new Error("a transaction expected");
+  return item;
+};
 
 export const descriptions = (ts: Iterable<Transaction>): (string | undefined)[] =>
   [...ts].map((t) => t.description);

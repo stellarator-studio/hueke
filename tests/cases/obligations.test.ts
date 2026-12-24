@@ -9,8 +9,8 @@ import {
   query,
   register,
 } from "../../srcs/index.js";
-import type { AccountTreeRow, ObligationProgress } from "../../srcs/index.js";
-import { balanceOf, codes, diagnostics, ledger, modules, rows } from "./ledger.js";
+import type { ObligationProgress } from "../../srcs/index.js";
+import { allRows, balanceOf, codes, diagnostics, ledger, modules, rows } from "./ledger.js";
 
 /** The extra declarations the examples of docs/core/obligations.md load. */
 const OBLIGATIONS = `
@@ -42,14 +42,6 @@ const row = (r: ObligationProgress): string =>
 
 const progress = (h: Hueke, options: Parameters<typeof obligations>[1] = {}) =>
   obligations(h, options).map(row);
-
-/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
-const allRows = (tree: readonly AccountTreeRow[]): string[] =>
-  tree.flatMap((r) =>
-    r.amounts.map(
-      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
-    ),
-  );
 
 const generated = (h: Hueke) =>
   query(h)

@@ -10,16 +10,16 @@ import {
   query,
   refunds,
 } from "../../srcs/index.js";
-import type { AccountTreeRow } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, rows } from "./ledger.js";
-
-/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
-const allRows = (tree: readonly AccountTreeRow[]): string[] =>
-  tree.flatMap((r) =>
-    r.amounts.map(
-      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
-    ),
-  );
+import {
+  allRows,
+  balanceOf,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  modules,
+  rows,
+} from "./ledger.js";
 
 const messages = (h: Hueke, code: string): string[] => diagnostics(h, code).map((d) => d.message);
 

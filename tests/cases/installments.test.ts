@@ -15,12 +15,21 @@ import {
 import type {
   Hueke as Ledger,
   InstallmentProgress,
-  Period,
   PlannedTransaction,
   Transaction,
-  TransactionData,
 } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, SHARED } from "./ledger.js";
+import {
+  balanceOf,
+  brief,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  lines,
+  modules,
+  raw,
+  SHARED,
+} from "./ledger.js";
 
 const indented = (lines: readonly string[]): string => lines.map((l) => `    ${l}\n`).join("");
 
@@ -108,10 +117,6 @@ const progress = (p: InstallmentProgress | undefined): string =>
 const phoneAt = (h: Ledger, at: string): string =>
   progress(installments(h, { at, installments: ["phone"] })[0]);
 
-/** A period as "n label date realization", with "overdue" when it is. */
-const brief = (p: Period): string =>
-  `${String(p.n)} ${p.label} ${p.date} ${p.realization}${p.overdue === true ? " overdue" : ""}`;
-
 const periodOf = (h: Ledger, n: number, at = AT, plan = "phone") =>
   installments(h, { at, installments: [plan] })[0]?.periods[n - 1];
 
@@ -119,10 +124,6 @@ const planned = (h: Ledger, range: string, at = AT, schedules?: readonly string[
   plannedTransactions(h, { range, at, ...(schedules && { schedules }) }).map(
     ({ transaction: t }) => `${t.id} ${t.effective.localDate}`,
   );
-
-/** The postings of a transaction as "account value commodity". */
-const lines = (t: Transaction | undefined): string[] =>
-  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
 
 const amounts = (p: PlannedTransaction | undefined): string[] => lines(p?.transaction);
 
@@ -1495,11 +1496,6 @@ describe("the transaction of a period", () => {
     expect(codes(h)).toEqual([]);
     expect(phoneAt(h, AT)).toBe("phone 36000 3000 33000 1/12");
   });
-  const raw = (text: string): TransactionData => {
-    const [item] = parse("new.hueke", text).items;
-    if (item?.kind !== "transaction") throw new Error("a transaction expected");
-    return item;
-  };
   const PLAIN =
     '2026-12-25 * %phone/2026-12 "Period 3"\n    Assets:Cash  1 NTD\n    Bank:Checking\n';
   const WRITTEN = '2026-12-25 * %phone/n3 "Period 3"\n    Assets:Cash  1 NTD\n    Bank:Checking';

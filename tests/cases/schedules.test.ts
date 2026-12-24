@@ -6,7 +6,6 @@ import {
   check,
   Hueke,
   markStatus,
-  parse,
   periodRange,
   periods,
   plannedTransactions,
@@ -22,9 +21,19 @@ import type {
   PlannedTransaction,
   TextPatch,
   Transaction,
-  TransactionData,
 } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, SHARED } from "./ledger.js";
+import {
+  balanceOf,
+  brief,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  lines,
+  modules,
+  raw,
+  SHARED,
+} from "./ledger.js";
 
 const TEMPLATE = ["Expenses:Housing   15000 NTD", "Bank:Checking     -15000 NTD"];
 const MONTHLY = ["from 2026-09-05", "every 1 month"];
@@ -62,10 +71,6 @@ const EXAMPLE = `${rent()}${PAID}`;
 const RANGE = "2026-11..2027-01";
 const AT = "2026-11-20";
 
-/** A period as "n label date realization", with "overdue" when it is. */
-const brief = (p: Period): string =>
-  `${String(p.n)} ${p.label} ${p.date} ${p.realization}${p.overdue === true ? " overdue" : ""}`;
-
 const listed = (h: Ledger, at = AT, range?: string, cycle = "rent"): string[] =>
   periods(h, { cycle, at, ...(range !== undefined && { range }) }).map(brief);
 
@@ -78,10 +83,6 @@ const planned = (h: Ledger, range = RANGE, at = AT, schedules?: readonly string[
     ({ period, transaction: t }) =>
       `${t.id} ${t.effective.localDate}${period.overdue === true ? " overdue" : ""}`,
   );
-
-/** The postings of a transaction as "account value commodity". */
-const lines = (t: Transaction | undefined): string[] =>
-  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
 
 const amounts = (p: PlannedTransaction | undefined): string[] => lines(p?.transaction);
 
@@ -1999,11 +2000,6 @@ describe("writing a transaction that defines a period", () => {
   const WRITTEN = `2026-10-06 * %rent/2026-10 "October rent"
     Expenses:Housing  15,500 NTD
     Bank:Checking    -15,500 NTD`;
-  const raw = (text: string): TransactionData => {
-    const [item] = parse("new.hueke", text).items;
-    if (item?.kind !== "transaction") throw new Error("a transaction expected");
-    return item;
-  };
   it("gives its period anchor with the label, not the number", () => {
     const h = ledger(schedule());
     expect(serialize(h, raw(PLAIN))).toBe(`${WRITTEN}\n`);

@@ -1,16 +1,8 @@
 // docs/core/query.md
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { balance, Hueke, periodLabel, query, register } from "../../srcs/index.js";
-import type { AccountTreeRow, BreakdownLineRow, GroupKey } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, ledger, rows } from "./ledger.js";
-
-/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
-const allRows = (tree: readonly AccountTreeRow[]): string[] =>
-  tree.flatMap((r) =>
-    r.amounts.map(
-      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
-    ),
-  );
+import type { BreakdownLineRow, GroupKey } from "../../srcs/index.js";
+import { allRows, balanceOf, codes, descriptions, ledger, rows } from "./ledger.js";
 
 describe("opening balances and a transaction without postings", () => {
   const h = ledger(`
