@@ -232,7 +232,7 @@ function fillPeriods(
         ...base,
         source,
       });
-    base.out.push(...(result?.out ?? own));
+    for (const d of result?.out ?? own) base.out.push(d);
     if (result?.fill) fills.set(item, result.fill);
     else if (result) failed.add(item);
   }
