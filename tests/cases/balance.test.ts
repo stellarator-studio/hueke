@@ -369,6 +369,73 @@ describe("pads at one point", () => {
   });
 });
 
+describe("points in different time zones", () => {
+  const ntd = (value: string) => ({ value, commodity: "NTD" });
+  const OPENING = `
+2026-10-01 * "Opening"
+    Bank:Checking      12300 NTD
+    Assets:Cash          500 NTD
+    Equity:Opening    -12800 NTD
+`;
+
+  it.each([
+    ["Asia/Tokyo", "Asia/Taipei"],
+    ["Asia/Taipei", "Asia/Tokyo"],
+  ])("pads on one local date, in %s and in %s, are at one point", (parent, child) => {
+    const h = ledger(`${OPENING}
+2026-10-25[${parent}] balance Assets 480 NTD pad -> Expenses:ReconcileDiff
+2026-10-25[${child}] balance Assets:Cash 450 NTD pad -> Expenses:ReconcileDiff
+`);
+    expect(codes(h)).toEqual(["balance.pad-conflict", "balance.pad-conflict"]);
+    expect(generated(h)).toEqual([]);
+  });
+
+  // The 24th in Pago Pago ends at 2026-10-25T11:00Z, after the 25th in Kiritimati does, at 10:00Z.
+  const EARLIER = "2026-10-24[Pacific/Pago_Pago]";
+  const LATER = "2026-10-25[Pacific/Kiritimati]";
+
+  it("pads run by local date when their days end in the opposite order", () => {
+    const h = ledger(`${OPENING}
+${LATER} balance Assets 480 NTD pad -> Expenses:ReconcileDiff
+${EARLIER} balance Assets:Cash 450 NTD pad -> Expenses:ReconcileDiff
+`);
+    expect(codes(h)).toEqual([]);
+    expect(balanceChecks(h)).toStrictEqual([
+      { status: "padded", recorded: ntd("450"), padding: ntd("30"), difference: ntd("0") },
+      { status: "padded", recorded: ntd("500"), padding: ntd("-50"), difference: ntd("0") },
+    ]);
+    expect(balanceOf(h, "Assets:Cash", "2026-10-24")).toBe("450");
+    expect(balanceOf(h, "Assets:Cash", "2026-10-25")).toBe("450");
+    expect(balanceOf(h, "Assets", "2026-10-25")).toBe("30");
+  });
+
+  const DEPOSITS = `${OPENING}
+2026-10-25 "Deposit"
+    Bank:Checking       20 NTD
+    Equity:Opening     -20 NTD
+
+2026-10-26 "Another deposit"
+    Bank:Checking        7 NTD
+    Equity:Opening      -7 NTD
+
+${LATER} balance Bank:Checking 12320 NTD
+${EARLIER} balance Bank:Checking 12300 NTD
+`;
+  it("the reconciliation view starts at the Balance with the later local date", () => {
+    const h = ledger(DEPOSITS);
+    expect(codes(h)).toEqual([]);
+    const [view] = reconcile(h, { account: "Bank:Checking", at: "2026-10-31" });
+    expect(view?.range.after?.literal).toBe(LATER);
+    expect(view?.opening).toEqual(ntd("12320"));
+    expect(view?.postings).toHaveLength(1);
+  });
+  it("a mismatch lists from the previous Balance by local date", () => {
+    const h = ledger(`${DEPOSITS}\n2026-10-31 balance Bank:Checking 12320 NTD\n`);
+    expect(codes(h)).toEqual(["balance.mismatch"]);
+    expect(message(h, "balance.mismatch")).toMatch(/; not cleared: 2026-10-26 7$/);
+  });
+});
+
 describe("one commodity per Balance", () => {
   const h = ledger(`
 2026-09-01 * "Opening"

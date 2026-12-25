@@ -4,7 +4,7 @@
 import type { Hueke } from "../hueke.js";
 import { compareText } from "../../data/model/order.js";
 import type { Amount, Id, Period, Posting, TimeValue } from "../../data/model/types.js";
-import { compareTime, matches, timeInput } from "../../data/time/time.js";
+import { comparePoints, matches, timeInput } from "../../data/time/time.js";
 import { decimal, rational, sub, sum } from "../../data/values/decimal.js";
 import { query, type TimeInput } from "./query.js";
 
@@ -55,7 +55,7 @@ export function reconcile(ledger: Hueke, req: { account: Id; at: TimeInput }): R
     // The latest Balance strictly before `at`, by local dates.
     const after = assertions
       .filter((b) => !matches(at, "until", b.effective))
-      .sort((a, b) => compareTime(a.effective, b.effective))
+      .sort((a, b) => comparePoints(a.effective, b.effective))
       .at(-1)?.effective;
     const total = (ps: readonly Posting[]): Amount => ({
       value: sum(ps.map((p) => p.amount.value)),

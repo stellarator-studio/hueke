@@ -1,5 +1,6 @@
 // Time values (docs/core/time.md): a written time becomes a UTC half-open interval plus the local
-// dates it covers in its own time zone. Queries compare local dates; sorting uses UTC.
+// dates it covers in its own time zone. Queries and
+// the points of Balances compare local dates; transactions are sorted in UTC.
 
 import { Temporal } from "temporal-polyfill";
 import type { Precision, TimeValue, Weekday } from "./types.js";
@@ -424,6 +425,13 @@ export function matches(r: TimeValue, predicate: Predicate, q: TimeValue): boole
       return r.localEnd <= q.localEnd;
   }
 }
+
+/**
+ * Orders the points of balances by local date, whatever their time zones (docs/core/time.md,
+ * "Points and periods"); 0 for the same point.
+ */
+export const comparePoints = (a: TimeValue, b: TimeValue): number =>
+  a.localEnd < b.localEnd ? -1 : a.localEnd > b.localEnd ? 1 : 0;
 
 /**
  * Orders times at their end, in UTC; a point at its moment (docs/core/transactions.md, "Order of

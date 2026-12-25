@@ -28,7 +28,7 @@ import {
   type Rational,
 } from "../../data/values/decimal.js";
 import { diagnostic, type Code } from "../../data/source/diagnostics.js";
-import { compareTime } from "../../data/time/time.js";
+import { comparePoints } from "../../data/time/time.js";
 import {
   balanceAt,
   indexPostings,
@@ -64,7 +64,7 @@ export function expandPads(
   // Array.prototype.sort is stable, so source order decides ties.
   const pads = balances
     .filter((b) => b.mode === "pad")
-    .sort((a, b) => compareTime(a.effective, b.effective));
+    .sort((a, b) => comparePoints(a.effective, b.effective));
   // The Balance's, then the account's (declared, or inherited from an obligation account), then
   // the ledger's.
   const padAccountOf = (b: Balance, place: ObligationPlace | undefined): Id | undefined => {
@@ -129,7 +129,10 @@ export function expandPads(
   for (const [a, padAccount] of padAccounts) {
     const [, counter] = effects(a, padAccount);
     const other = [...padAccounts.keys()].find(
-      (b) => a !== b && a.effective.end === b.effective.end && (affects(a, b) || affects(b, a)),
+      (b) =>
+        a !== b &&
+        comparePoints(a.effective, b.effective) === 0 &&
+        (affects(a, b) || affects(b, a)),
     );
     if (other) {
       conflicted.add(a);

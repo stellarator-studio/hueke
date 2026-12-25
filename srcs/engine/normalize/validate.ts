@@ -13,7 +13,7 @@ import type {
 } from "../../data/model/types.js";
 import { obligationPlaceIn } from "../../data/model/account.js";
 import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
-import { compareTime } from "../../data/time/time.js";
+import { comparePoints, compareTime } from "../../data/time/time.js";
 import {
   abs,
   add,
@@ -205,7 +205,7 @@ function itemBalances(
 
 function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
   const { balances, transactions, commodities } = input;
-  const ordered = [...balances].sort((a, b) => compareTime(a.effective, b.effective));
+  const ordered = [...balances].sort((a, b) => comparePoints(a.effective, b.effective));
   const previous = new Map<string, Balance>();
   const index = indexPostings(transactions);
   for (const b of ordered) {
