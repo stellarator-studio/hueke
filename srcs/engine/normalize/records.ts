@@ -226,7 +226,7 @@ function transaction(
 
   const templateOf = (given: boolean | undefined): RecordContext =>
     given ? { ...ctx, out: [] } : ctx;
-  const drafts: Draft[] = data.postings.map((p, i) => {
+  const draftOf = (p: PostingData, i: number): Draft => {
     const given = ctx.given?.lines.has(p) ?? false;
     const at = templateOf(given);
     let decimals: number | undefined;
@@ -281,6 +281,17 @@ function transaction(
       amount === undefined ? [] : [amount.commodity, draft.price?.commodity, draft.cost?.commodity];
     draft.breakdown = breakdownOf(at, p, onPosting);
     return draft;
+  };
+  const drafts = data.postings.map((p, i) => {
+    try {
+      return draftOf(p, i);
+    } catch (e) {
+      // Reported on its own line; a line from a template is not in this transaction.
+      const at = p.span && !ctx.given?.lines.has(p) ? p : data;
+      if (e instanceof NumberError) return fail(ctx, "parse.invalid-number", e.message, at);
+      if (e instanceof TimeError) return fail(ctx, e.code, e.message, at);
+      throw e;
+    }
   });
 
   // An omitted amount is the negated sum of the other weights, when they share one commodity.

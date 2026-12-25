@@ -609,14 +609,15 @@ commodity TWSE
 
 describe("formats", () => {
   it.each([
-    ["{amount} {amount}", "{amount} is written twice"],
-    ["{qty} shares", "{qty} is not a placeholder"],
-    ["shares", "there is no {amount}"],
-    ["{amount} {", "a { without its pair"],
-    ["{amount} }", "a } without its pair"],
-  ])("format %s is parse.syntax: %s, and the declaration is not loaded", (template) => {
+    ["{amount} {amount}", 'a format must write {amount} once: "{amount} {amount}"'],
+    ["{qty} shares", "{qty} is not a placeholder of a format"],
+    ["shares", 'a format must write {amount} once: "shares"'],
+    ["{amount} {", '"{amount} {" has a { or } without its pair'],
+    ["{amount} }", '"{amount} }" has a { or } without its pair'],
+  ])("format %s is parse.syntax: %s, and the declaration is not loaded", (template, message) => {
     const h = ledger(`commodity TWSE\n    precision 0\n    format ${template}\n`);
     expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(check(h)[0]?.message).toContain(message);
     expect(h.commodities.find((c) => c.id === "TWSE")).toBeUndefined();
   });
 });

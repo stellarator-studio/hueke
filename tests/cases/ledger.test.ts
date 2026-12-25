@@ -34,6 +34,19 @@ describe("unsupported syntax", () => {
     ],
     ["rule", "rule %tax\n"],
     [
+      "budget with the lines after it",
+      "budget Expenses:Food 6000 NTD per month\n    from 2026-10-01\n    Assets:Cash  5 NTD\n",
+    ],
+    ["budget alone", "budget\n"],
+    [
+      "spread under a transaction",
+      '2026-10-12 "x"\n    spread 12 months\n    Expenses:Food  2 NTD\n    Assets:Cash\n',
+    ],
+    [
+      "spread under a posting",
+      '2026-10-12 "x"\n    Expenses:Food  2 NTD\n        spread 12 months\n    Assets:Cash\n',
+    ],
+    [
       "a rule with segments, fixed and cap-group",
       "rule %dining\n    active 2026-01..2026-06\n    rate 2%\n    cap 300 NTD per month\n" +
         "    cap 1000 NTD per year\n    active 2026-07..\n    fixed 15 NTD\n    cap-group cashback\n" +
@@ -95,6 +108,33 @@ describe("unsupported syntax", () => {
   it("names what is not supported", () => {
     const h = ledger("rule %tax\n");
     expect(check(h)[0]?.message).toBe("rule is not supported yet");
+  });
+  it("a budget line ends the record above it, which loads", () => {
+    const h = ledger(`${LUNCH}budget Expenses:Food 6000 NTD\n    Assets:Cash  5 NTD\n\n${LUNCH}`);
+    expect(check(h).map((d) => [d.code, d.message])).toEqual([
+      ["syntax.unsupported", "budget is not supported yet"],
+    ]);
+    expect(h.transactions.map((t) => t.postings.length)).toEqual([2, 2]);
+    expect(balanceOf(h, "Assets:Cash", "2026-10-31")).toBe("-360");
+  });
+  it.each([
+    ["an account", "account Assets:Wallet\n    spread 12 months\n"],
+    ["a commodity", "commodity TWD\n    spread 12 months\n"],
+    ["a Balance", "2026-10-13 balance Assets:Cash -180 NTD\n    spread 12 months\n"],
+    [
+      "a schedule",
+      "schedule %rent\n    from 2026-09-05\n    every 1 month\n    spread 12 months\n    Expenses:Housing  5 NTD\n    Assets:Cash\n",
+    ],
+    [
+      "a template line",
+      "schedule %rent\n    from 2026-09-05\n    every 1 month\n    Expenses:Housing  5 NTD\n        spread 12 months\n    Assets:Cash\n",
+    ],
+  ])("spread under %s is a property it does not accept", (_, text) => {
+    const h = ledger(`${text}\n${LUNCH}`);
+    expect(codes(h)).toEqual(["parse.unexpected-property"]);
+    expect(h.transactions).toHaveLength(1);
+    expect(h.schedules).toEqual([]);
+    expect(h.balances).toEqual([]);
   });
 });
 

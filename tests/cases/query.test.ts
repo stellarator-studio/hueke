@@ -1,16 +1,8 @@
 // docs/core/query.md
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { balance, Hueke, periodLabel, query, register } from "../../srcs/index.js";
-import type { AccountTreeRow, BreakdownLineRow, GroupKey } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, ledger, rows } from "./ledger.js";
-
-/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
-const allRows = (tree: readonly AccountTreeRow[]): string[] =>
-  tree.flatMap((r) =>
-    r.amounts.map(
-      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
-    ),
-  );
+import type { BreakdownLineRow, GroupKey } from "../../srcs/index.js";
+import { allRows, balanceOf, codes, descriptions, ledger, rows } from "./ledger.js";
 
 describe("opening balances and a transaction without postings", () => {
   const h = ledger(`
@@ -87,6 +79,12 @@ describe("a balance on a date", () => {
       query(h).accounts("Bank:Checking").until("2026-11-30").occurrence("planned"),
     );
     expect(rows(planned)).toEqual(["Bank:Checking -1000 NTD"]);
+  });
+  it("lists occurred ones when asked, as without the clause, never with the others", () => {
+    const q = query(h).accounts("Bank:Checking").until("2026-11-30");
+    expect(rows(balance(h, q.occurrence("occurred")))).toEqual(["Bank:Checking 50000 NTD"]);
+    expect(balance(h, q.occurrence("occurred"))).toEqual(balance(h, q));
+    expect(() => q.occurrence("occurred", "planned")).toThrow();
   });
 });
 
@@ -467,6 +465,18 @@ describe("clauses", () => {
     expect(descriptions(query(h).occurrence())).toEqual(["Cancelled lunch", "Planned dinner"]);
     expect(descriptions(query(h).occurrence("cancelled"))).toEqual(["Cancelled lunch"]);
   });
+  it("takes occurred as the default, replacing an earlier occurrence", () => {
+    const occurred = descriptions(query(h));
+    expect(occurred).not.toEqual([]);
+    expect(descriptions(query(h).occurrence("occurred"))).toEqual(occurred);
+    expect(descriptions(query(h).occurrence("planned").occurrence("occurred"))).toEqual(occurred);
+  });
+  it("throws on occurred listed with planned or cancelled, in either order", () => {
+    expect(() => query(h).occurrence("occurred", "planned")).toThrow();
+    expect(() => query(h).occurrence("planned", "occurred")).toThrow();
+    expect(() => query(h).occurrence("occurred", "cancelled")).toThrow();
+    expect(() => query(h).occurrence("cancelled", "occurred")).toThrow();
+  });
   it("covers the whole ledger in balance without a query", () => {
     expect(rows(balance(h))).toEqual(rows(balance(h, query(h))));
     expect(rows(balance(h))).toContain("Assets:Cash -90 NTD");
@@ -698,6 +708,25 @@ describe("axes", () => {
     expect(() => query(h).axis("meta:x" as never)).toThrow();
     expect(() => query(h).axis("booking" as never)).toThrow();
     expect(() => query(h).axis("accounting")).not.toThrow();
+  });
+  it("applies to the whole query wherever it is called, the last call counting", () => {
+    const g = ledger(`
+2026-10-12 * "Dinner"
+    Expenses:Food              500 NTD
+    Liabilities:CreditCard    -500 NTD [2026-10-14]
+
+2026-10-13 * "Snack"
+    Expenses:Food               60 NTD
+    Liabilities:CreditCard     -60 NTD [2026-10-12]
+`);
+    expect(codes(g)).toEqual([]);
+    const card = query(g).accounts("Liabilities");
+    const day = "2026-10-12";
+    expect(descriptions(card.within(day))).toEqual(["Snack"]);
+    expect(descriptions(card.axis("accounting").within(day))).toEqual(["Dinner"]);
+    expect(descriptions(card.within(day).axis("accounting"))).toEqual(["Dinner"]);
+    expect(descriptions(card.axis("effective").within(day).axis("accounting"))).toEqual(["Dinner"]);
+    expect(descriptions(card.axis("accounting").within(day).axis("effective"))).toEqual(["Snack"]);
   });
 });
 

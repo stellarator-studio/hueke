@@ -75,6 +75,7 @@ const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>
     "map",
   ],
   entity: ["display-name"],
+  metadata: ["display-name", "type", "choice"],
   module: ["share"],
 };
 /** Of a schedule or an installment plan: what comes before its segments, and what after them. */
@@ -252,6 +253,7 @@ class Writer {
         break;
       case "account":
       case "entity":
+      case "metadata":
         head = `${d.kind} ${d.args[0] ?? ""}${d.anchor ? ` %${anchorText(d.anchor)}` : ""}`;
         break;
       case "module":
@@ -315,6 +317,10 @@ class Writer {
     const [selector = "", param = "", ...rest] = text.trim().split(/\s+/);
     if (key === "override" && AMOUNT_OVERRIDES.has(param))
       return `${selector} ${param} ${this.amount(rest.join(" "))}`;
+    if (key === "override" && param === "posting") {
+      const [account = "", ...amount] = rest;
+      return `${selector} ${param} ${account} ${this.amount(amount.join(" "))}`;
+    }
     return [selector, param, ...rest].join(" ").trim();
   }
 
@@ -393,7 +399,7 @@ class Writer {
     return trail(this.breakdown(line), line.trailer);
   }
 
-  /** `split @AMY *2 @BOB 500 -> Assets:Receivable:x`, or `split <table>`. */
+  /** `split @AMY *2 @BOB 500 NTD -> Assets:Receivable:x`, or `split <table>`. */
   private split(line: SplitLine): string {
     const parts = ["split"];
     if (line.table) parts.push(anchorText(line.table));
@@ -401,7 +407,7 @@ class Writer {
       const who = m.who === "self" ? "self" : reference(m.who);
       if (m.weight === undefined) parts.push(who);
       else if (m.times) parts.push(who, `*${this.bare(m.weight)}`);
-      else parts.push(who, this.bare(m.weight));
+      else parts.push(who, this.amount(m.weight));
     }
     if (line.paidBy !== undefined) parts.push("paid-by", `@${line.paidBy}`);
     if (line.into !== undefined) parts.push("->", line.into);

@@ -47,7 +47,7 @@ Status: `implemented`
 - The whole number is one pair of parentheses. Inside: numbers in the ledger's marks, `+`, `-`, `*`, `/`, nested parentheses and whitespace. `*` and `/` bind tighter than `+` and `-`; a `-` before a number, a parenthesis or another `-` negates it, so `(--5)` is 5. `+` is not a sign.
 - The value is exact, a fraction if need be: `(1000/3)` is 1000/3, and three postings of `(1000/3) NTD` add up to exactly 1000 NTD.
 - An expression's decimal places, for inferred precision and `posting.excess-precision`, are the most decimal places among the numbers written in it: `(10/4)` has none, `(0.25 * 2)` has two.
-- An expression that cannot be read, or that divides by zero, is `parse.invalid-number`.
+- An expression that cannot be read, that divides by zero, or that nests parentheses and signs more than 100 deep is `parse.invalid-number`.
 - Values the API returned are computed with the same exact arithmetic (see "API"). A presentation that works figures out of them, such as a running balance (see [query.md](query.md), "Ordering") or a breakdown's total from its quantity and unit price, uses it.
 - Results are written as an amount's `value` is (see "Concepts").
 - A value given may also have leading or trailing zeros, `-0`, or an unreduced fraction, such as `"1.10"`, `"007"` or `"2/4"`. Other text, such as a group mark, a `+` sign or a zero denominator, is a misuse of the API: the call throws.

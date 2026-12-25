@@ -11,6 +11,8 @@ import { imbalances } from "./shared.js";
 /** The template lines of one period, and what their slots stand for. */
 export interface PeriodLines {
   readonly postings: readonly PostingData[];
+  /** The lines of the template itself, one for each, when this period has other amounts. */
+  readonly base?: readonly PostingData[];
   readonly slot?: NonNullable<RecordContext["slot"]>;
 }
 
@@ -95,7 +97,7 @@ export function filled(
       of: from.id,
       tags: data.tags.length === 0,
       primaryTag: data.primaryTag === undefined,
-      lines: postings.map((p) => (given.has(p) ? p : undefined)),
+      lines: postings.map((p, i) => (given.has(p) ? (lines.base?.[i] ?? p) : undefined)),
     },
   };
 }

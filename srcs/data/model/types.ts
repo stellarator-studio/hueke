@@ -142,6 +142,13 @@ export type TemplatePosting = Pick<
   "span" | "account" | "amount" | "price" | "tags" | "refs" | "meta" | "breakdown"
 >;
 
+/** The template of some periods of a schedule, by `override … posting`. */
+export interface ScheduleChange {
+  readonly first: number; // period numbers
+  readonly last?: number; // absent when there is no end
+  readonly postings: readonly TemplatePosting[]; // the whole template
+}
+
 export interface Schedule {
   readonly id: string; // its anchor
   readonly source: SourcePath;
@@ -154,6 +161,7 @@ export interface Schedule {
   readonly primaryTarget?: Id;
   readonly tags: readonly Tag[];
   readonly postings: readonly TemplatePosting[];
+  readonly changes?: readonly ScheduleChange[]; // in order, without overlaps
   readonly meta: Metadata;
 }
 
@@ -258,6 +266,20 @@ export interface MemberAmounts {
 export interface Entity {
   readonly id: Id;
   readonly span?: SourceSpan; // absent when used without a declaration
+  readonly displayName?: string;
+  readonly meta: Metadata;
+}
+
+// ---------- Metadata keys ----------
+
+/** What the values of a metadata key are (docs/core/metadata.md, "Metadata types"). */
+export type MetadataType = "date" | "number" | "file" | "url" | "choice";
+
+export interface MetadataKey {
+  readonly key: string;
+  readonly span?: SourceSpan; // absent on a built-in key
+  readonly type?: MetadataType; // absent when the values are any text
+  readonly choices?: readonly string[]; // only with the type `choice`
   readonly displayName?: string;
   readonly meta: Metadata;
 }

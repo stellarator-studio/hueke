@@ -42,9 +42,9 @@ Each line has its leading whitespace removed and is split at the first `;` outsi
 
 | Kind | Keywords |
 | --- | --- |
-| Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `include`, `rule`, `module`, `schedule`, `installment` |
+| Declarations | `option`, `account-root`, `commodity`, `account`, `entity`, `metadata`, `include`, `rule`, `module`, `schedule`, `installment`; reserved: `budget` |
 | In date lines | `balance`, `pad`, `price` |
-| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override`, `skip`, `follows`, `principal`, `method`, `periodic-rate`, `absorb`, `fee`; reserved: `type`, `first-period` |
+| Properties | `item`, `precision`, `alias`, `format`, `primary`, `display-name`, `obligation`, `pad-account`, `active`, `allow`, `deny`, `source`, `self`, `map`, `split`, `paid-by`, `share`, `into`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, `statement`, `from`, `every`, `count`, `until`, `due`, `override`, `skip`, `follows`, `principal`, `method`, `periodic-rate`, `absorb`, `fee`, `type`, `choice`; reserved: `first-period`, `spread` |
 
 - Keywords, reserved ones included, cannot be account roots, commodity codes or segments of them, or aliases (see "Identifiers"), so that a one-segment account never reads as a declaration or property, and keywords stay free for features to come: `commodity fixed`, `alias fee suffix` and the amounts `5 fixed` and `(100 + 50)fixed`, in a posting, a price, a cost or a Balance, are `parse.syntax`, and the block is not loaded. A breakdown line's figures are not checked, since a commodity written there is not a use of it (see [../core/transactions.md](../core/transactions.md), "Breakdowns").
 
@@ -64,6 +64,7 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 | `account` | `display-name`, `active`, `obligation`, `pad-account`, `primary`, `allow`, `deny`, `statement`, `source`, `self`, `map`, metadata |
 | `statement` | `from`, `every`, `count`, `until`, `due`, `override`. Until a property it does not accept |
 | `entity` | `display-name`, metadata; reserved: `type` |
+| `metadata` | `display-name`, `type`, `choice`, metadata |
 | `schedule` | `from`, `every`, `count`, `until`, `skip`, `override`, metadata, template lines; reserved: `follows` |
 | `installment` | `principal`, `count`, `method`, `rate`, `periodic-rate`, `rounding`, `absorb`, `fee`, `from`, `every`, `follows`, `skip`, `override`, metadata, template lines; reserved: `first-period` |
 | `rule` | `active`, `rate`, `fixed`, `cap`, `minimum`, `cap-group`, `rounding`, metadata, template lines; reserved: `follows`, `every` |
@@ -73,10 +74,11 @@ Date lines and declarations are top-level: each opens a block and ends the previ
 
 - Which record metadata and comments belong to is in "Comments and metadata".
 - Metadata after a breakdown line, at its end or on its own line after it, still belongs to the posting, but is `parse.metadata-after-breakdown`: a posting's metadata should stand before its breakdown lines.
-- Reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
+- `budget` and `spread` are reserved for features whose syntax is not settled, so the parser itself reports them as `syntax.unsupported`: a `budget` line with the lines after it up to the next top-level line, and a `spread` line under a transaction or a posting with its whole block. Under any other record, `spread` is `parse.unexpected-property`.
+- Other reserved lines are read into the Raw model and then reported as `syntax.unsupported` (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax").
 - A line with no record to belong to is `parse.orphan-line`. A line before the first block, or metadata in a block that accepts none, is skipped. A breakdown line before its block's first posting drops the block.
-- A property the record does not accept is `parse.unexpected-property`, and so is a posting line under a Balance or under `option`, `account-root`, `include`, `commodity`, `account`, `entity` or `module`. A property after the first posting, or after the first template line of a rule, a schedule or an installment, is also `parse.unexpected-property`; so is `split` or `paid-by` under a template line. The block is not loaded.
-- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; `from`, `every` and `override` under `statement`, and on a schedule or an installment, and so is `skip` there. On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
+- A property the record does not accept is `parse.unexpected-property`, and so is a posting line under a Balance or under `option`, `account-root`, `include`, `commodity`, `account`, `entity`, `metadata` or `module`. A property after the first posting, or after the first template line of a rule, a schedule or an installment, is also `parse.unexpected-property`; so is `split` or `paid-by` under a template line. The block is not loaded.
+- A property written twice in one record is `parse.duplicate-property`, unless it may repeat: `alias`, `choice`, metadata, `map` on an account, `share` on a transaction or a module, and `active`, `cap` and `minimum` on a rule; `from`, `every` and `override` under `statement`, and on a schedule or an installment, and so is `skip` there. On a rule, each `active` starts a new segment, and `rate`, `fixed` and `rounding` are once per segment.
 - A rule's properties come before its template lines, and its first property is `active` or `cap-group`; a segment property before the first `active` is `parse.syntax` [specified].
 
 ### Whitespace
@@ -198,4 +200,6 @@ Status: `implemented`
 - A block is a top-level line plus every line it owns.
 - When a line cannot be parsed, the diagnostic is reported and the whole block is not loaded. Parsing continues with the next top-level line; other blocks load normally.
 - A line with no record to belong to is handled as in "Ownership".
+- A diagnostic stands at the line at fault. When that line is not the block's first, the message of a parse diagnostic also says on which line the record that is not loaded begins. An amount or a time that is only found unreadable by `init` is reported on its posting's line, without that addition. Neither is it added when the first line is at fault itself, since that diagnostic already stands there.
+- **Misspelled declarations.** A line is read as a misspelled declaration, not as a posting, when its first word is one edit away from a declaration keyword (one character added, left out or changed, or two neighbors swapped), or two edits from one of eight characters or more, and is followed by something other than an amount, a `[time]` or an `@`, `@@`, `{` or `#`: `inclde accounts.hueke`, `commodty USD`, `schedle %rent "Rent"`. What follows counts as an amount when its first word starts with a digit or a `(`, after a `-` or not, or holds a currency symbol, as in `NT$180`; a slot of a template line, such as `amount` or `-interest`, counts as one too. Such a line is `parse.syntax`, and its message names the keyword; it is a top-level line, so the record above it loads, and the lines after it up to the next top-level line are not read. A string left open on a line that is not read is still `parse.unterminated-string`.
 - Parse diagnostics are returned in text order.

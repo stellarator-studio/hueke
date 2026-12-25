@@ -28,9 +28,11 @@ declLine      : KW_OPTION (~NL)*                                 # optionDecl
               | KW_COMMODITY (WORD | NUMWORD | keyword)          # commodityDecl
               | KW_ACCOUNT WORD ANCHOR?                          # accountDecl
               | KW_ENTITY (WORD | NUMWORD | keyword)             # entityDecl
+              | KW_METADATA (WORD | NUMWORD | keyword)           # metadataDecl
               | (KW_SCHEDULE | KW_INSTALLMENT | KW_RULE) ANCHOR (STAR | BANG | HASH | ANCHOR | STRING | ENTITY | PRIMARY | TAG)*   # generatorDecl
               | KW_MODULE WORD STRING?                           # moduleDecl
               | KW_INCLUDE (~NL)*                                # includeDecl
+              | KW_BUDGET (~NL)*                                 # budgetDecl
               ;
 
 // ---- Child lines ----
@@ -41,7 +43,7 @@ price         : (AT | AT2) amount ;
 postingTime   : LBRACK timeSpec RBRACK ;
 
 splitLine     : KW_SPLIT (member+ | WORD) (KW_PAID_BY ENTITY)? (ARROW WORD)? ;
-member        : (ENTITY | KW_SELF) ((TIMES | STAR)? NUMWORD)? ;
+member        : (ENTITY | KW_SELF) ((TIMES | STAR) NUMWORD | (WORD | NUMWORD) (WORD | NUMWORD)?)? ;   // a ratio, or an amount
 paidByLine    : KW_PAID_BY ENTITY (ARROW WORD)? ;
 
 propertyLine  : propKeyword (~NL)* ;                             // the value is the rest of the line, read per keyword by the builder
@@ -55,10 +57,11 @@ propKeyword   : KW_ITEM | KW_PRECISION | KW_ALIAS | KW_FORMAT | KW_ACTIVE | KW_O
               | KW_ALLOW | KW_DENY | KW_STATEMENT | KW_SOURCE | KW_SELF | KW_MAP | KW_DISPLAY_NAME | KW_TYPE
               | KW_FROM | KW_EVERY | KW_COUNT | KW_UNTIL | KW_FOLLOWS | KW_SKIP | KW_DUE | KW_OVERRIDE
               | KW_PRINCIPAL | KW_METHOD | KW_RATE | KW_PERIODIC_RATE | KW_FIRST_PERIOD | KW_ROUNDING
-              | KW_ABSORB | KW_FEE | KW_SHARE | KW_INTO | KW_CAP | KW_MINIMUM | KW_CAP_GROUP | KW_FIXED ;
+              | KW_ABSORB | KW_FEE | KW_SHARE | KW_INTO | KW_CAP | KW_MINIMUM | KW_CAP_GROUP | KW_FIXED | KW_SPREAD
+              | KW_CHOICE ;
 keyword       : propKeyword | KW_SPLIT | KW_PAID_BY | KW_BALANCE | KW_PAD | KW_PRICE
-              | KW_OPTION | KW_ACCOUNT_ROOT | KW_COMMODITY | KW_ACCOUNT | KW_ENTITY
-              | KW_SCHEDULE | KW_INSTALLMENT | KW_RULE | KW_MODULE | KW_INCLUDE ;
+              | KW_OPTION | KW_ACCOUNT_ROOT | KW_COMMODITY | KW_ACCOUNT | KW_ENTITY | KW_METADATA
+              | KW_SCHEDULE | KW_INSTALLMENT | KW_RULE | KW_MODULE | KW_INCLUDE | KW_BUDGET ;
 
 // ================= lexer =================
 
@@ -74,11 +77,13 @@ KW_ACCOUNT_ROOT : 'account-root' ;
 KW_COMMODITY    : 'commodity' ;
 KW_ACCOUNT      : 'account' ;
 KW_ENTITY       : 'entity' ;
+KW_METADATA     : 'metadata' ;
 KW_SCHEDULE     : 'schedule' ;
 KW_INSTALLMENT  : 'installment' ;
 KW_RULE         : 'rule' ;
 KW_MODULE       : 'module' ;
 KW_INCLUDE      : 'include' ;
+KW_BUDGET       : 'budget' ;
 KW_BALANCE      : 'balance' ;
 KW_PAD          : 'pad' ;
 KW_PRICE        : 'price' ;
@@ -122,6 +127,8 @@ KW_CAP          : 'cap' ;
 KW_MINIMUM      : 'minimum' ;
 KW_CAP_GROUP    : 'cap-group' ;
 KW_FIXED        : 'fixed' ;
+KW_SPREAD       : 'spread' ;
+KW_CHOICE       : 'choice' ;
 
 // Symbols count only at the start of a token; followed by word characters they form one token
 ANCHOR        : '%' WORD_CHAR+ ;

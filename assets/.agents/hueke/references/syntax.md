@@ -40,6 +40,11 @@ account Liabilities:Payable
 
 entity NAT
     display-name Nat Chen
+
+metadata channel
+    type choice
+    choice ATM
+    choice Online banking
 ```
 
 | Declaration | Meaning |
@@ -49,6 +54,7 @@ entity NAT
 | `commodity <code>` | `precision <n>` (decimal places; amounts with more are a warning), `item` (a single object such as `camera-01`), `alias <text> prefix\|suffix`, `display-name`, `format` |
 | `account <name> [%anchor]` | `display-name`, `primary <commodity>`, `obligation receivable\|payable`, `pad-account <account>`, `statement` (billing cycle) |
 | `entity <id>` | A person or organization: `display-name` |
+| `metadata <key>` | What a metadata key holds: `display-name`, `type date\|number\|file\|url\|choice`, and with `type choice` one `choice <text>` line per value. A value that does not fit is a warning (`metadata.invalid-value`); `document` is a `file` without a declaration |
 | `include <path>` | Another file of the same ledger, relative to the including file |
 
 - Account names: segments joined by `:`, no spaces, such as `Expenses:Food:Lunch`. The first segment is the root and gives the type.
@@ -62,7 +68,7 @@ entity toho-cinemas
     display-name TOHO Cinemas
 ```
 
-Spec: `dsl/records.md` "Declarations", `core/settings.md`, `core/accounts.md`, `core/commodities.md`, `core/entities.md`, `core/modules.md`.
+Spec: `dsl/records.md` "Declarations", `core/settings.md`, `core/accounts.md`, `core/commodities.md`, `core/entities.md`, `core/metadata.md`, `core/modules.md`.
 
 ## Transactions
 
@@ -233,7 +239,8 @@ schedule %rent "Rent" @landlord
 - `schedule %power ! "Electricity"`: nothing counts by itself; each period waits to be written, and is overdue after its date.
 - A period's transaction has its own date, and no accounting time. It may write only what differs: `2026-11-05 * %rent/2026-11` alone is the template, cleared; with one line on a template account, that line replaces the template's. Lines that balance by themselves, or with one amount omitted, are taken exactly as written. A cancelled one (`#`) skips its period; a planned one (`!`) keeps it from counting by itself.
 - Never write a period's transaction without its `%rent/2026-11`: it would count twice. `from` in the past counts every period since then.
-- A new amount: end the schedule with `until <date>` and write another one with its own anchor.
+- A new amount from some period on: `override 2027-01.. posting Expenses:Housing 16000 NTD`, one line per template line whose amount is written. New accounts: end the schedule with `until <date>` and write another one with its own anchor.
+- A payment written without its period's anchor counts besides the period: `schedule.possible-duplicate` warns when the amounts are the same. Write `%rent/2026-11` on it.
 - `hueke periods rent --at <time>` and `hueke planned --period <time> --at <time>` list what is due.
 
 Spec: `dsl/records.md` "Schedules", `core/schedules.md`.
@@ -277,6 +284,7 @@ These are reserved or specified but not implemented; `check` reports them as `sy
 - `split` and `paid-by` under a posting (a group ledger takes `split` among its members), and `share`/`into` on a transaction; `rule` declarations.
 - `follows` on a schedule; `first-period` on an installment; a period after an anchor that is not a card's, a schedule's or an installment plan's.
 - `allow`, `deny`, `active` under an account.
+- `budget` declarations, and `spread` under a transaction or a posting. Both words are keywords, so neither can be a one-segment account or a commodity code.
 
 The option `--meta` does not work yet either: using it is a usage error.
 

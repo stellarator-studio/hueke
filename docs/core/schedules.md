@@ -26,6 +26,7 @@ A **schedule** describes a transaction that recurs, such as rent on the 5th of e
 | `description`, `refs`, `primaryTag`, `tags` | Given to the transaction of each period, as written on a transaction's header. |
 | `primaryTarget` | The ID of the record that defines the primary tag's anchor, as on a transaction. |
 | `postings` | The template: the postings of each period's transaction, without an ID, a time or a status (see "Schedule templates"). |
+| `changes` | The periods whose template has other amounts, by `override … posting`: each with `first` and `last`, period numbers, `last` absent when there is no end, and the whole template as `postings`. In order, without overlaps; absent when there are none. |
 | `meta` | The metadata of the schedule itself; the transactions of its periods do not get it. |
 
 **Period of a schedule**: a period as in [cycles.md](cycles.md), "Concepts", except:
@@ -53,9 +54,13 @@ Status: `implemented`
 - A schedule in an included module is `module.ignored-declaration`; one in a group ledger is `module.forbidden-record`.
 - A schedule whose cycle is incomplete (`cycle.incomplete`), whose template cannot be read, such as one with `txn.amount-not-inferable`, or whose anchor is defined more than once is not loaded. Its anchor still names a schedule as written, so `%rent/2026-11` is then not reserved syntax.
 - Its cycle takes `from`, `every`, `count`, `until`, `override` and `skip`. Without `count` and `until` it has no end.
-- `override <selector> date <date>` moves the selected periods to a day; `date` is the only parameter. A period moved to another month keeps its label and accounting time.
+- `override <selector> date <date>` moves the selected periods to a day. A period moved to another month keeps its label and accounting time.
 - `skip <selector>` leaves periods out that are known in advance not to happen. They keep their numbers and labels. A selector that names a period the cycle does not have is `cycle.unknown-period`, and that `skip` line is ignored.
-- A new segment changes the dates only. When the amount or the accounts change, such as a rent increase, the schedule ends with `until` and another one with its own anchor begins.
+- `override <selector> posting <account> <amount>` gives the template line on that account another amount in the selected periods, such as a rent increase from January on: `override 2027-01.. posting Expenses:Housing 16000 NTD`. Earlier periods, posted by themselves or not, keep theirs.
+  - The rest of the line stays. A template line that omits its amount is filled in again; when every line has an amount, each account that changes takes its own `override` line, and a template that then does not balance is `txn.unbalanced`.
+  - When two lines name one account for the same period, the later line in the source wins.
+  - An account that no template line, or more than one, is on is `template.unknown-account`, and that `override` line is ignored. A selector that names a period the cycle does not have is `cycle.unknown-period`, as for `skip`. An amount that cannot be read is `parse.invalid-number`, and the schedule is not loaded.
+- A new segment changes the dates only. When the accounts change, the schedule ends with `until` and another one with its own anchor begins.
 
 ### Schedule templates
 
@@ -77,8 +82,9 @@ Status: `implemented`
 - A schedule marked `!`, as in `schedule %power ! "Electricity"`, posts none of its periods.
 - Without `now`, no period is posted, and every period not written is `planned`.
 - The result therefore depends on the day: the same files give other balances tomorrow. A platform that stays open loads the ledger again when the day changes.
-- Nothing is written to the files. A period that was posted by itself follows its schedule: changing the template's amounts changes the past periods that are not written, too. Writing the transaction of a period in full settles its amounts; for a change from some day on, end the schedule and begin another (see "Schedules").
+- Nothing is written to the files. A period that was posted by itself follows its schedule: changing the template's amounts changes the past periods that are not written, too. Writing the transaction of a period in full settles its amounts; for a change from some period on, write `override <period>.. posting` (see "Schedules").
 - A schedule whose `from` is in the past posts every period since then. A transaction already written for one of them counts besides it unless it names the period, `%rent/2026-09`.
+- Such a transaction is reported, not left out: an `occurred` transaction whose postings have the same accounts and amounts as those of a period posted by itself, dated within seven days of it, is `schedule.possible-duplicate`, a warning on the transaction that names the period. Each transaction and each period are matched at most once, the nearest first. A transaction with its own `%anchor`, or one tagged `#installment:` with the plan the period belongs to, says what it is and is not reported; an anchor such as `%rent-extra` is how to say that a second payment is meant.
 
 ### Fulfilling a period
 
@@ -175,6 +181,10 @@ Without `now`, `periods(ledger, { cycle: "rent", range: "2026-09..2027-01", at: 
 | `2026-12-05 * %rent/2026-12 "Paid after all"` added, at 2026-12-31 | December is `fulfilled`, though `skip` names it |
 | `skip 2026-08` in the schedule | `cycle.unknown-period`; every period stays |
 | `Bank:Checking -14000 NTD` in the template | `txn.unbalanced` once, on the declaration |
+| `override 2027-01.. posting Expenses:Housing 16000 NTD` and the same with `Bank:Checking -16000 NTD` | `rent/2027-01` and every later period are 16000 NTD; earlier ones stay 15000 NTD |
+| Only the first of those two lines | `txn.unbalanced`, on the declaration |
+| `override 2027-01.. posting Assets:Cash 16000 NTD` | `template.unknown-account`; every period stays 15000 NTD |
+| `now: "2026-11-20"`, and `2026-11-03 "Rent"` with the template's postings, without an anchor | `schedule.possible-duplicate`: it and `rent/2026-11` both count |
 
 With the schedule `%power` below and `now: "2026-11-21"`, each written transaction gives:
 

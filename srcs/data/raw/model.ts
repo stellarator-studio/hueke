@@ -104,8 +104,8 @@ export interface BreakdownLine extends Line {
 
 export interface SplitMemberData {
   readonly who: string; // entity ref without `@`, or "self"
-  readonly weight?: string;
-  readonly times: boolean; // `×2` / `*2` rather than `2`
+  readonly weight?: string; // a ratio's number, or an amount with its commodity
+  readonly times: boolean; // whether it is a ratio, `×2` or `*2`
 }
 
 export interface SplitLine extends Line {
@@ -182,6 +182,7 @@ export type DeclarationKind =
   | "commodity"
   | "account"
   | "entity"
+  | "metadata"
   | "schedule"
   | "installment"
   | "rule"

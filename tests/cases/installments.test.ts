@@ -15,12 +15,21 @@ import {
 import type {
   Hueke as Ledger,
   InstallmentProgress,
-  Period,
   PlannedTransaction,
   Transaction,
-  TransactionData,
 } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, SHARED } from "./ledger.js";
+import {
+  balanceOf,
+  brief,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  lines,
+  modules,
+  raw,
+  SHARED,
+} from "./ledger.js";
 
 const indented = (lines: readonly string[]): string => lines.map((l) => `    ${l}\n`).join("");
 
@@ -108,10 +117,6 @@ const progress = (p: InstallmentProgress | undefined): string =>
 const phoneAt = (h: Ledger, at: string): string =>
   progress(installments(h, { at, installments: ["phone"] })[0]);
 
-/** A period as "n label date realization", with "overdue" when it is. */
-const brief = (p: Period): string =>
-  `${String(p.n)} ${p.label} ${p.date} ${p.realization}${p.overdue === true ? " overdue" : ""}`;
-
 const periodOf = (h: Ledger, n: number, at = AT, plan = "phone") =>
   installments(h, { at, installments: [plan] })[0]?.periods[n - 1];
 
@@ -119,10 +124,6 @@ const planned = (h: Ledger, range: string, at = AT, schedules?: readonly string[
   plannedTransactions(h, { range, at, ...(schedules && { schedules }) }).map(
     ({ transaction: t }) => `${t.id} ${t.effective.localDate}`,
   );
-
-/** The postings of a transaction as "account value commodity". */
-const lines = (t: Transaction | undefined): string[] =>
-  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
 
 const amounts = (p: PlannedTransaction | undefined): string[] => lines(p?.transaction);
 
@@ -1098,6 +1099,46 @@ describe("templates", () => {
   });
 });
 
+describe("template lines on accounts named like a keyword", () => {
+  it.each([
+    ["Account  amount", "Account"],
+    ["Rules  -amount", "Rules"],
+    ["Entity  amount", "Entity"],
+    ["rules  amount", "rules"],
+  ])("reads %s as a template line, not as a misspelled declaration", (line, account) => {
+    const h = ledger(
+      `account-root ${account} liability\n\n${loan(
+        [],
+        ["principal 12000 NTD", "count 12", "method zero-rate"],
+        line.includes("-")
+          ? ["Bank:Checking  amount", `${account}  -amount`]
+          : [line, "Bank:Checking"],
+      )}`,
+    );
+    expect(codes(h)).toEqual([]);
+    expect(h.installments).toHaveLength(1);
+    const [first] = plannedTransactions(h, { range: "2026-11", at: AT });
+    expect(first?.transaction.postings.map((p) => p.account)).toContain(account);
+  });
+  it("reads one with the slots interest and fee", () => {
+    const h = ledger(
+      `account-root Rules expense\naccount-root Entity expense\n\n${loan(
+        ["fee 10 NTD"],
+        LOAN_TERMS,
+        ["Liabilities:Loan  amount", "Rules  interest", "Entity  fee", "Bank:Checking"],
+      )}`,
+    );
+    expect(codes(h)).toEqual([]);
+    const [first] = plannedTransactions(h, { range: "2026-11", at: AT });
+    expect(first?.transaction.postings.map((p) => p.account)).toEqual([
+      "Liabilities:Loan",
+      "Rules",
+      "Entity",
+      "Bank:Checking",
+    ]);
+  });
+});
+
 describe("a plan that does not load", () => {
   it("in an included module, with a warning", () => {
     const h = modules({
@@ -1455,11 +1496,6 @@ describe("the transaction of a period", () => {
     expect(codes(h)).toEqual([]);
     expect(phoneAt(h, AT)).toBe("phone 36000 3000 33000 1/12");
   });
-  const raw = (text: string): TransactionData => {
-    const [item] = parse("new.hueke", text).items;
-    if (item?.kind !== "transaction") throw new Error("a transaction expected");
-    return item;
-  };
   const PLAIN =
     '2026-12-25 * %phone/2026-12 "Period 3"\n    Assets:Cash  1 NTD\n    Bank:Checking\n';
   const WRITTEN = '2026-12-25 * %phone/n3 "Period 3"\n    Assets:Cash  1 NTD\n    Bank:Checking';
@@ -1590,6 +1626,32 @@ describe("automatic posting", () => {
       realization: "fulfilled",
     });
     expect(byId(closed("2026-11-23", "2026-11-22"), "phone/n2")).toBeUndefined();
+  });
+  it("reports a repayment that names no period beside the one posted by itself", () => {
+    const text = `${card()}${bought()}${phone()}`;
+    const h = ledger(`${text}${repaid('2026-10-27 * "Phone"')}`, { now: "2026-10-31" });
+    expect(codes(h)).toEqual(["schedule.possible-duplicate"]);
+    expect(diagnostics(h, "schedule.possible-duplicate")[0]).toMatchObject({
+      severity: "warning",
+      span: h.transactions.find((t) => t.effective.localDate === "2026-10-27")?.span,
+    });
+    expect(diagnostics(h, "schedule.possible-duplicate")[0]?.message).toContain("phone/n1");
+    expect(balanceOf(h, "Liabilities:Installments", "2026-10-31")).toBe("-30000");
+    expect(codes(ledger(`${text}${repaid('2026-10-27 * "Phone"')}`))).toEqual([]);
+  });
+  it("does not report a repayment tagged with the plan the period belongs to", () => {
+    const again = (header: string, tag = "") =>
+      codes(
+        ledger(
+          `${card()}${bought()}${phone()}${header}
+    Liabilities:Installments   3000 NTD  ${tag}
+    Liabilities:CreditCard    -3000 NTD\n`,
+          { now: "2026-10-31" },
+        ),
+      ).filter((c) => c === "schedule.possible-duplicate");
+    expect(again('2026-10-27 * "Early" #installment:phone')).toEqual([]);
+    expect(again('2026-10-27 * "Early"', "#installment:phone")).toEqual([]);
+    expect(again('2026-10-27 * "Early" #phone')).toHaveLength(1);
   });
   it("uses accounts only the template names", () => {
     const text = loan([], LOAN_TERMS, [

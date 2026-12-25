@@ -6,7 +6,6 @@ import {
   check,
   Hueke,
   markStatus,
-  parse,
   periodRange,
   periods,
   plannedTransactions,
@@ -22,9 +21,19 @@ import type {
   PlannedTransaction,
   TextPatch,
   Transaction,
-  TransactionData,
 } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, SHARED } from "./ledger.js";
+import {
+  balanceOf,
+  brief,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  lines,
+  modules,
+  raw,
+  SHARED,
+} from "./ledger.js";
 
 const TEMPLATE = ["Expenses:Housing   15000 NTD", "Bank:Checking     -15000 NTD"];
 const MONTHLY = ["from 2026-09-05", "every 1 month"];
@@ -62,10 +71,6 @@ const EXAMPLE = `${rent()}${PAID}`;
 const RANGE = "2026-11..2027-01";
 const AT = "2026-11-20";
 
-/** A period as "n label date realization", with "overdue" when it is. */
-const brief = (p: Period): string =>
-  `${String(p.n)} ${p.label} ${p.date} ${p.realization}${p.overdue === true ? " overdue" : ""}`;
-
 const listed = (h: Ledger, at = AT, range?: string, cycle = "rent"): string[] =>
   periods(h, { cycle, at, ...(range !== undefined && { range }) }).map(brief);
 
@@ -78,10 +83,6 @@ const planned = (h: Ledger, range = RANGE, at = AT, schedules?: readonly string[
     ({ period, transaction: t }) =>
       `${t.id} ${t.effective.localDate}${period.overdue === true ? " overdue" : ""}`,
   );
-
-/** The postings of a transaction as "account value commodity". */
-const lines = (t: Transaction | undefined): string[] =>
-  (t?.postings ?? []).map((x) => `${x.account} ${x.amount.value} ${x.amount.commodity}`);
 
 const amounts = (p: PlannedTransaction | undefined): string[] => lines(p?.transaction);
 
@@ -197,6 +198,49 @@ describe("the example with now", () => {
     );
     expect(periodOf(waiting, "2026-11")).toMatchObject({ realization: "planned", overdue: true });
     expect(planned(waiting)).toEqual(planned(ledger(EXAMPLE)));
+  });
+});
+
+describe("the examples of other amounts and of a possible duplicate", () => {
+  const BOTH = [
+    "override 2027-01.. posting Expenses:Housing 16000 NTD",
+    "override 2027-01.. posting Bank:Checking -16000 NTD",
+  ];
+  const housing = (h: Ledger): string[] =>
+    plannedTransactions(h, { range: "2026-11..2027-03", at: AT }).map(
+      (p) => `${p.transaction.id} ${amounts(p).join(", ")}`,
+    );
+  const each = (to: number, bank = -to) => [
+    "rent/2026-11 Expenses:Housing 15000 NTD, Bank:Checking -15000 NTD",
+    ...["01", "02", "03"].map(
+      (m) => `rent/2027-${m} Expenses:Housing ${String(to)} NTD, Bank:Checking ${String(bank)} NTD`,
+    ),
+  ];
+  it("a rent increase changes that period and every later one", () => {
+    const h = ledger(`${rent(BOTH)}${PAID}`);
+    expect(codes(h)).toEqual([]);
+    expect(housing(h)).toEqual(each(16000));
+  });
+  it("one line of the two leaves the template unbalanced, reported once on the declaration", () => {
+    const h = ledger(`${rent(BOTH.slice(0, 1))}${PAID}`, { now: "2027-03-31" });
+    expect(codes(h)).toEqual(["txn.unbalanced"]);
+    expect(diagnostics(h, "txn.unbalanced")[0]?.span).toEqual(h.schedules[0]?.span);
+    expect(housing(ledger(`${rent(BOTH.slice(0, 1))}${PAID}`))).toEqual(each(16000, -15000));
+  });
+  it("an account no template line is on changes nothing", () => {
+    const h = ledger(`${rent(["override 2027-01.. posting Assets:Cash 16000 NTD"])}${PAID}`);
+    expect(codes(h)).toEqual(["template.unknown-account"]);
+    expect(housing(h)).toEqual(each(15000));
+  });
+  it("a payment of the same amounts that names no period counts besides it", () => {
+    const text = `${EXAMPLE}
+2026-11-03 "Rent"
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+`;
+    const h = ledger(text, { now: AT });
+    expect(codes(h)).toEqual(["schedule.possible-duplicate"]);
+    expect(balanceOf(h, "Expenses:Housing", AT)).toBe("60800");
   });
 });
 
@@ -550,6 +594,249 @@ describe("the cycle of a schedule", () => {
   });
 });
 
+describe("other amounts for some periods", () => {
+  const FILLED = ["Expenses:Housing  15000 NTD", "Bank:Checking"];
+  const to = (selector: string, amount: string, account = "Expenses:Housing") =>
+    `override ${selector} posting ${account} ${amount}`;
+  const with_ = (extra: readonly string[], template: readonly string[] = FILLED) =>
+    schedule([...MONTHLY, ...extra], template);
+  /** The amount of the first line in each period of the range. */
+  const firsts = (h: Ledger, range = "2026-09..2027-02"): string[] =>
+    plannedTransactions(h, { range, at: "2026-09-01" }).map(
+      (p) => p.transaction.postings[0]?.amount.value ?? "",
+    );
+  /** The changes as "first-last amounts". */
+  const changes = (h: Ledger): string[] =>
+    (h.schedules[0]?.changes ?? []).map(
+      (c) =>
+        `${String(c.first)}-${String(c.last ?? "")} ${c.postings.map((p) => p.amount.value).join(" ")}`,
+    );
+  it.each([
+    ["one label", "2026-11", ["15000", "15000", "16000", "15000", "15000", "15000"], "3-3"],
+    ["one number", "n3", ["15000", "15000", "16000", "15000", "15000", "15000"], "3-3"],
+    [
+      "a range of labels",
+      "2026-10..2026-12",
+      ["15000", "16000", "16000", "16000", "15000", "15000"],
+      "2-4",
+    ],
+    ["a range of numbers", "n2..n4", ["15000", "16000", "16000", "16000", "15000", "15000"], "2-4"],
+    ["a label on", "2027-01..", ["15000", "15000", "15000", "15000", "16000", "16000"], "5-"],
+    ["a number on", "n5..", ["15000", "15000", "15000", "15000", "16000", "16000"], "5-"],
+  ])("selects %s", (_, selector, expected, range) => {
+    const h = ledger(with_([to(selector, "16000 NTD")]));
+    expect(codes(h)).toEqual([]);
+    expect(firsts(h)).toEqual(expected);
+    expect(changes(h)).toEqual([`${range} 16000 -16000`]);
+    expect(h.schedules[0]?.postings.map((p) => p.amount.value)).toEqual(["15000", "-15000"]);
+  });
+  it("goes on to the end of a cycle that has one, and beyond every range without one", () => {
+    const ends = ledger(with_(["count 6", to("n5..", "16000 NTD")]));
+    expect(codes(ends)).toEqual([]);
+    expect(firsts(ends, "2026-09..2027-12")).toEqual([
+      ...Array<string>(4).fill("15000"),
+      ...Array<string>(2).fill("16000"),
+    ]);
+    expect(firsts(ledger(with_([to("n5..", "16000 NTD")])), "2040-01")).toEqual(["16000"]);
+  });
+  it("takes the later line where two name one account for a period", () => {
+    const wide = to("2026-10..", "16000 NTD");
+    const narrow = to("2026-12", "17000 NTD");
+    const later = ledger(with_([wide, narrow]));
+    expect(codes(later)).toEqual([]);
+    expect(changes(later)).toEqual(["2-3 16000 -16000", "4-4 17000 -17000", "5- 16000 -16000"]);
+    expect(firsts(later)).toEqual(["15000", "16000", "16000", "17000", "16000", "16000"]);
+    const earlier = ledger(with_([narrow, wide]));
+    expect(codes(earlier)).toEqual([]);
+    expect(firsts(earlier)).toEqual(["15000", ...Array<string>(5).fill("16000")]);
+  });
+  it("puts lines on several accounts together, period by period", () => {
+    const parts = ["Expenses:Housing  14000 NTD", "Expenses:Water  1000 NTD", "Bank:Checking"];
+    const h = ledger(
+      with_([to("n4..", "1200 NTD", "Expenses:Water"), to("n2..n5", "14500 NTD")], parts),
+    );
+    expect(codes(h)).toEqual([]);
+    expect(changes(h)).toEqual([
+      "2-3 14500 1000 -15500",
+      "4-5 14500 1200 -15700",
+      "6- 14000 1200 -15200",
+    ]);
+  });
+  it("keeps the rest of the line, with its tags resolved, in the whole template", () => {
+    const text = `${with_(
+      [to("n2..", "16000 NTD")],
+      ["Expenses:Housing  15000 NTD  @agent #home", "    ;; room: 3F", "Bank:Checking"],
+    )}\n2026-08-01 %home "Moving"\n`;
+    const h = ledger(text);
+    expect(codes(h)).toEqual([]);
+    const [s] = h.schedules;
+    expect(s?.changes).toHaveLength(1);
+    expect(s?.changes?.[0]).not.toHaveProperty("last");
+    const [line] = s?.changes?.[0]?.postings ?? [];
+    expect(line).toMatchObject({
+      account: "Expenses:Housing",
+      amount: { value: "16000", commodity: "NTD" },
+      refs: [{ role: "person", entity: "agent" }],
+      tags: [{ scope: "tag", ref: { name: "home" }, target: "home" }],
+      meta: { room: "3F" },
+    });
+    expect(line?.tags).toEqual(s?.postings[0]?.tags);
+    for (const key of ["id", "transaction", "effective", "status", "origin"])
+      expect(line).not.toHaveProperty(key);
+  });
+  /** The line a diagnostic stands on, trimmed. */
+  const lineOf = (h: Ledger, d: Diagnostic | undefined): string | undefined =>
+    h.data.get("main.hueke")?.text.slice(d?.span?.start).split("\n")[0]?.trim();
+  it("reports what is wrong only with the changed amounts", () => {
+    const text = (extra: readonly string[]) =>
+      with_(extra, [
+        "Expenses:Housing   15000 NTD",
+        "    - Rent  = 15000 NTD",
+        "Bank:Checking     -15000 NTD",
+      ]);
+    expect(codes(ledger(text([])))).toEqual([]);
+    const h = ledger(text([to("n3..", "500 USD"), to("n3..", "-500 USD", "Bank:Checking")]));
+    expect(codes(h)).toEqual(["breakdown.commodity-mismatch"]);
+    expect(changes(h)).toEqual(["3- 500 -500"]);
+  });
+  it("reports what is wrong whatever the amounts once, not again for each change", () => {
+    const h = ledger(
+      with_(
+        [to("n2", "16000 NTD"), to("n4", "17000 NTD"), to("n6..", "18000 NTD")],
+        ["Expenses:Housing  15000 NTD", "    - Rent  = 500 USD", "Bank:Checking"],
+      ),
+    );
+    expect(h.schedules[0]?.changes).toHaveLength(3);
+    expect(codes(h)).toEqual(["breakdown.commodity-mismatch"]);
+  });
+  it.each([
+    [false, "name.inferred-commodity"],
+    [true, "strict.undeclared"],
+  ])("reports a commodity only it names on its own line (strict: %s)", (strict, code) => {
+    const line = to("n2..", "500 PTS");
+    const h = ledger(with_([line]), { strict });
+    const found = diagnostics(h, code).filter((d) => d.message.includes("PTS"));
+    expect(found.map((d) => lineOf(h, d))).toEqual([line]);
+    const [s] = h.schedules;
+    expect(s?.changes?.[0]?.postings[0]?.amount).toEqual({ value: "500", commodity: "PTS" });
+    // The postings of the change are still the template's lines.
+    expect(s?.postings[0]?.span).toBeDefined();
+    expect(s?.changes?.[0]?.postings.map((p) => p.span)).toEqual(s?.postings.map((p) => p.span));
+  });
+  it("leaves changes out when there are none", () => {
+    for (const extra of [[], ["override n2 date 2026-10-08"], [to("n2", "5 NTD", "Assets:Cash")]])
+      expect(ledger(with_(extra)).schedules[0]).not.toHaveProperty("changes");
+  });
+  it("reads an expression and an alias", () => {
+    const h = ledger(
+      `commodity NTD\n    precision 0\n    alias NT$ prefix\n\n${with_([
+        to("n2", "(15000 + 500) NTD"),
+        to("n3", "NT$ 16,000"),
+      ])}`,
+    );
+    expect(codes(h)).toEqual([]);
+    expect(changes(h)).toEqual(["2-2 15500 -15500", "3-3 16000 -16000"]);
+  });
+  it("goes for the periods posted by themselves", () => {
+    const h = ledger(with_([to("2026-10..", "16000 NTD")]), { now: AT });
+    expect(codes(h)).toEqual([]);
+    expect(h.transactions.map((t) => `${t.id} ${lines(t).join(", ")}`)).toEqual([
+      "rent/2026-09 Expenses:Housing 15000 NTD, Bank:Checking -15000 NTD",
+      "rent/2026-10 Expenses:Housing 16000 NTD, Bank:Checking -16000 NTD",
+      "rent/2026-11 Expenses:Housing 16000 NTD, Bank:Checking -16000 NTD",
+    ]);
+    expect(balanceOf(h, "Expenses:Housing", AT)).toBe("47000");
+  });
+  it("goes together with a date for the same period", () => {
+    const h = ledger(with_(["override n2 date 2026-10-08", to("n2", "16000 NTD")]));
+    expect(codes(h)).toEqual([]);
+    expect(planned(h, "2026-10", "2026-09-01")).toEqual(["rent/2026-10 2026-10-08"]);
+    expect(firsts(h, "2026-10")).toEqual(["16000"]);
+  });
+  it("reports a change that does not balance once, however many there are and are posted", () => {
+    const h = ledger(with_([to("n2", "16000 NTD"), to("n4..", "17000 NTD")], TEMPLATE), {
+      now: "2027-03-31",
+    });
+    expect(codes(h)).toEqual(["txn.unbalanced"]);
+  });
+  it.each([
+    ["no template line", ["Expenses:Housing  15000 NTD", "Bank:Checking"], "Assets:Cash"],
+    [
+      "more than one",
+      ["Expenses:Housing  14000 NTD", "Expenses:Housing  1000 NTD", "Bank:Checking"],
+      "Expenses:Housing",
+    ],
+  ])("ignores a line whose account %s is on", (_, template, account) => {
+    const line = to("n2..", "16000 NTD", account);
+    const h = ledger(with_([line, to("n3", "-9 NTD", "Bank:Checking")], template));
+    const found = diagnostics(h, "template.unknown-account");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe("error");
+    expect(h.data.get("main.hueke")?.text.slice(found[0]?.span?.start).startsWith(line)).toBe(true);
+    // The other line still counts.
+    expect(h.schedules[0]?.changes?.map((c) => [c.first, c.last])).toEqual([[3, 3]]);
+  });
+  it.each(["n13", "n13..", "2026-08..", "2026-08..2026-10", "n3..n1"])(
+    "ignores a line for %s, which a cycle of 12 lacks",
+    (selector) => {
+      const h = ledger(with_(["count 12", to(selector, "16000 NTD")]));
+      expect(codes(h)).toEqual(["cycle.unknown-period"]);
+      expect(h.schedules[0]).not.toHaveProperty("changes");
+      expect(firsts(h)).toEqual(Array<string>(6).fill("15000"));
+    },
+  );
+  it.each(["1,00 NTD", "(1/0) NTD", "16000"])("does not load with the amount %s", (amount) => {
+    const line = to("n2..", amount);
+    const h = ledger(`${with_([line])}${NEXT}`, { now: AT });
+    expect(codes(h)).toEqual(["parse.invalid-number"]);
+    const at = diagnostics(h, "parse.invalid-number")[0]?.span?.start;
+    expect(h.data.get("main.hueke")?.text.slice(at).startsWith(line)).toBe(true);
+    expect(h.schedules).toEqual([]);
+    expect(descriptions(h.transactions)).toEqual(["Lunch"]);
+  });
+  it("checks an amount's decimal places on its own line", () => {
+    const line = to("n2..", "16000.5 NTD");
+    const h = ledger(with_([line]), { now: AT });
+    const found = diagnostics(h, "posting.excess-precision");
+    expect(codes(h)).toEqual(["posting.excess-precision"]);
+    expect(h.data.get("main.hueke")?.text.slice(found[0]?.span?.start).startsWith(line)).toBe(true);
+  });
+  it("is what a transaction that writes only what differs takes", () => {
+    const parts = [
+      "Expenses:Housing  14000 NTD  #flat",
+      "Expenses:Water  1000 NTD",
+      "Bank:Checking",
+    ];
+    const text = `${schedule([...MONTHLY, to("n3..", "14500 NTD")], parts, '%rent "Rent" #fixed')}
+2026-10-05 * %rent/2026-10
+    Expenses:Water  1300 NTD
+
+2026-11-05 * %rent/2026-11
+    Expenses:Water  1300 NTD
+
+2026-12-05 * %rent/2026-12
+`;
+    const h = ledger(text);
+    expect(codes(h)).toEqual([]);
+    expect(lines(byId(h, "rent/2026-10"))).toEqual([
+      "Expenses:Housing 14000 NTD",
+      "Expenses:Water 1300 NTD",
+      "Bank:Checking -15300 NTD",
+    ]);
+    const november = byId(h, "rent/2026-11");
+    expect(lines(november)).toEqual([
+      "Expenses:Housing 14500 NTD",
+      "Expenses:Water 1300 NTD",
+      "Bank:Checking -15800 NTD",
+    ]);
+    expect(tagNames(november)).toEqual(["fixed"]);
+    expect(november?.postings.map(tagNames)).toEqual([["flat", "fixed"], ["fixed"], ["fixed"]]);
+    const december = byId(h, "rent/2026-12");
+    expect(lines(december)[0]).toBe("Expenses:Housing 14500 NTD");
+    expect(december?.postings.map(tagNames)).toEqual([["flat", "fixed"], ["fixed"], ["fixed"]]);
+  });
+});
+
 describe("a schedule that does not load", () => {
   it.each([
     ["without from", ["count 3"]],
@@ -704,6 +991,37 @@ describe("parse errors", () => {
     [
       "override with a range mixing a label and a number",
       cycle("override 2026-10..n3 date 2026-10-08"),
+    ],
+    ["override date with a range without an end", cycle("override 2026-10.. date 2026-10-08")],
+    ["override date from a number on", cycle("override n2.. date 2026-10-08")],
+    [
+      "override posting with a range and no end after it",
+      cycle("override 2026-11..2026-12.. posting Expenses:Housing 16000 NTD"),
+    ],
+    [
+      "override posting with a range of numbers and no end after it",
+      cycle("override n3..n4.. posting Expenses:Housing 16000 NTD"),
+    ],
+    [
+      "override posting with a range of nothing",
+      cycle("override .. posting Expenses:Housing 16000 NTD"),
+    ],
+    ["override posting without an account", cycle("override n2 posting 16000 NTD")],
+    ["override posting without an amount", cycle("override n2 posting Expenses:Housing")],
+    [
+      "override posting with a range without a start",
+      cycle("override ..n2 posting Expenses:Housing 16000 NTD"),
+    ],
+    [
+      "override posting under a statement",
+      "account Liabilities:Card %card\n    statement\n        from 2026-01-25\n        every 1 month\n" +
+        "        override 2026-10.. posting Liabilities:Card 5 NTD\n",
+    ],
+    [
+      "override posting on an installment plan",
+      "installment %phone\n    principal 36000 NTD\n    count 12\n    method zero-rate\n" +
+        "    from 2026-10-25\n    every 1 month\n    override n2 posting Bank:Checking -5 NTD\n" +
+        "    Liabilities:Installments  amount\n    Bank:Checking\n",
     ],
     ["skip with no selector", cycle("skip")],
     ["skip with two selectors", cycle("skip 2026-10 2026-11")],
@@ -1173,6 +1491,76 @@ describe("automatic posting", () => {
     expect(codes(h)).toEqual([]);
     expect(balanceOf(h, "Expenses:Housing", "2026-09-05")).toBe("30500");
   });
+  describe("beside a transaction that names no period", () => {
+    const CODE = "schedule.possible-duplicate";
+    const same = (header: string, value = "15000", from = "Bank:Checking"): string =>
+      `\n${header}\n    ${from}  -${value} NTD\n    Expenses:Housing  ${value} NTD\n`;
+    /** The dates of the transactions reported, each with the period its message names. */
+    const reported = (h: Ledger): string[] =>
+      diagnostics(h, CODE).map((d) => {
+        const t = h.transactions.find((x) => x.origin && x.span === d.span);
+        return `${t?.effective.localDate ?? "?"} ${/rent\/\d{4}-\d{2}/.exec(d.message)?.[0] ?? "?"}`;
+      });
+    const beside = (text: string) => ledger(`${schedule()}${text}`, { now: AT });
+    it("warns on it, and both count", () => {
+      const h = beside(same('2026-11-03 "Rent"'));
+      expect(codes(h)).toEqual([CODE]);
+      expect(diagnostics(h, CODE)[0]?.severity).toBe("warning");
+      expect(reported(h)).toEqual(["2026-11-03 rent/2026-11"]);
+      expect(balanceOf(h, "Expenses:Housing", AT)).toBe("60000");
+    });
+    it.each([
+      ["seven days before", "2026-10-29", 1],
+      ["seven days after", "2026-11-12", 1],
+      ["eight days before", "2026-10-28", 0],
+      ["eight days after", "2026-11-13", 0],
+    ])("goes by the days between them: %s", (_, day, count) => {
+      expect(reported(beside(same(`${day} * "Rent"`)))).toHaveLength(count);
+    });
+    it.each([
+      ["with its own anchor", same('2026-11-03 %rent-extra "Second payment"')],
+      ["that names the period", same("2026-11-03 * %rent/2026-11")],
+      ["that is planned", same('2026-11-03 ! "Rent"')],
+      ["that is cancelled", same('2026-11-03 # "Rent"')],
+      ["of another amount", same('2026-11-03 "Rent"', "15001")],
+      ["from another account", same('2026-11-03 "Rent"', "15000", "Assets:Cash")],
+      ["near a period not posted yet", same('2026-12-05 "Rent"')],
+    ])("says nothing of one %s", (_, text) => {
+      expect(codes(beside(text))).toEqual([]);
+    });
+    it("says nothing without now, when nothing is posted by itself", () => {
+      expect(codes(ledger(`${schedule()}${same('2026-11-03 "Rent"')}`))).toEqual([]);
+    });
+    it("matches the nearest first, and each period once", () => {
+      const h = beside(`${same('2026-11-02 "One"')}${same('2026-11-06 "Two"')}`);
+      expect(reported(h)).toEqual(["2026-11-06 rent/2026-11"]);
+    });
+    it("matches each transaction once, with the nearest period", () => {
+      const weekly = schedule(["from 2026-11-02", "every 1 week"]);
+      const h = ledger(`${weekly}${same('2026-11-08 "Rent"')}`, { now: "2026-11-10" });
+      const found = diagnostics(h, CODE);
+      expect(found).toHaveLength(1);
+      expect(found[0]?.message).toContain("rent/2026-11/2");
+    });
+    it("gives a second transaction the next period, when the nearest is taken", () => {
+      const weekly = schedule(["from 2026-11-02", "every 1 week"]);
+      const text = `${weekly}${same('2026-11-07 "Early"')}${same('2026-11-09 "On the day"')}`;
+      const messages = diagnostics(ledger(text, { now: "2026-11-10" }), CODE).map((d) => d.message);
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toMatch(/rent\/2026-11(?!\/)/);
+      expect(messages[1]).toContain("rent/2026-11/2");
+    });
+    it("goes by the amounts an override gives the period", () => {
+      const raised = schedule(
+        [...MONTHLY, "override 2026-11.. posting Expenses:Housing 16000 NTD"],
+        ["Expenses:Housing  15000 NTD", "Bank:Checking"],
+      );
+      const near = (value: string) =>
+        reported(ledger(`${raised}${same('2026-11-03 "Rent"', value)}`, { now: AT }));
+      expect(near("16000")).toEqual(["2026-11-03 rent/2026-11"]);
+      expect(near("15000")).toEqual([]);
+    });
+  });
   it("fulfils a period from its date on, and plans it before", () => {
     const h = ledger(schedule(), { now: AT });
     const at = (day: string) => [periodOf(h, "2026-11", day), planned(h, "2026-11", day)];
@@ -1612,11 +2000,6 @@ describe("writing a transaction that defines a period", () => {
   const WRITTEN = `2026-10-06 * %rent/2026-10 "October rent"
     Expenses:Housing  15,500 NTD
     Bank:Checking    -15,500 NTD`;
-  const raw = (text: string): TransactionData => {
-    const [item] = parse("new.hueke", text).items;
-    if (item?.kind !== "transaction") throw new Error("a transaction expected");
-    return item;
-  };
   it("gives its period anchor with the label, not the number", () => {
     const h = ledger(schedule());
     expect(serialize(h, raw(PLAIN))).toBe(`${WRITTEN}\n`);

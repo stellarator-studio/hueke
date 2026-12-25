@@ -40,6 +40,7 @@ import {
   type ObligationEntities,
   type RefundMeasure,
 } from "./shared.js";
+import { metadataValues, type MetadataScope } from "./metadata.js";
 
 /** The template of a schedule or an installment plan, and its transactions with their amounts. */
 export interface Template {
@@ -72,6 +73,8 @@ interface ValidationInput {
   }[];
   /** The templates of the schedules and installment plans. */
   readonly templates: readonly Template[];
+  /** The records as written, of the ledger and of each group ledger. */
+  readonly metadata: readonly MetadataScope[];
 }
 
 export function validate(input: ValidationInput): Diagnostic[] {
@@ -101,6 +104,7 @@ export function validate(input: ValidationInput): Diagnostic[] {
   hardBalances(input, out);
   obligationPostings(input, out);
   refunds(input, out);
+  for (const scope of input.metadata) metadataValues(scope, out);
   return out;
 }
 

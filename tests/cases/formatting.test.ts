@@ -423,7 +423,7 @@ rule %withhold-5 "Income tax withheld"
   it("writes splits and paid-by lines", () => {
     const text = `2026-10-13 * "Dinner"
     Expenses:Food   1200 NTD
-        split   @AMY  *2  @BOB  500   ->  Assets:Receivable:dinner-1013
+        split   @AMY  *2  @BOB  500   NTD   ->  Assets:Receivable:dinner-1013
     Expenses:Drinks  300 NTD
         split @AMY * 2 self ×3 paid-by @BOB
     Expenses:Snacks  100 NTD
@@ -438,7 +438,7 @@ rule %withhold-5 "Income tax withheld"
     const FORMATTED = [
       `2026-10-13 * "Dinner"
     Expenses:Food  1,200 NTD
-        split @AMY *2 @BOB 500 -> Assets:Receivable:dinner-1013
+        split @AMY *2 @BOB 500 NTD -> Assets:Receivable:dinner-1013
     Expenses:Drinks  300 NTD
         split @AMY *2 self *3 paid-by @BOB
     Expenses:Snacks  100 NTD
@@ -454,6 +454,40 @@ rule %withhold-5 "Income tax withheld"
     ];
     expect(canonical(text)).toEqual(FORMATTED);
     expect(canonical(FORMATTED.join("\n"))).toEqual(FORMATTED);
+  });
+  it("writes a member's amount as any amount, with its commodity", () => {
+    const text = `2026-10-13 * "Dinner"
+    Expenses:Food  12000 NTD
+        split @AMY NT$1500 @BOB (1000/3)NTD @CAROL NT$ 2,000 self 100NTD
+    Assets:Cash   -12000 NTD
+`;
+    const written = canonical(text);
+    expect(written[0]).toContain(
+      "        split @AMY 1,500 NTD @BOB (1000/3) NTD @CAROL 2,000 NTD self 100 NTD\n",
+    );
+    expect(canonical(written.join("\n"))).toEqual(written);
+  });
+  it("writes the amounts a schedule changes with single spaces and codes", () => {
+    const text = `schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    override   2027-01..   posting  Expenses:Housing   NT$16000
+    override n9 posting Expenses:Housing (8000 * 2)NTD
+    Expenses:Housing  15000 NTD
+    Bank:Checking
+`;
+    const written = canonical(text);
+    expect(written).toEqual([
+      `schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    override 2027-01.. posting Expenses:Housing 16,000 NTD
+    override n9 posting Expenses:Housing (8000 * 2) NTD
+    Expenses:Housing  15,000 NTD
+    Bank:Checking
+`,
+    ]);
+    expect(canonical(written.join("\n"))).toEqual(written);
   });
   it("writes a group ledger, which reads back the same", () => {
     const group = `module   shared   "Tokyo trip"
@@ -814,7 +848,7 @@ describe("serializing arithmetic", () => {
   });
 });
 
-describe("account, entity and Balance entity forms", () => {
+describe("account, entity, metadata key and Balance entity forms", () => {
   it("puts account properties in order: display-name, obligation, pad-account, primary", () => {
     const text = `account Assets:Receivable %receivable
     ;; owner: me
@@ -836,6 +870,24 @@ describe("account, entity and Balance entity forms", () => {
   it("writes an entity with its display name before its metadata", () => {
     const text = `entity NAT\n    ;; phone: 0912\n    display-name Nat Chen\n`;
     const FORMATTED = `entity NAT\n    display-name Nat Chen\n    ;; phone: 0912\n`;
+    expect(canonical(text)).toEqual([FORMATTED]);
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+  });
+  it("puts a metadata key's properties in order: display-name, type, choice", () => {
+    const text = `metadata   channel
+    ;; note: how it was paid
+    choice  Online banking
+    choice ATM  ; machine
+    type   choice
+    display-name Channel
+`;
+    const FORMATTED = `metadata channel
+    display-name Channel
+    type choice
+    choice Online banking
+    choice ATM  ; machine
+    ;; note: how it was paid
+`;
     expect(canonical(text)).toEqual([FORMATTED]);
     expect(canonical(FORMATTED)).toEqual([FORMATTED]);
   });

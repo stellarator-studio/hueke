@@ -45,7 +45,7 @@ Status: per code, in the last column.
 
 | Code | Severity | When | On error | Status |
 | --- | --- | --- | --- | --- |
-| `parse.syntax` | error | Anything else that cannot be parsed, including an invalid `account-root`, `precision` or `alias` | Block not loaded | `implemented` |
+| `parse.syntax` | error | Anything else that cannot be parsed, including an invalid `account-root`, `precision`, `alias` or metadata `type` | Block not loaded | `implemented` |
 | `parse.orphan-line` | error | A child line with nothing to belong to: any line before the first block, metadata in a block that accepts none, or a breakdown line before its block's first posting (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Line skipped; for a breakdown line, block not loaded | `implemented` |
 | `parse.unexpected-property` | error | A property keyword that does not belong to the record, such as `precision` on an account or an item commodity, or a posting line under a Balance or a declaration that takes none (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
 | `parse.duplicate-property` | error | A property that may not repeat written twice in one record (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
@@ -71,7 +71,8 @@ Status: per code, in the last column.
 | `name.inferred-commodity` | info | An undeclared commodity is used (normal mode) | Computed; precision inherited, else inferred | `implemented` |
 | `strict.undeclared` | error | Strict mode: an undeclared account, commodity or entity is used | Computed as in normal mode | `implemented` |
 | `strict.unknown-root` | error | Strict mode: a declared account's root is unknown | Computed; the account has no type | `implemented` |
-| `declaration.duplicate` | error | The root module declares a commodity, account, account root or entity again, in any mode | The first declaration is used; the later one is ignored | `implemented` |
+| `declaration.duplicate` | error | The root module declares a commodity, account, account root, entity or metadata key again, in any mode | The first declaration is used; the later one is ignored | `implemented` |
+| `metadata.invalid-value` | warning | A metadata value is not one the type of its key takes (see [metadata.md](metadata.md), "Metadata types") | Computed as written | `implemented` |
 | `name.unknown-role` | error | A reference has a role Core does not define (see [entities.md](entities.md), "References and roles") | Skipped: the reference is dropped | `implemented` |
 | `anchor.invalid-name` | error | An anchor after `%`, `#[scope:]` or `^`, or the one `follows` takes, breaks the rules for anchor names, found by the parser (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers") | Block not loaded | `implemented` |
 | `anchor.duplicate` | error | An anchor is defined more than once in the ledger, reported on each definition after the first (see [anchors.md](anchors.md), "Anchors") | Skipped: no definition defines the anchor; tags naming it are plain | `implemented` |
@@ -96,6 +97,7 @@ Status: per code, in the last column.
 | `account.inactive` | error | A posting's effective time is outside its account's `active` period (see [accounts.md](accounts.md), "Active periods") | Computed as written | `specified` |
 | `split.exceeds` | error | A split's member amounts add up to more than the posting (see [generators.md](generators.md), "Splits") | In a group ledger, the posting is shared by the module's ratios (see [group-ledgers.md](group-ledgers.md), "Group ledgers"); elsewhere the split is not expanded and the posting counts as written [specified] | `implemented` |
 | `split.zero-ratio` | error | The ratios of a split, a split table [specified] or a group ledger's default shares add up to zero while an amount remains to share | For a group ledger's default shares, none of its transactions converts; for a split in a group ledger, the posting is shared by the module's ratios; elsewhere the split is not expanded [specified] | `implemented` |
+| `split.amount-commodity` | error | A split's member amount is not in the posting's settlement commodity (see [generators.md](generators.md), "Splits") | As for `split.exceeds` | `implemented` |
 | `split.missing-account` | error | A split or `paid-by` has no obligation: none written, and no table gives one (see [generators.md](generators.md), "Split tables") | The split is not expanded | `specified` |
 | `split.not-obligation` | error | A split's or `paid-by`'s `->` is not an obligation, or is one of the wrong direction | The split is not expanded | `specified` |
 | `split.unknown-table` | error | `split <anchor>` names no transaction with a split table | The split is not expanded | `specified` |
@@ -109,6 +111,7 @@ Status: per code, in the last column.
 | `rule.input-amount-omitted` | error | A posting tagged `#rule:` omits its amount | Transaction not loaded | `specified` |
 | `template.unknown-slot` | error | A posting template uses a slot its kind does not have; a schedule has none (see [schedules.md](schedules.md), "Schedule templates", and [generators.md](generators.md), "Posting templates") | Block not loaded | `implemented` |
 | `template.missing-slot` | error | A template does not use a slot it must: `amount`, or on an installment plan `interest` or `fee` when it is not zero (see [installments.md](installments.md), "Installment plans") | The plan is not loaded; a rule produces nothing [specified] | `implemented` |
+| `template.unknown-account` | error | An `override … posting` on a schedule names an account that no template line, or more than one, is on (see [schedules.md](schedules.md), "Schedules") | Skipped: the override line is ignored | `implemented` |
 | `installment.unknown-cycle` | error | `follows` names no account with a billing cycle, or an anchor defined more than once (see [installments.md](installments.md), "Dates of the periods") | The plan is not loaded | `implemented` |
 | `installment.unknown-start` | error | A plan with `follows` has no `from`, and no posting on its account of the debt is tagged with it (see [installments.md](installments.md), "Dates of the periods") | The plan is not loaded | `implemented` |
 | `installment.too-few-periods` | error | The cycle ends before the plan's last period | The plan is not loaded | `implemented` |
@@ -130,6 +133,7 @@ Status: per code, in the last column.
 | `cycle.incomplete` | error | A cycle has no `from`, or a segment has no `every` (see [cycles.md](cycles.md), "Cycles") | Skipped: the record has no cycle and no periods | `implemented` |
 | `cycle.empty-segment` | warning | A segment has no period left, because a later segment replaces all of it or the cycle ends before it (see [cycles.md](cycles.md), "Segments") | Computed as written | `implemented` |
 | `cycle.unknown-period` | error | An override, a `skip`, a transaction that defines a period or a `statement` tag names a period the cycle does not have (see [cycles.md](cycles.md), "Closing transactions") | Skipped: the override line or the tag is dropped; a transaction loads and defines no period | `implemented` |
+| `schedule.possible-duplicate` | warning | A transaction that names no period has the same accounts and amounts as a period posted by itself within seven days of it (see [schedules.md](schedules.md), "Automatic posting") | Nothing changes: both count | `implemented` |
 | `cycle.override-conflict` | warning | A closing transaction and an `override close` both give one period's closing date (see [cycles.md](cycles.md), "Overrides") | Computed with the transaction's date | `implemented` |
 | `cycle.period-accounting-time` | error | A transaction that defines a period writes an accounting time (see [cycles.md](cycles.md), "Closing transactions") | Computed with the period's own accounting time, its month | `implemented` |
 | `statement.missing-anchor` | error | An account with `statement` has no anchor (see [cycles.md](cycles.md), "Billing cycles") | Skipped: the account loads without a billing cycle | `implemented` |
@@ -139,7 +143,7 @@ Status: per code, in the last column.
 | `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
 | `price.duplicate` | warning | Two price records of one pair, in either direction, at the same time; reported on the later one | The later one is used | `implemented` |
 | `module.missing` | error | The root, or a module named by `include`, was not loaded | Root: the ledger is empty. `include`: ignored | `implemented` |
-| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`, `schedule`, `installment`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
+| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`, `metadata`, `schedule`, `installment`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
 | `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, referred to twice, or is the root and referred to (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |
 | `module.missing-declaration` | error | A referenced module does not start with exactly one `module` declaration | The module is not loaded | `implemented` |
 | `include.module-file` | error | An included module has a `module` declaration | The `include` is ignored | `implemented` |
@@ -193,7 +197,8 @@ The parser reads the whole language. Syntax whose feature is not supported yet i
 | A period after an anchor: on a header's `%anchor` that is not the anchor of a billing cycle, a schedule or an installment plan (`%x/2026-11`), or on a tag other than `statement` (`#x/2026-10`) | The transaction |
 | An `entity` with `type` | The whole declaration |
 | A `schedule` with `follows`; an `installment` with `first-period` | The declaration |
-| A `rule` with `follows` or `every`; with `per <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
+| A `budget` line; a `spread` line under a transaction or a posting (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership"). The parser reports these | The block |
+| A `rule` with `follows` or `every`; with `per cycle <anchor>` as a window; with `@`, `^` or `#` on its header | The declaration |
 
 Until their features are implemented, splits, `paid-by`, split tables (`share`, `into`), per-posting rules, the account properties `active`, `allow` and `deny`, and the scope `rule` are also `syntax.unsupported`, on the record that writes them. In a group ledger, a posting's `split` and `paid-by` are read by conversion instead (see [group-ledgers.md](group-ledgers.md), "Group ledgers").
 

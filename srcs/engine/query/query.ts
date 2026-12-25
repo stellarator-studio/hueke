@@ -108,8 +108,13 @@ export class Query implements Iterable<Transaction> {
   primaryTag(anchor: string): Query {
     return this.#with({ primaryTag: anchor });
   }
-  /** Omitted: occurred only. Written: only these; without arguments, planned and cancelled. */
-  occurrence(...o: ("planned" | "cancelled")[]): Query {
+  /**
+   * Omitted: occurred only. Written: only these; without arguments, planned and cancelled.
+   * Occurred records never mix with the others: listing them together is a misuse and throws.
+   */
+  occurrence(...o: Occurrence[]): Query {
+    if (o.includes("occurred") && o.some((x) => x !== "occurred"))
+      throw new Error('"occurred" cannot be listed with "planned" or "cancelled"');
     return this.#with({ occurrence: o.length > 0 ? o : ["planned", "cancelled"] });
   }
   /** Posting level. */

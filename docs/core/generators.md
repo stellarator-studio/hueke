@@ -83,7 +83,7 @@ Status: `specified`
 A split is written under a posting (see [../dsl/records.md](../dsl/records.md), "Splits"). It keeps the ledger owner's share on the posting and turns the others' shares into receivables.
 
 - **Shares.** Shares are computed on the posting's value without its sign, and each generated posting takes the posting's sign. Members written with an amount take that amount. What remains is shared by ratio among the members written without one and the owner; a member written without amount or ratio has ratio 1, and the owner, `self`, has ratio 1 unless written. So `split @AMY @BOB` shares equally among three.
-- Member amounts are in the posting's **settlement commodity**: its price's commodity when it has a price, otherwise its own.
+- Member amounts are in the posting's **settlement commodity**: its price's commodity when it has a price, otherwise its own. A member amount in another commodity is `split.amount-commodity`.
 - **Exact values.** Shares are computed exactly and kept as fractions when need be, such as 1000/3; they are never rounded, so they add up to the posting exactly (see [values.md](values.md), "Amounts").
 - **Expansion.** The posting keeps the owner's share: its amount becomes the owner's share. For each other member, a posting with that member's share is generated on the obligation, with a reference to the member.
 - **Prices.** When the posting has a price, the receivables are in the price's commodity, and the posting keeps its own commodity with its price reduced in proportion (see "Examples").
@@ -213,12 +213,14 @@ account Liabilities:Payable
 | Split written | Result after expansion |
 | --- | --- |
 | `split @AMY @BOB -> …` | `Expenses:Food` 400 NTD; `Assets:Receivable:dinner-1013` 400 NTD `@AMY` and 400 NTD `@BOB`, tagged `system:split` |
-| `split @AMY 500 @BOB 300 -> …` | `Expenses:Food` 400 NTD; AMY 500 NTD, BOB 300 NTD |
+| `split @AMY 500 NTD @BOB 300 NTD -> …` | `Expenses:Food` 400 NTD; AMY 500 NTD, BOB 300 NTD |
 | `split @AMY *2 @BOB -> …` | `Expenses:Food` 300 NTD; AMY 600 NTD, BOB 300 NTD |
-| `split @AMY 500 @BOB -> …` | `Expenses:Food` 350 NTD; AMY 500 NTD, BOB 350 NTD |
+| `split @AMY 500 NTD @BOB -> …` | `Expenses:Food` 350 NTD; AMY 500 NTD, BOB 350 NTD |
 | `split self *2 @AMY -> …` | `Expenses:Food` 800 NTD; AMY 400 NTD |
 | `split @AMY @BOB` (no `->`) | `split.missing-account`; `Expenses:Food` 1200 NTD as written |
-| `split @AMY 1000 @BOB 300 -> …` | `split.exceeds`; nothing generated |
+| `split @AMY 1000 NTD @BOB 300 NTD -> …` | `split.exceeds`; nothing generated |
+| `split @AMY 10 USD @BOB -> …` | `split.amount-commodity`; nothing generated |
+| `split @AMY 500 @BOB -> …` | `parse.syntax`: neither an amount nor a ratio; the transaction is not loaded |
 | `split @AMY @BOB -> Assets:Cash` | `split.not-obligation` |
 | The same, with `Expenses:Food 1000 NTD` | `Expenses:Food` 1000/3 NTD; AMY and BOB 1000/3 NTD each |
 

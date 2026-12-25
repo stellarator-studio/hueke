@@ -4,6 +4,9 @@
 import type { Decimal } from "./types.js";
 import { add, decimal, div, isZero, mul, neg, rational, sub, type Rational } from "./decimal.js";
 
+/** How deep parentheses and signs may nest: reading them must not run out of stack. */
+const DEEPEST = 100;
+
 export class ExpressionError extends Error {}
 
 interface Evaluated {
@@ -29,6 +32,7 @@ export function evaluate(
   const tokens = text.match(/[()+\-*/]|[^\s()+\-*/]+/g) ?? [];
   let at = 0;
   let decimals = 0;
+  let depth = 0;
   const fail = (): never => {
     throw new ExpressionError(`"${text}" is not an expression`);
   };
@@ -52,11 +56,18 @@ export function evaluate(
     }
     return value;
   }
+  function nested(read: () => Rational): Rational {
+    if (++depth > DEEPEST)
+      throw new ExpressionError(`an expression nests at most ${String(DEEPEST)} deep`);
+    const value = read();
+    depth--;
+    return value;
+  }
   function factor(): Rational {
     const token = tokens[at++];
-    if (token === "-") return neg(factor());
+    if (token === "-") return neg(nested(factor));
     if (token === "(") {
-      const value = sum();
+      const value = nested(sum);
       if (tokens[at++] !== ")") fail();
       return value;
     }

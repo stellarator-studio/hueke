@@ -19,6 +19,18 @@ const DATA_LAYERS = {
   raw: ["model"],
   model: [],
 };
+/** The modules of Core above the data core, with those each must not import. */
+const MODULES = {
+  engine: ["finance", "io", "cli"],
+  finance: ["io", "cli"],
+  io: ["engine", "finance", "cli"],
+};
+const notFrom = (path, message) => ({ regex: `(^|/)${path}`, message });
+/** What a file of `module` must not import, besides what no file of Core may. */
+const outside = (module) => [
+  ...MODULES[module].map((m) => notFrom(`${m}/`, `srcs/${module}/ does not depend on srcs/${m}/.`)),
+  notFrom("\\.\\./index\\.js$", "Core does not import its own entry point."),
+];
 
 export default tseslint.config(
   { ignores: [".work/", "dist/", "srcs/io/parser/generated/"] },
@@ -37,6 +49,44 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": ["error", { patterns: [NO_IO, NO_TEMPORAL] }],
       "no-restricted-globals": ["error", "process", "Buffer"],
+    },
+  },
+  // Directions between modules (docs/architecture.md, "Dependency direction").
+  ...Object.keys(MODULES).map((module) => ({
+    files: [`srcs/${module}/**/*.ts`],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [NO_IO, NO_TEMPORAL, ...outside(module)] }],
+    },
+  })),
+  {
+    // Normalization comes before the ledger it builds.
+    files: ["srcs/engine/normalize/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            NO_IO,
+            NO_TEMPORAL,
+            ...outside("engine"),
+            notFrom("(hueke\\.js$|query/)", "Normalization uses neither Hueke nor queries."),
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["srcs/cli/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            NO_TEMPORAL,
+            notFrom("(data|engine|finance|io)/", "The CLI uses Core only through srcs/index.ts."),
+          ],
+        },
+      ],
     },
   },
   // Layers of the data core (docs/architecture.md, "Source layout"): a lower layer never imports

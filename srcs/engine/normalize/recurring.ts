@@ -24,8 +24,11 @@ import type {
   TimeValue,
   Transaction,
 } from "../../data/model/types.js";
-import { matches, parseTime, type TimeContext } from "../../data/time/time.js";
+import { daysBetween, matches, parseTime, type TimeContext } from "../../data/time/time.js";
+import { diagnostic } from "../../data/source/diagnostics.js";
+import type { Diagnostic } from "../../data/source/source.js";
 import { definesPeriodOf } from "./installments.js";
+import { changeAt } from "./schedules.js";
 
 /** What of a ledger the periods depend on. */
 export interface RecurringLedger {
@@ -70,7 +73,10 @@ function ofSchedule(ledger: RecurringLedger, schedule: Schedule): Recurring {
     find: (period) => findPeriod(cycle, weekStart, period),
     skipped: skippedPeriods(cycle, weekStart),
     dates: overrideDates(cycle, weekStart),
-    planned: (period) => generated(ledger, schedule, schedule.postings, period),
+    planned: (period) => {
+      const { postings } = changeAt(schedule.changes ?? [], period.n) ?? schedule;
+      return generated(ledger, schedule, postings, period);
+    },
   };
 }
 
@@ -284,4 +290,67 @@ export function automaticTransactions(
         postings: t.postings.map((p) => ({ ...p, tags: [...p.tags, system] })),
       }));
   });
+}
+
+/** How many days apart a transaction and a period with the same amounts may be the same payment. */
+const NEAR_DAYS = 7;
+
+/**
+ * Reports each written transaction that looks like a period that posted itself, and so counts
+ * besides it (docs/core/schedules.md, "Automatic posting").
+ */
+export function possibleDuplicates(
+  automatic: readonly Transaction[],
+  transactions: readonly Transaction[],
+  out: Diagnostic[],
+): void {
+  if (automatic.length === 0) return;
+  const amounts = (t: Transaction): string =>
+    t.postings
+      .map((p) => `${p.account} ${p.amount.value} ${p.amount.commodity}`)
+      .sort()
+      .join("\n");
+  const periods = new Map<string, Transaction[]>();
+  for (const t of automatic) {
+    const key = amounts(t);
+    const same = periods.get(key);
+    if (same) same.push(t);
+    else periods.set(key, [t]);
+  }
+  const pairs = transactions.flatMap((t) => {
+    if (t.occurrence !== "occurred" || !t.origin || t.origin.anchor) return [];
+    const plans = new Set(
+      [t, ...t.postings].flatMap((x) =>
+        x.tags.filter((g) => g.scope === "installment").map((g) => g.ref.name),
+      ),
+    );
+    return (periods.get(amounts(t)) ?? [])
+      .filter((p) => !plans.has(p.id.slice(0, p.id.indexOf("/"))))
+      .map((p) => ({
+        t,
+        p,
+        days: Math.abs(daysBetween(t.effective.localDate, p.effective.localDate)),
+      }))
+      .filter((x) => x.days <= NEAR_DAYS);
+  });
+  // The nearest first, each transaction and each period once.
+  const matched = new Set<Transaction>();
+  const found = new Map<Transaction, Transaction>();
+  for (const { t, p } of pairs.sort((a, b) => a.days - b.days)) {
+    if (matched.has(p) || found.has(t)) continue;
+    matched.add(p);
+    found.set(t, p);
+  }
+  for (const t of transactions) {
+    const p = found.get(t);
+    if (p)
+      out.push(
+        diagnostic(
+          "schedule.possible-duplicate",
+          `${p.id} is posted by itself with the same amounts: write %${p.id} on this transaction if it is that payment`,
+          t.source,
+          t.span,
+        ),
+      );
+  }
 }

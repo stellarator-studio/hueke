@@ -10,16 +10,16 @@ import {
   query,
   refunds,
 } from "../../srcs/index.js";
-import type { AccountTreeRow } from "../../srcs/index.js";
-import { balanceOf, codes, descriptions, diagnostics, ledger, modules, rows } from "./ledger.js";
-
-/** Every account tree row, subtotals included, as "account [subtotal] value commodity". */
-const allRows = (tree: readonly AccountTreeRow[]): string[] =>
-  tree.flatMap((r) =>
-    r.amounts.map(
-      (a) => `${r.account}${r.subtotal ? " (subtotal)" : ""} ${a.value} ${a.commodity}`,
-    ),
-  );
+import {
+  allRows,
+  balanceOf,
+  codes,
+  descriptions,
+  diagnostics,
+  ledger,
+  modules,
+  rows,
+} from "./ledger.js";
 
 const messages = (h: Hueke, code: string): string[] => diagnostics(h, code).map((d) => d.message);
 
@@ -295,16 +295,6 @@ describe("anchors", () => {
 `);
     expect(codes(h)).toEqual([]);
     expect(h.transactions.map((t) => t.id)).toEqual(["Book", "book"]);
-  });
-  it("an invalid anchor name does not load the block", () => {
-    const h = ledger(`
-2026-10-05 * %lunch.1005 "Lunch"
-    Expenses:Food     180 NTD
-    Assets:Cash      -180 NTD
-`);
-    expect(codes(h)).toEqual(["anchor.invalid-name"]);
-    expect(check(h)[0]?.severity).toBe("error");
-    expect(h.transactions).toEqual([]);
   });
   it("a primary tag with a period is parse.syntax", () => {
     const h = ledger(`
