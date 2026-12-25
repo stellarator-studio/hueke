@@ -98,6 +98,15 @@ include b.hueke
     ]);
     expect(h.modules).toEqual(["main.hueke", "a.hueke"]);
   });
+  it("reports module.missing each time a module that is not loaded is included", () => {
+    const main = "option timezone UTC\ninclude b.hueke\ninclude b.hueke\n";
+    const h = modules({ "main.hueke": main });
+    expect(check(h).map((d) => [d.code, d.span?.start])).toEqual([
+      ["module.missing", main.indexOf("include b.hueke")],
+      ["module.missing", main.lastIndexOf("include b.hueke")],
+    ]);
+    expect(h.modules).toEqual(["main.hueke"]);
+  });
   it("normalizes the paths given to load and init to NFC", () => {
     const decomposed = "cafe\u0301.hueke";
     const h = modules(

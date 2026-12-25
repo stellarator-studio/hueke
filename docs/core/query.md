@@ -64,7 +64,7 @@ Status: `implemented`
 | `breakdown` | Posting | The posting has a breakdown line with one of the names. Names match exactly, as written: `Black tea` does not match `black tea` or `Black tea `. |
 | `primaryTag` | Transaction | The transaction's primary tag. |
 | `involves` | Transaction | Each listed commodity appears in the amount of some posting. Prices and costs are not looked at. |
-| `occurrence` | Transaction | Not called: `occurred` only, including system-generated transactions such as `pad`. Called: only the listed `planned` and `cancelled`; with no arguments, both. Occurred and not-occurred records never mix in one query. |
+| `occurrence` | Transaction | Not called, or called with `occurred`: `occurred` only, including system-generated transactions such as `pad`. Called with `planned`, `cancelled` or both: only those; with no arguments, both. Occurred and not-occurred records never mix in one query. |
 
 - Different clauses combine with AND. Values within one clause combine with OR, except `involves`, which is AND.
 - Calling a time clause again adds another condition; calling any other clause again replaces it.
@@ -73,7 +73,8 @@ Status: `implemented`
 - An account, entity or commodity that the ledger does not have is not an error; it matches nothing.
 - `tags` matches tags whether anchored or plain, and never a tag skipped for a scope error (see [anchors.md](anchors.md), "Scopes").
 - `accounts` also accepts the merged income and expense root and its accounts, such as `IncomeExpenses:Food` (see [accounts.md](accounts.md), "Combined income and expense").
-- `occurrence("occurred")`, and calling `axis` after a time clause, are not settled. [draft]
+- `occurrence("occurred")` is the same as not calling `occurrence`. Listing `occurred` together with `planned` or `cancelled` throws.
+- `axis` applies to the whole query, wherever it is called: the time clauses written before it are compared on it too. When it is called more than once, the last call counts.
 
 ### Matched postings
 
@@ -108,7 +109,7 @@ Status: `specified`
 A time that is not one of the two time axes, such as the date on an invoice, is written in metadata (`;; invoice_date: 2026-10-13`). The axis `meta:<key>` lets time clauses, ordering and time keys use it.
 
 - A posting's time on `meta:<key>` is its metadata value for `key`, else its transaction's (see "Matched postings"), read as a time value of the ledger (see [../dsl/records.md](../dsl/records.md), "Time values"), with the ledger's time zone and week start.
-- A posting with no value, or with a value that is not a time, has no time on this axis: no time clause on it matches, it sorts after the postings that have one, and time keys put it in the "none" group. Metadata is free text, so this is never a diagnostic.
+- A posting with no value, or with a value that is not a time, has no time on this axis: no time clause on it matches, it sorts after the postings that have one, and time keys put it in the "none" group. The axis reports nothing: a value that is not a time is a diagnostic only when its key is declared with the type `date` (see [metadata.md](metadata.md), "Metadata types").
 - It is a posting-level axis: each posting is checked with its own value.
 - The key follows the rule for metadata keys (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers"); `meta:` with no key, or a key that breaks the rule, throws.
 
@@ -206,9 +207,10 @@ Status: `implemented`
 - `postings()` returns the matched postings, in "Ordering" order.
 - `breakdownLines()` returns the breakdown line rows of the matched postings (see "Breakdown lines").
 - `groupBy(...keys)` returns a grouped query with `sum()` and `count()`, each returning a list of groups.
+- The type `TimeKey` is the time keys of `groupBy`: `day`, `week`, `month`, `quarter` and `year`.
 - `periodLabel(ledger, date, key)` returns the label of the period a local date falls in, for one time key (see "Period labels").
-- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations, which it otherwise leaves out (see [obligations.md](obligations.md), "Hiding settled obligations").
-- `register(ledger, query?, options?)` returns the account tree rows of `register`; without a query, it covers the whole ledger. It takes the same option `all`.
+- `balance(ledger, query?, options?)` returns the account tree rows of `balance`; without a query, it covers the whole ledger. The option `all` also lists settled obligations, which it otherwise leaves out (see [obligations.md](obligations.md), "Hiding settled obligations"). It throws before initialization.
+- `register(ledger, query?, options?)` returns the account tree rows of `register`; without a query, it covers the whole ledger. It takes the same option `all`, and throws before initialization.
 - The rows of an obligation's progress come from `obligations` (see [obligations.md](obligations.md), "API"); `query` has no aggregate for them.
 
 Which axis suits which use is described in [time.md](time.md), "Time axes".
@@ -265,6 +267,8 @@ Which axis suits which use is described in [time.md](time.md), "Time axes".
 | Balance of `Bank:Checking` until 2026-11-30 | 50000 NTD: the planned purchase does not count, and the rent hits the bank on 2026-12-02 |
 | Balance of `Bank:Checking` until 2026-12-02 | 35000 NTD |
 | `balance(ledger, query(ledger).accounts("Bank:Checking").until("2026-11-30").occurrence("planned"))` | `Bank:Checking` −1000 NTD |
+| The same query with `.occurrence("occurred")` instead | `Bank:Checking` 50000 NTD, as without `occurrence` |
+| The same query with `.occurrence("occurred", "planned")` instead | Throws |
 
 ```hueke
 2026-10-12T12:30 * "Lunch"

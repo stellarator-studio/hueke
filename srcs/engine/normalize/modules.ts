@@ -12,7 +12,7 @@ import { includedPath, sourceLine, sourcePath } from "../../data/raw/include.js"
 import type { Diagnostic, SourcePath } from "../../data/source/source.js";
 import { DECLARATIONS } from "./declarations.js";
 import type { SourcedItem } from "./shared.js";
-import { billingAnchors, isSupported, supported } from "./unsupported.js";
+import { billingAnchors, isSupported, scheduleAnchors, supported } from "./unsupported.js";
 
 /** A group ledger that a shared account refers to. */
 export interface Referenced {
@@ -41,6 +41,8 @@ export interface Modules {
   readonly standalone?: DeclarationData;
   /** The anchors of the billing cycles the root declares; a period may follow them. */
   readonly billing: ReadonlySet<string>;
+  /** The anchors of the schedules and installment plans the root declares; a period may follow them too. */
+  readonly schedules: ReadonlySet<string>;
 }
 
 /** The ledger rooted at `root`; the root must be loaded. */
@@ -53,14 +55,17 @@ export function collectModules(
   if (!rootModule) throw new Error(`${root} is not loaded`);
   const [first] = rootModule.items;
   const standalone = first?.kind === "module" ? first : undefined;
-  // Only the root's declarations take effect, so only its billing cycles take periods.
+  // Only the root's declarations take effect, so only its cycles take periods.
   const billing = standalone ? new Set<string>() : billingAnchors(rootModule.items);
+  const schedules = standalone ? new Set<string>() : scheduleAnchors(rootModule.items);
+  const cycles = new Set([...billing, ...schedules]);
   const result: Modules = {
     ledger: [],
     items: [],
     parsed: [],
     groups: [],
     billing,
+    schedules,
     ...(standalone && { standalone }),
   };
 
@@ -96,13 +101,24 @@ export function collectModules(
     const own = path === root && standalone !== undefined;
     const records = own
       ? groupLedgerItems(module, path, out)
-      : supported(module.items, path, out, false, billing);
+      : supported(module.items, path, out, false, cycles);
     for (const { item, dropped } of records) {
       if (item.kind === "module") {
         out.push(
           diagnostic(
             "module.forbidden-record",
             "a module declaration is ignored unless it is the first record of the root",
+            path,
+            item.span,
+          ),
+        );
+        continue;
+      }
+      if ((item.kind === "schedule" || item.kind === "installment") && path !== root) {
+        out.push(
+          diagnostic(
+            "module.ignored-declaration",
+            `${item.kind} ${item.anchor?.name ?? ""} is ignored: only the root module's declarations take effect`,
             path,
             item.span,
           ),

@@ -40,6 +40,7 @@ import {
 } from "../../data/values/decimal.js";
 import {
   NumberError,
+  parseAmount,
   parseNumber,
   type NumberFormat,
   type ParsedNumber,
@@ -671,19 +672,31 @@ function splitShare(
   report: Report,
 ): Rational | undefined {
   // Member amounts are in the settlement commodity: the price's when there is one.
-  const total = abs(rational((p.price ?? p.amount).value));
+  const settlement = p.price ?? p.amount;
+  const total = abs(rational(settlement.value));
   let amounts = ZERO;
   let ratios = ZERO;
   let ownAmount: Rational | undefined;
   let ownRatio = ZERO;
   try {
     for (const m of line.members) {
-      // A member's amount may be an expression; a ratio may not.
-      const read = m.times ? ratioOf : parseNumber;
+      const { settings, aliases } = g.declared;
+      const amount =
+        m.weight === undefined || m.times ? undefined : parseAmount(m.weight, settings, aliases);
+      if (amount && amount.commodity !== settlement.commodity) {
+        report(
+          "split.amount-commodity",
+          `${t.id}: @${m.who} ${m.weight ?? ""} is not in ${settlement.commodity}, which ${p.account} is settled in`,
+          line.span,
+        );
+        return undefined;
+      }
+      // An amount may be an expression; a ratio may not.
       const weight =
-        m.weight === undefined ? undefined : rational(read(m.weight, g.declared.settings).value);
-      const isAmount = weight !== undefined && !m.times;
-      if (isAmount) {
+        amount || m.weight === undefined
+          ? amount && rational(amount.value)
+          : rational(ratioOf(m.weight, settings).value);
+      if (amount && weight) {
         amounts = add(amounts, weight);
         if (m.who === g.self) ownAmount = weight;
       } else {

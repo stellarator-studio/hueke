@@ -297,6 +297,18 @@ describe("unbalanced", () => {
     // The transaction still loads and its postings count.
     expect(balanceOf(h, "Assets:Cash", "2026-10-12")).toBe("-150");
   });
+  it.each([
+    ["planned", "!"],
+    ["cancelled", "#"],
+  ])("a %s transaction", (occurrence, mark) => {
+    const h = ledger(`
+2026-10-12 ${mark} "Lunch"
+    Expenses:Food     180 NTD
+    Assets:Cash      -150 NTD
+`);
+    expect(codes(h)).toEqual(["txn.unbalanced"]);
+    expect(h.transactions.map((t) => t.occurrence)).toEqual([occurrence]);
+  });
   it("two commodities without a price", () => {
     const h = ledger(`
 2026-10-12 * "Bought JPY (rate left out)"
@@ -1326,6 +1338,23 @@ describe("writing records: replacing", () => {
     expect(brunch?.postings[0]?.meta).toEqual({ place: "corner shop", note: "shared" });
     expect(brunch?.postings[0]?.breakdown.map((b) => b.name)).toEqual(["Bubble tea", "Toast"]);
     expect(txn(again, "~2")?.description).toBe("Taxi");
+  });
+  it("leaves the comments before the next record where they are", () => {
+    const text = `${TWO}
+; next week
+
+2026-10-20 "Tea"
+    Expenses:Food  60 NTD
+    Assets:Cash
+`;
+    const h = one(text);
+    const origin = txn(h, "~2")?.origin;
+    if (!origin) throw new Error("an origin expected");
+    const write = (transaction: TransactionData) =>
+      reload(h, [replaceTransaction(h, { id: "~2", transaction })]).data.get("main.hueke")?.text;
+    expect(write({ ...origin, description: "Cab" })).toContain("\n\n; next week\n\n2026-10-20");
+    const postings = origin.postings.map((p) => ({ ...p, lines: [] }));
+    expect(write({ ...origin, postings })).not.toContain("next week");
   });
   it("does not check what loading checks", () => {
     const h = one(TWO);

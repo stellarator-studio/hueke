@@ -19,7 +19,7 @@ type Line = [role: string, date: string, kind: string, id: string, description: 
 
 export const groupCommand: Command = {
   usage:
-    "group <#scope:anchor | ^anchor | ^shared:name> --file <path> [--strict] [--format table|csv]",
+    "group <#scope:anchor | ^anchor | ^shared:name> --file <path> [--strict] [--now <time>] [--format table|csv]",
   options: [],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const [written, ...extra] = args;
@@ -69,7 +69,7 @@ function refOf(text: string): AnchorRef {
   return { name: scope === "tag" ? name : text };
 }
 
-/** The record that defines the anchor: occurred first, then planned or cancelled, then accounts. */
+/** The record that defines the anchor: occurred first, then planned or cancelled, then accounts and schedules. */
 function anchorRecord(
   hueke: Hueke,
   anchor: string,
@@ -86,5 +86,9 @@ function anchorRecord(
       return ["anchor", time(t.effective), "transaction", anchor, t.description ?? ""];
   }
   const account = hueke.accounts.find((a) => a.anchor === anchor);
-  return account && ["anchor", "", "account", account.id, ""];
+  if (account) return ["anchor", "", "account", account.id, ""];
+  const schedule = hueke.schedules.find((s) => s.id === anchor);
+  if (schedule) return ["anchor", "", "schedule", schedule.id, schedule.description ?? ""];
+  const plan = hueke.installments.find((p) => p.id === anchor);
+  return plan && ["anchor", "", "installment", plan.id, plan.description ?? ""];
 }

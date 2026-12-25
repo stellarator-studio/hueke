@@ -124,7 +124,7 @@ With the ledger setting `income-expense on` (see [settings.md](settings.md)), in
 
 - Accounts stay where they are written, under their own roots, with their own types `income` and `expense`. There is no combined account type, and no rule that depends on type changes.
 - Every root of type `income` or `expense` is shown under one **merged root**, named `IncomeExpenses` unless the setting gives another name. The name after the root stays: `Income:Food` and `Expenses:Food` are both shown as `IncomeExpenses:Food`, and `Income:Salary`, with no expense counterpart, as `IncomeExpenses:Salary`.
-- The merge applies only to the account tree of `balance` and `register` (see [query.md](query.md), "Account tree") and to account filters: `accounts("IncomeExpenses:Food")` matches the postings of `Income:Food` and `Expenses:Food`. The original names still work in filters, and the rows still show the merged names: `accounts("Expenses:Food")` gives the row `IncomeExpenses:Food`.
+- The merge applies only to the account tree of `balance` and `register` (see [query.md](query.md), "Account tree") and to account filters, the account given to `reconcile` included: `accounts("IncomeExpenses:Food")` matches the postings of `Income:Food` and `Expenses:Food`. The original names still work in filters, and the rows still show the merged names: `accounts("Expenses:Food")` gives the row `IncomeExpenses:Food`.
 - The merged root's name must not equal an account root, built-in or declared, nor the first segment of any account the ledger declares or uses, such as `Flow` in an undeclared `Flow:Food` or in an account `Flow`. Such a name is `option.invalid-root`, and the setting takes no effect.
 
 ### Untyped accounts

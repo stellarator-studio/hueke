@@ -9,6 +9,7 @@ Every time written in a ledger is a **time value**: a point or an interval at so
 | Time values | `implemented` |
 | Daylight saving time | `implemented` |
 | Default time zone | `implemented` |
+| Today | `implemented` |
 | Weeks | `implemented` |
 | Time axes | `implemented` |
 | Comparing times | `implemented` |
@@ -77,6 +78,14 @@ Status: `implemented`
 
 - See [settings.md](settings.md), "Errors in settings", for errors in the setting itself.
 - The `timezone` option given when creating the ledger is not checked. When it is not a known zone and the ledger sets none, every time without its own zone is `parse.invalid-time`.
+
+### Today
+
+Status: `implemented`
+
+- Core never reads a clock. `now`, given when creating the ledger, says what time it is: an instant in ISO 8601 with its offset from UTC, `2026-11-05T09:00:00+08:00` or `2026-11-05T01:00:00Z`; seconds may be left out or have decimals; or a day, `2026-11-05`, which is that day in any time zone. Anything else throws.
+- `today` on the ledger is the local date of `now` in the ledger's time zone, not the device's, so that the same moment is the same day on every device. It is absent when `now` is not given.
+- Only schedules and installment plans depend on it: which periods are posted, and which are overdue (see [schedules.md](schedules.md), "Automatic posting" and "Fulfilling a period"). No query takes it as its time.
 
 ### Weeks
 
@@ -155,12 +164,14 @@ Status: `implemented`
 - Wherever the API takes a time, it accepts a time value or its text.
 - Text is read with the ledger's default time zone and week start, and checked by exactly the rules for ledger text: `2026-13`, `2026-02-30` and `T25:00` are rejected, never adjusted.
 - Text that cannot be read is a misuse of the API: the call throws an error whose message names the diagnostic code the same text would get in a ledger (`parse.invalid-time`, `time.nonexistent-local-time`, `time.ambiguous-local-time`, `time.nonexistent-week`, `time.offset-mismatch`).
-- A query time (`within`, `overlaps`, `covers`, `until`, `reconcile`'s and `obligations`' `at`, `periods`' and `periodRange`'s `at` and `periods`' `range`, and `holdings`' `at` and `trades`' `range` [specified]) is a day, a week, a month, a quarter or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
+- A query time (`within`, `overlaps`, `covers`, `until`, `reconcile`'s and `obligations`' `at`, `periods`' and `periodRange`'s `at` and `periods`' `range`, and `holdings`' `at` and `trades`' `range`) is a day, a week, a month, a quarter or a year, or an interval of those. A query time with a time of day is a misuse of the API: the call throws an error whose message names `query.time-of-day`. This code belongs to the API alone: a time of day is valid in a ledger, so `check` never reports it. Records keep their own times of day.
+- The date given to `periodLabel` is narrower than a query time: a day alone, in text (see [query.md](query.md), "Period labels").
 - Text is read before its time of day is checked, so text that cannot be read throws with its ledger code even when it has a time of day: `2026-03-08T02:30[America/New_York]` given to `within` names `time.nonexistent-local-time`. A time value given instead of text is checked only for a time of day.
 
 ## API
 
 - `timeOnAxis(transaction, posting, axis)` returns the time a posting has on an axis (see "Time axes"). Queries order and filter postings by this time.
+- `compareTime(a, b)` compares two time values in the order of transactions: negative when `a` comes first, positive when `b` does, and 0 when their times do not tell them apart, which leaves the order to whether the record is generated and to source position (see [transactions.md](transactions.md), "Order of transactions").
 - `timeText(value, timezone)` writes a time value for display: as written, except that when it was read in a zone other than `timezone` and its text names no zone, each of its points is followed by its zone in brackets, as a time value is written (see [../dsl/records.md](../dsl/records.md), "Time values"). A time whose text names a zone is written as it is. Given the ledger's `settings.timezone`, it shows which times are read in another zone, such as those of a group ledger with its own `timezone` (see [group-ledgers.md](group-ledgers.md)).
 
 | `timeText` of a value written | Read in | `timezone` | Result |

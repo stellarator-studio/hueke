@@ -38,3 +38,21 @@ export function csv(columns: readonly string[], rows: readonly (readonly string[
     /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
   return [columns, ...rows].map((r) => `${r.map(quote).join(",")}\n`).join("");
 }
+
+/** An API value with at most `places` decimal places, rounded half away from zero. */
+export function roundedText(value: string, places: number): string {
+  const [whole = "", fraction] = value.split(".");
+  const [n = "", d = "1"] = value.split("/");
+  if (d === "1" && (fraction ?? "").length <= places) return value;
+  const negative = value.startsWith("-");
+  const digits = (text: string): bigint => BigInt(text.replace("-", ""));
+  // As a fraction top/bottom, without its sign.
+  const top = d === "1" ? digits(whole + (fraction ?? "")) : digits(n);
+  const bottom = d === "1" ? 10n ** BigInt((fraction ?? "").length) : digits(d);
+  const scaled = (2n * top * 10n ** BigInt(places) + bottom) / (2n * bottom);
+  if (scaled === 0n) return "0";
+  const text = scaled.toString().padStart(places + 1, "0");
+  const at = text.length - places;
+  const tail = text.slice(at).replace(/0+$/, "");
+  return `${negative ? "-" : ""}${text.slice(0, at)}${tail ? `.${tail}` : ""}`;
+}

@@ -21,7 +21,7 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 
 ## Concepts
 
-**Anchor**: a name written after `%`, such as `%t_book`. Transactions, postings and accounts may define one. A rule must define one [specified]. A transaction's, posting's or rule's anchor is its ID (see [ledger.md](ledger.md), "IDs"); an account keeps its full name as its ID and has the anchor besides. Which names are allowed is in [../dsl/lexical.md](../dsl/lexical.md), "Identifiers".
+**Anchor**: a name written after `%`, such as `%t_book`. Transactions, postings, accounts, schedules and installment plans may define one; a schedule and a plan must. A rule must define one [specified]. A transaction's, posting's or rule's anchor is its ID (see [ledger.md](ledger.md), "IDs"); an account keeps its full name as its ID and has the anchor besides. Which names are allowed is in [../dsl/lexical.md](../dsl/lexical.md), "Identifiers".
 
 **Scope of an anchor**: `%`, `^` and `#` all write `<scope>:<anchor>`. An anchor is in scope `tag` unless written otherwise; `%tag:x` is `%x`, and the short form is preferred. The only other scope an anchor may be in is `shared`, the namespace of the group ledgers (see "Scoped anchors").
 
@@ -62,12 +62,12 @@ An **anchor** names a record: it is the record's ID, and other records refer to 
 
 Status: `implemented`
 
-- Anchors share one namespace across the whole ledger: those of transactions and postings in the root module and in every included module, and those of the account declarations that take effect (see [ledger.md](ledger.md), "Declarations and strict mode"). Rules' anchors share it too [specified]. A group ledger has a namespace of its own; in the ledger that refers to it, its transactions' anchors are under `shared:<name>:`, as in `#shared:tokyo-trip:hotel` (see "Scoped anchors" and [group-ledgers.md](group-ledgers.md), "Actual payments").
-- An anchor is defined at most once. When it is defined more than once, each definition after the first in source order is `anchor.duplicate`, naming the first as `<module>:<line>`. **None** of the definitions defines the anchor: each transaction or posting takes the ID it would have without one, an account has no anchor, and tags naming it are plain. So the result does not depend on which definition comes first.
+- Anchors share one namespace across the whole ledger: those of transactions and postings in the root module and in every included module, and those of schedules, of installment plans and of the account declarations that take effect (see [ledger.md](ledger.md), "Declarations and strict mode"). Rules' anchors share it too [specified]. A group ledger has a namespace of its own; in the ledger that refers to it, its transactions' anchors are under `shared:<name>:`, as in `#shared:tokyo-trip:hotel` (see "Scoped anchors" and [group-ledgers.md](group-ledgers.md), "Actual payments").
+- An anchor is defined at most once. When it is defined more than once, each definition after the first in source order is `anchor.duplicate`, naming the first as `<module>:<line>`. **None** of the definitions defines the anchor: each transaction or posting takes the ID it would have without one, an account has no anchor, a schedule or a plan is not loaded, and tags naming it are plain. An anchor that two cycles write names the periods of neither: such a period is `cycle.unknown-period`. So the result does not depend on which definition comes first.
 - Anchors are compared by their keys, case included: `shared:tokyo-trip` and `tokyo-trip` are different anchors.
 - A transaction dropped while loading, such as one with `txn.amount-not-inferable` or with syntax reported as `syntax.unsupported`, still defines its anchors and those of its postings, so they count toward `anchor.duplicate` and serve as IDs (see [ledger.md](ledger.md), "IDs"). No record is linked, though: tags naming such an anchor are plain, and a tag whose scope needs a record, such as `#refund:<anchor>`, is `tag.wrong-target`. A block that could not be parsed defines nothing.
 - An anchor whose name breaks the rules for anchors, such as `%lunch.1005` or `#refund:lunch.1005`, is `anchor.invalid-name`, reported by the parser, and the block is not loaded (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers").
-- An anchor followed by a period, such as `%card/2026-10`, names a period of a cycle. When the anchor is that of an account with a billing cycle, the transaction is the period's closing transaction, and it defines the period anchor `card/2026-10` (see [cycles.md](cycles.md), "Closing transactions"). On any other anchor, such as `%rent/2026-11`, a period is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- An anchor followed by a period, such as `%card/2026-10`, names a period of a cycle. When the anchor is that of an account with a billing cycle, the transaction is the period's closing transaction, and it defines the period anchor `card/2026-10` (see [cycles.md](cycles.md), "Closing transactions"). When it is a schedule's or an installment plan's, the transaction says what happened to that period (see [schedules.md](schedules.md), "Fulfilling a period"). On any other anchor a period is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Resolving tags
 
@@ -75,7 +75,7 @@ Status: `implemented`
 
 - After every anchor is collected, each tag and each primary tag is resolved: when a record defines its anchor, `target` is that record's ID; otherwise the tag is plain.
 - A plain tag is not an error. Writing an anchor later anchors every tag that names it, with no diagnostic.
-- A tag whose `target` is the record it is written on is `tag.self-reference`, and the tag is skipped. A posting tagged with its own transaction's anchor, or the other way round, is not a self-reference.
+- A tag whose `target` is the record it is written on is `tag.self-reference`, and the tag is skipped. That holds for a tag on the header or template lines of a schedule or a plan that names it too. A posting tagged with its own transaction's anchor, or the other way round, is not a self-reference.
 - A `statement` tag takes a period: `#statement:card/2026-10` names a statement, and its `target` is the transaction that defines the period, when one does. Any other tag with a period, such as `#x/2026-10`, is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Scopes
@@ -91,6 +91,7 @@ Scopes are defined by Core; a ledger cannot add any.
 | `system` | Transaction, posting | Nothing | Only on generated transactions and postings, such as `system:balance` (see [transactions.md](transactions.md), "System-generated transactions") |
 | `rule` [specified] | Posting | A rule | The posting is an input of the rule (see [generators.md](generators.md), "Per-posting rules") |
 | `statement` | Transaction, posting | A period of a billing cycle, such as `card/2026-10` | See [cycles.md](cycles.md), "Paying a given statement" |
+| `installment` | Transaction, posting | An installment plan | See [installments.md](installments.md), "Progress of a plan" |
 | `shared` | Transaction | `<name>`: a group ledger, whose anchor's record, if any, is the transaction that defines `%shared:<name>`; `<name>:<anchor>`: a transaction of a group ledger | `<name>`: none; the transaction is in the group ledger's group (see [group-ledgers.md](group-ledgers.md), "Group tags"). `<name>:<anchor>`: the transaction is the actual payment for it (see [group-ledgers.md](group-ledgers.md), "Actual payments") |
 
 - A scope that Core does not define, such as `#category:camera`, is `tag.unknown-scope`.
@@ -101,7 +102,8 @@ Scopes are defined by Core; a ledger cannot add any.
 - A `system` tag written in a ledger is `tag.reserved-scope`.
 - In all these cases, and for `cycle.unknown-period` on a `statement` tag, the tag is skipped: it is not in the derived record's tags, and the record loads. The Raw record keeps it, as written (see [ledger.md](ledger.md), "Concepts"). The diagnostic is reported on the record the tag is written on: the transaction for a tag on its header, the posting for a tag on a posting line.
 - A `rule` tag on a rule's template line is `tag.wrong-level`, since generated postings never chain (see [generators.md](generators.md), "Posting templates") [specified].
-- The scopes `installment` and `fulfills` are reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
+- `#installment:<id>` says that a posting borrows or repays under an installment plan; one that names anything else is `tag.wrong-target`, and is skipped (see [installments.md](installments.md), "Progress of a plan"). It is written on a transaction or a posting.
+- The scope `fulfills` is reserved (see [diagnostics.md](diagnostics.md), "Unsupported syntax").
 
 ### Primary tags
 
@@ -146,6 +148,7 @@ A **refund** is money that actually comes back. It is a new transaction tagged `
 
 - The refund counts with its own postings and its own times, like any transaction. A transaction may be refunded more than once.
 - **Refunded amount.** When the anchor names a transaction, refunds are measured on its income and expense postings, per account and commodity, and the **original amount** is the transaction's net amount on that account in that commodity. When the anchor names a posting, they are measured on that posting alone, whatever the type of its account, and the original amount is the posting's amount, on its account in its commodity. This refunds money that was set aside rather than spent, such as a stock subscription kept in a receivable. The **refunded amount** is the net of every `occurred` refund transaction's postings on the same account and commodity, counted in the opposite direction. Other accounts, such as the bank the money comes back to, and other commodities are not measured.
+- A refund transaction that names one record in several refund tags counts once for it. One that names both a transaction and a posting of it counts for each of the two.
 - When, on some account and commodity, the refunded amount exceeds the original amount by more than the tolerance of [balance.md](balance.md), "Balance assertions", that is `refund.exceeds`. It is a warning about the anchor, so it is reported once per refunded transaction or posting, however many accounts or commodities exceed, on the refund transaction that first makes one exceed, in transaction order. The message names the anchor and, for each account and commodity that exceeds, the original amount and the refunded amount over every `occurred` refund in the ledger, not only those up to the refund it is reported on. A refund beyond the original is allowed, since a shop may add compensation; nothing is changed.
 - A fee kept by the shop is a third posting in the refund. The refunded amount is still what was taken off the original's account, so it is not counted as short.
 

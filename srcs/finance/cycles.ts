@@ -24,6 +24,7 @@ import type {
 import { matches, parseTime, timeInput } from "../data/time/time.js";
 import { cmp, decimal, rational, sub, sum, ZERO } from "../data/values/decimal.js";
 import { accountsById, balanceChecks, initialized, type Hueke } from "../engine/hueke.js";
+import { schedulePeriods } from "./schedules.js";
 import { withinHalfUnit } from "../engine/normalize/shared.js";
 import { query, type TimeInput } from "../engine/query/query.js";
 import {
@@ -33,11 +34,14 @@ import {
 } from "../engine/query/reconcile.js";
 
 export interface PeriodsOptions {
-  /** The anchor of the record the cycle belongs to, such as an account's anchor. */
+  /** The anchor of the record the cycle belongs to: an account or a schedule. */
   readonly cycle: string;
   /** The point at which periods are judged; only records up to it count. */
   readonly at: TimeInput;
-  /** Only the periods whose month overlaps it; without it, those whose range starts by `at`. */
+  /**
+   * Only the periods whose month overlaps it; without it, those whose range starts by `at`, or for a
+   * schedule those dated up to `at` and the first one after them.
+   */
   readonly range?: TimeInput;
 }
 
@@ -107,6 +111,8 @@ export function periods(ledger: Hueke, req: PeriodsOptions): Period[] {
   if (!initialized(ledger)) throw new Error("periods() before init()");
   const at = timeInput(req.at, ledger.settings);
   const range = req.range === undefined ? undefined : timeInput(req.range, ledger.settings);
+  const scheduled = schedulePeriods(ledger, req.cycle, at, range);
+  if (scheduled) return scheduled;
   const found = billingOf(ledger, req.cycle);
   if (!found) throw new Error(`periods(): ${req.cycle} names no record with a cycle`);
   const more = range

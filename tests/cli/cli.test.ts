@@ -1,5 +1,8 @@
 // docs/cli.md
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { writer } from "../../srcs/cli/io.js";
+import { roundedText } from "../../srcs/cli/output.js";
 import { run } from "../../srcs/cli/run.js";
 
 const MAIN = `option timezone Asia/Taipei
@@ -30,17 +33,21 @@ interface Result {
 
 /**
  * Runs `hueke` with the files given, under /ledger as the current directory unless given. Text is
- * split at spaces; a list of arguments is passed as it is, for an argument with spaces.
+ * split at spaces; a list of arguments is passed as it is, for an argument with spaces. `now` is
+ * what the computer's clock says.
  */
 function hueke(
   args: string | readonly string[],
   files: Record<string, string> = { "/ledger/main.hueke": MAIN },
   cwd = "/ledger",
+  now = "2026-11-01",
 ): Result {
   let stdout = "";
   let stderr = "";
   const status = run(typeof args === "string" ? args.split(" ").filter(Boolean) : [...args], {
     cwd,
+    version: () => "1.2.3",
+    now: () => now,
     readFile: (path) => {
       const text = files[path];
       if (text === undefined) throw new Error(`ENOENT: ${path}`);
@@ -386,7 +393,7 @@ commodity USD
         "2026-11-07  *  Assets:Fund   Fund Y: 1.00 [FUND:y]  Fund\n",
     );
   });
-  it("writes amounts without a format as before", () => {
+  it("writes the value and the code for a commodity without a format", () => {
     expect(hueke("balance Bank --file main.hueke", files).stdout).toBe(
       "-234,125 NTD  Bank (total)\n-234,125 NTD    Bank:Checking\n",
     );
@@ -533,6 +540,8 @@ describe("register", () => {
     const order: string[] = [];
     run(["balance", "Bank", "--file", "main.hueke"], {
       cwd: "/ledger",
+      version: () => "1.2.3",
+      now: () => "2026-11-01",
       readFile: (path) => files[path as keyof typeof files],
       stdout: () => order.push("stdout"),
       stderr: () => order.push("stderr"),
@@ -778,6 +787,442 @@ describe("periods", () => {
   });
 });
 
+const RENT = `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+account Bank:Checking %checking
+
+schedule %rent ! "Rent" @landlord
+    from 2026-09-05
+    every 1 month
+    skip 2026-12
+    override 2027-01 date 2027-01-08
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+schedule %power "Electricity"
+    from 2027-02-20
+    every 1 month
+    Expenses:Utilities   1200 NTD
+    Bank:Checking
+
+2026-09-05 * %rent/2026-09 "September rent"
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+2026-10-06 * %rent/2026-10 "October rent, with a repair"
+    Expenses:Housing   15800 NTD
+    Bank:Checking     -15800 NTD
+
+2026-10-07 * "Lock changed" ^rent
+    Expenses:Housing   300 NTD
+    Bank:Checking     -300 NTD
+`;
+
+describe("planned", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  const ASKED = "--file main.hueke --period 2026-11..2027-01 --at 2026-11-20";
+  it("prints one row per posting, with overdue shown", () => {
+    expect(hueke(`planned ${ASKED}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-05  rent/2026-11  Rent  Expenses:Housing   15,000 NTD  overdue\n" +
+        "2026-11-05  rent/2026-11  Rent  Bank:Checking     -15,000 NTD  overdue\n" +
+        "2027-01-08  rent/2027-01  Rent  Expenses:Housing   15,000 NTD\n" +
+        "2027-01-08  rent/2027-01  Rent  Bank:Checking     -15,000 NTD\n",
+      stderr: "",
+    });
+  });
+  it("writes CSV with true and false", () => {
+    expect(hueke(`planned ${ASKED} --format csv`, files)).toEqual({
+      status: 0,
+      stdout:
+        "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-05,rent/2026-11,Rent,Expenses:Housing,15000,NTD,true\n" +
+        "2026-11-05,rent/2026-11,Rent,Bank:Checking,-15000,NTD,true\n" +
+        "2027-01-08,rent/2027-01,Rent,Expenses:Housing,15000,NTD,false\n" +
+        "2027-01-08,rent/2027-01,Rent,Bank:Checking,-15000,NTD,false\n",
+      stderr: "",
+    });
+  });
+  it("prints the template's postings for a planned transaction without postings", () => {
+    const bare = { "/ledger/main.hueke": `${RENT}\n2026-11-25 ! %rent/2026-11 "To be agreed"\n` };
+    const args = "planned --file main.hueke --period 2026-11 --at 2026-11-26";
+    expect(hueke(args, bare)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-25  rent/2026-11  To be agreed  Expenses:Housing   15,000 NTD  overdue\n" +
+        "2026-11-25  rent/2026-11  To be agreed  Bank:Checking     -15,000 NTD  overdue\n",
+      stderr: "",
+    });
+    expect(hueke(`${args} --format csv`, bare).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-25,rent/2026-11,To be agreed,Expenses:Housing,15000,NTD,true\n" +
+        "2026-11-25,rent/2026-11,To be agreed,Bank:Checking,-15000,NTD,true\n",
+    );
+  });
+  it("lists every schedule without arguments, and only those named with them", () => {
+    const ids = (args: string): (string | undefined)[] => [
+      ...new Set(
+        hueke(
+          `planned ${args} --file main.hueke --period 2027-02 --at 2026-11-20 --format csv`,
+          files,
+        )
+          .stdout.trimEnd()
+          .split("\n")
+          .slice(1)
+          .map((line) => line.split(",")[1]),
+      ),
+    ];
+    expect(ids("")).toEqual(["rent/2027-02", "power/2027-02"]);
+    expect(ids("power")).toEqual(["power/2027-02"]);
+    expect(ids("power rent")).toEqual(["rent/2027-02", "power/2027-02"]);
+  });
+  it("prints nothing as a table, and a header in CSV, without rows", () => {
+    const none = "planned --file main.hueke --period 2026-12 --at 2026-11-20";
+    expect(hueke(none, files)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`${none} --format csv`, files).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n",
+    );
+  });
+  it.each([
+    ["no --period", "planned --file main.hueke --at 2026-11-20"],
+    ["no --at", "planned --file main.hueke --period 2026-11"],
+    ["an anchor no record has", `planned nothing ${ASKED}`],
+    ["an account's anchor", `planned checking ${ASKED}`],
+    ["a time the API rejects", "planned --file main.hueke --period 2026-13 --at 2026-11-20"],
+    ["a time of day", "planned --file main.hueke --period 2026-11 --at 2026-11-20T12:00"],
+    ["an option of another command", `planned ${ASKED} --overdue`],
+  ])("is a usage error with %s", (_, args) => {
+    const r = hueke(args, files);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+});
+
+describe("periods of a schedule", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  const LIST = "periods rent --file main.hueke --at 2026-11-20";
+  it("lists number, label, date, realization and overdue", () => {
+    expect(hueke(LIST, files)).toEqual({
+      status: 0,
+      stdout:
+        "1  2026-09  2026-09-05  fulfilled\n" +
+        "2  2026-10  2026-10-06  fulfilled\n" +
+        "3  2026-11  2026-11-05  planned    overdue\n" +
+        "4  2026-12  2026-12-05  skipped\n",
+      stderr: "",
+    });
+  });
+  it("writes CSV with true and false, for the periods of --period", () => {
+    expect(hueke(`${LIST} --period 2026-11..2027-01 --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue\n" +
+        "3,2026-11,2026-11-05,planned,true\n" +
+        "4,2026-12,2026-12-05,skipped,false\n" +
+        "5,2027-01,2027-01-08,planned,false\n",
+    );
+  });
+  it("keeps the overdue periods with --overdue", () => {
+    expect(hueke(`${LIST} --overdue`, files).stdout).toBe(
+      "3  2026-11  2026-11-05  planned  overdue\n",
+    );
+    expect(hueke(`${LIST} --overdue --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue\n3,2026-11,2026-11-05,planned,true\n",
+    );
+  });
+});
+
+describe("--now", () => {
+  const files = {
+    "/ledger/main.hueke": `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+schedule %rent "Rent"
+    from 2026-09-05
+    every 1 month
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+
+installment %loan "Loan"
+    principal 3000 NTD
+    count 3
+    method zero-rate
+    from 2026-10-10
+    every 1 month
+    Liabilities:Loan   amount
+    Bank:Checking
+
+2026-09-20 * "Loan paid out" #installment:loan
+    Bank:Checking        3000 NTD
+    Liabilities:Loan    -3000 NTD
+
+2026-10-31 balance Bank:Checking -28000 NTD
+`,
+  };
+  /** The balance of the rent, with the options given and what the clock says. */
+  const housing = (options: string, clock?: string): string | undefined =>
+    hueke(
+      `balance Expenses:Housing --file main.hueke --format csv ${options}`,
+      files,
+      "/ledger",
+      clock,
+    )
+      .stdout.split("\n")
+      .find((line) => line.startsWith("Expenses:Housing,"))
+      ?.split(",")[3];
+
+  it("posts the periods up to that day, for every command", () => {
+    expect(housing("--now 2026-10-04")).toBe("15000");
+    expect(housing("--now 2026-10-05")).toBe("30000");
+    // The Balance holds once both October periods are posted.
+    const check = "check --file main.hueke --now";
+    expect(hueke(`${check} 2026-10-10`, files)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`${check} 2026-10-09`, files).stdout).toContain("balance.mismatch");
+    const at = "--file main.hueke --at 2026-10-31 --now 2026-10-10";
+    expect(hueke(`periods rent ${at}`, files).stdout).toBe(
+      "1  2026-09  2026-09-05  fulfilled\n" +
+        "2  2026-10  2026-10-05  fulfilled\n" +
+        "3  2026-11  2026-11-05  planned\n",
+    );
+    expect(hueke(`installments ${at}`, files).stdout).toBe(
+      "loan  Loan  3,000  1,000  2,000 NTD  1/3\n",
+    );
+    const planned = "planned rent --file main.hueke --period 2026-10 --at 2026-10-05 --now";
+    expect(hueke(`${planned} 2026-10-05`, files).stdout).toBe("");
+    expect(hueke(`${planned} 2026-10-04`, files).stdout).toContain("rent/2026-10");
+  });
+  it("takes an instant, whose day is the one in the ledger's time zone", () => {
+    expect(housing("--now 2026-10-04T16:00:00Z")).toBe("30000");
+    expect(housing("--now 2026-10-04T15:59:59Z")).toBe("15000");
+  });
+  it("is what the computer's clock says by default, and takes its place when written", () => {
+    expect(housing("", "2026-10-04T16:00:00.000Z")).toBe("30000");
+    expect(housing("", "2026-10-04T15:59:59.999Z")).toBe("15000");
+    expect(housing("--now 2026-09-05", "2026-10-05")).toBe("15000");
+  });
+  it.each(["today", "2026-13-01", "2026-10", "2026-10-05T09:00"])(
+    "is a usage error with %s",
+    (now) => {
+      for (const command of ["check", "balance", "periods rent --at 2026-10-05"]) {
+        const r = hueke(`${command} --file main.hueke --now ${now}`, files);
+        expect(r).toMatchObject({ status: 2, stdout: "" });
+        expect(r.stderr).toMatch(/^hueke: /);
+      }
+    },
+  );
+});
+
+describe("group of a schedule", () => {
+  const files = { "/ledger/main.hueke": RENT };
+  it("lists the schedule without a date, then the members", () => {
+    expect(hueke("group ^rent --file main.hueke --format csv", files)).toEqual({
+      status: 0,
+      stdout:
+        "role,date,kind,id,description\n" +
+        "anchor,,schedule,rent,Rent\n" +
+        "member,2026-10-07,transaction,~1,Lock changed\n",
+      stderr: "",
+    });
+  });
+  it("lists the schedule alone when a tag has no members", () => {
+    expect(hueke("group #tag:rent --file main.hueke --format csv", files).stdout).toBe(
+      "role,date,kind,id,description\nanchor,,schedule,rent,Rent\n",
+    );
+  });
+});
+
+const PLANS = `option timezone Asia/Taipei
+account-root Bank asset
+commodity NTD
+    precision 0
+
+account Liabilities:CreditCard %card
+    statement
+        from 2026-01-25
+        every 1 month
+
+installment %phone "Phone"
+    principal 36000 NTD
+    count 12
+    method zero-rate
+    follows card
+    Liabilities:Installments     amount
+    Liabilities:CreditCard
+
+installment %loan ! "Loan"
+    principal 12000 NTD
+    count 12
+    method amortized
+    rate 12%
+    from 2026-11-05
+    every 1 month
+    Liabilities:Loan     amount
+    Expenses:Interest    interest
+    Bank:Checking
+
+installment %tv
+    principal 3000 NTD
+    count 3
+    method zero-rate
+    from 2026-10-10
+    every 1 month
+    skip n1..n3
+    Liabilities:Television   amount
+    Bank:Checking
+
+2026-09-01 * "Television" #installment:tv
+    Assets:Equipment          3000 NTD
+    Liabilities:Television   -3000 NTD
+
+2026-10-01 * "Television paid off" #installment:tv
+    Liabilities:Television    3000 NTD
+    Bank:Checking            -3000 NTD
+
+2026-10-12 * "Phone, 12 installments" ^phone
+    Assets:Equipment             36000 NTD
+    Liabilities:Installments    -36000 NTD  #installment:phone
+
+2026-10-20 * "Loan paid out" #installment:loan
+    Bank:Checking        12000 NTD
+    Liabilities:Loan    -12000 NTD
+
+2026-10-25 * %phone/n1 "Phone, period 1"
+    Liabilities:Installments      3000 NTD
+    Liabilities:CreditCard       -3000 NTD
+`;
+
+describe("installments", () => {
+  const files = { "/ledger/main.hueke": PLANS };
+  const ASKED = "--file main.hueke --at 2026-10-25";
+  const HEADER = "id,description,original,repaid,remaining,commodity,fulfilled,count,settled\n";
+  const PHONE = "phone,Phone,36000,3000,33000,NTD,1,12,false\n";
+  const LOAN = "loan,Loan,12000,0,12000,NTD,0,12,false\n";
+  const TV = "tv,,3000,3000,0,NTD,0,3,true\n";
+  it("prints one row per plan that is not settled", () => {
+    expect(hueke(`installments ${ASKED}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "phone  Phone  36,000  3,000  33,000 NTD  1/12\n" +
+        "loan   Loan   12,000      0  12,000 NTD  0/12\n",
+      stderr: "",
+    });
+  });
+  it("adds the settled ones with --all", () => {
+    expect(hueke(`installments ${ASKED} --all`, files).stdout).toBe(
+      "phone  Phone  36,000  3,000  33,000 NTD  1/12\n" +
+        "loan   Loan   12,000      0  12,000 NTD  0/12\n" +
+        "tv             3,000  3,000       0 NTD   0/3  settled\n",
+    );
+  });
+  it("writes CSV with true and false", () => {
+    expect(hueke(`installments ${ASKED} --format csv`, files)).toEqual({
+      status: 0,
+      stdout: HEADER + PHONE + LOAN,
+      stderr: "",
+    });
+    expect(hueke(`installments ${ASKED} --all --format csv`, files).stdout).toBe(
+      HEADER + PHONE + LOAN + TV,
+    );
+  });
+  it("lists the plans named, settled or not, in the order declared", () => {
+    expect(hueke(`installments tv ${ASKED} --format csv`, files).stdout).toBe(HEADER + TV);
+    expect(hueke(`installments tv phone ${ASKED} --format csv`, files).stdout).toBe(
+      HEADER + PHONE + TV,
+    );
+  });
+  it("prints nothing as a table, and a header in CSV, without plans", () => {
+    expect(hueke(`installments ${ASKED}`)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(hueke(`installments ${ASKED} --format csv`).stdout).toBe(HEADER);
+  });
+  it.each([
+    ["no --at", "installments --file main.hueke"],
+    ["an anchor no record has", `installments nothing ${ASKED}`],
+    ["an account's anchor", `installments card ${ASKED}`],
+    ["a period", `installments phone/n1 ${ASKED}`],
+    ["a time the API rejects", "installments --file main.hueke --at 2026-13"],
+    ["a time of day", "installments --file main.hueke --at 2026-10-25T12:00"],
+    ["an option of another command", `installments ${ASKED} --overdue`],
+  ])("is a usage error with %s", (_, args) => {
+    const r = hueke(args, files);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+});
+
+describe("periods, planned and group of an installment plan", () => {
+  const files = { "/ledger/main.hueke": PLANS };
+  it("periods adds the figures of each period", () => {
+    expect(hueke("periods loan --file main.hueke --at 2026-11-06", files)).toEqual({
+      status: 0,
+      stdout:
+        "1  2026-11  2026-11-05  planned  overdue  946  120  0  NTD\n" +
+        "2  2026-12  2026-12-05  planned           955  111  0  NTD\n",
+      stderr: "",
+    });
+  });
+  it("periods writes them in CSV, for the periods of --period", () => {
+    const args = "periods phone --file main.hueke --at 2026-10-25 --period 2026-10..2026-11";
+    expect(hueke(`${args} --format csv`, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-10,2026-10-25,fulfilled,false,3000,0,0,NTD\n" +
+        "2,2026-11,2026-11-25,planned,false,3000,0,0,NTD\n",
+    );
+  });
+  it("periods keeps the overdue ones with --overdue", () => {
+    const args = "periods loan --file main.hueke --at 2026-11-06 --overdue --format csv";
+    expect(hueke(args, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-11,2026-11-05,planned,true,946,120,0,NTD\n",
+    );
+  });
+  it("periods lists those of a settled plan", () => {
+    const args = "periods tv --file main.hueke --at 2026-10-25 --format csv";
+    expect(hueke(args, files).stdout).toBe(
+      "n,label,date,realization,overdue,amount,interest,fee,commodity\n" +
+        "1,2026-10,2026-10-10,skipped,false,1000,0,0,NTD\n" +
+        "2,2026-11,2026-11-10,skipped,false,1000,0,0,NTD\n",
+    );
+  });
+  it("planned lists the periods of plans by number", () => {
+    const asked = "--file main.hueke --period 2026-11 --at 2026-10-25";
+    expect(hueke(`planned loan ${asked}`, files)).toEqual({
+      status: 0,
+      stdout:
+        "2026-11-05  loan/n1  Loan  Liabilities:Loan      946 NTD\n" +
+        "2026-11-05  loan/n1  Loan  Expenses:Interest     120 NTD\n" +
+        "2026-11-05  loan/n1  Loan  Bank:Checking      -1,066 NTD\n",
+      stderr: "",
+    });
+    expect(hueke(`planned ${asked} --format csv`, files).stdout).toBe(
+      "date,id,description,account,amount,commodity,overdue\n" +
+        "2026-11-05,loan/n1,Loan,Liabilities:Loan,946,NTD,false\n" +
+        "2026-11-05,loan/n1,Loan,Expenses:Interest,120,NTD,false\n" +
+        "2026-11-05,loan/n1,Loan,Bank:Checking,-1066,NTD,false\n" +
+        "2026-11-25,phone/n2,Phone,Liabilities:Installments,3000,NTD,false\n" +
+        "2026-11-25,phone/n2,Phone,Liabilities:CreditCard,-3000,NTD,false\n",
+    );
+  });
+  it("group lists the plan without a date, then the members", () => {
+    expect(hueke("group ^phone --file main.hueke --format csv", files)).toEqual({
+      status: 0,
+      stdout:
+        "role,date,kind,id,description\n" +
+        "anchor,,installment,phone,Phone\n" +
+        'member,2026-10-12,transaction,~3,"Phone, 12 installments"\n',
+      stderr: "",
+    });
+    expect(hueke("group #installment:loan --file main.hueke --format csv", files).stdout).toBe(
+      "role,date,kind,id,description\n" +
+        "anchor,,installment,loan,Loan\n" +
+        "member,2026-10-20,transaction,~4,Loan paid out\n",
+    );
+  });
+});
+
 describe("reconcile with a billing cycle", () => {
   const files = { "/ledger/main.hueke": CARD };
   const OCTOBER =
@@ -915,6 +1360,7 @@ describe("usage errors", () => {
     expect(r).toMatchObject({ status: 2, stdout: "" });
     expect(r.stderr).toMatch(/^Usage: hueke <command>/);
     expect(hueke("balance --help").stdout).toMatch(/^Usage: hueke balance/);
+    expect(hueke("check --help").stdout).toContain("--now");
   });
   it.each(["--help", "-h", "check --help", "check -h"])("%s prints usage and exits 0", (args) => {
     const r = hueke(args);
@@ -1520,6 +1966,505 @@ describe("the breakdown filter", () => {
       status: 2,
       stdout: "",
       stderr: 'hueke: unknown command "breakdown"\n',
+    });
+  });
+});
+
+describe("closed output", () => {
+  /** A stream whose writes fail with `code`, and the texts it was asked to write. */
+  function failing(code: string): { stream: Writable; texts: string[] } {
+    const texts: string[] = [];
+    const stream = new Writable({
+      decodeStrings: false,
+      write(text: string, _encoding, done) {
+        texts.push(text);
+        done(Object.assign(new Error(`write ${code}`), { code }));
+      },
+    });
+    return { stream, texts };
+  }
+  const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  it("drops the rest once the reader has closed the stream", async () => {
+    const { stream, texts } = failing("EPIPE");
+    const write = writer(stream);
+    write("first");
+    await settled();
+    write("second");
+    await settled();
+    expect(texts).toEqual(["first"]);
+  });
+  it("throws any other error of the stream", () => {
+    const { stream } = failing("ENOSPC");
+    writer(stream);
+    const error = Object.assign(new Error("write ENOSPC"), { code: "ENOSPC" });
+    expect(() => stream.emit("error", error)).toThrow("write ENOSPC");
+  });
+});
+
+describe("the version", () => {
+  it("prints it and exits 0", () => {
+    expect(hueke("--version")).toEqual({ status: 0, stdout: "1.2.3\n", stderr: "" });
+  });
+  it("is a usage error with a command", () => {
+    expect(hueke("check --version --file main.hueke")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: --version does not apply to check\n",
+    });
+  });
+});
+
+describe("unknown accounts", () => {
+  const warned = (args: string, files?: Record<string, string>): string => {
+    const r = hueke(`${args} --file main.hueke`, files);
+    expect(r.status).toBe(0);
+    return r.stderr;
+  };
+  it.each([
+    "balance Bank:Cheking",
+    "query Bank:Cheking",
+    "register Bank:Cheking",
+    "reconcile Bank:Cheking --at 2026-10-25",
+    "obligations Bank:Cheking",
+  ])("%s reports the name", (args) => {
+    expect(warned(args)).toBe('hueke: no account "Bank:Cheking"\n');
+  });
+  it("reports each name once and still prints the accounts that match", () => {
+    const r = hueke("balance Nope Bank:Checking Nope Ban --file main.hueke");
+    expect(r.stdout).toBe(hueke("balance Bank:Checking --file main.hueke").stdout);
+    expect(r.stderr).toBe('hueke: no account "Nope"\nhueke: no account "Ban"\n');
+  });
+  it("takes an account above others, and a known root without accounts", () => {
+    expect(warned("balance Expenses Income")).toBe("");
+  });
+  it("reports nothing for an account that exists without matching postings", () => {
+    expect(warned("balance Expenses:Other --period 2025")).toBe("");
+  });
+  it("comes before the ledger's diagnostics", () => {
+    const files = { "/ledger/main.hueke": `${MAIN}\n2026-10-26 balance Bank:Checking 1 NTD\n` };
+    const problems = hueke("check --file main.hueke", files).stdout;
+    expect(problems).not.toBe("");
+    expect(warned("balance Nope", files)).toBe(`hueke: no account "Nope"\n${problems}`);
+  });
+  it("takes merged income and expense names, except in obligations", () => {
+    const files = { "/ledger/main.hueke": `option income-expense on\n${MAIN}` };
+    expect(warned("balance IncomeExpenses IncomeExpenses:Other Expenses:Other", files)).toBe("");
+    expect(warned("query IncomeExpenses:Nope", files)).toBe(
+      'hueke: no account "IncomeExpenses:Nope"\n',
+    );
+    expect(warned("reconcile IncomeExpenses:Other --at 2026-10-25", files)).toBe("");
+    expect(warned("obligations IncomeExpenses:Other", files)).toBe(
+      'hueke: no account "IncomeExpenses:Other"\n',
+    );
+  });
+  it("comes before the error when the command fails", () => {
+    const r = hueke("reconcile Bank:Cheking --at 2026-10-25 --overdue --file main.hueke");
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: no account "Bank:Cheking"\nhueke: .*no billing cycle/);
+  });
+});
+
+const HELD = `${MAIN}
+commodity USD
+    precision 2
+commodity AAPL
+    precision 0
+
+2026-10-01 * %buy "Buy"
+    Assets:Broker    10 AAPL @ 150 USD
+    Bank:USD       -1500 USD
+
+2026-10-10 * %sell "Sell"
+    Assets:Broker    -5 AAPL @ 180 USD
+    Bank:USD         900 USD
+
+2026-10-28 * "Rent"
+    ;; memo: October rent
+    Expenses:Housing   15000 NTD
+    Bank:Checking     -15000 NTD
+`;
+const withHeld = (extra = "") => ({ "/ledger/main.hueke": `${HELD}${extra}` });
+const onHeld = (args: string, extra = ""): Result =>
+  hueke(`${args} --file main.hueke`, withHeld(extra));
+
+const HOLDINGS_CSV =
+  "commodity,quantity,cost,average_cost,unit_price,value,unrealized,value_source,quote\n";
+const TRADES_CSV =
+  "date,transaction,posting,quantity,commodity,unit_price,total,cost,realized,average_cost,quote\n";
+
+describe("trades", () => {
+  it("lists the example in CSV", () => {
+    expect(onHeld("trades AAPL Assets:Broker --in USD --format csv")).toEqual({
+      status: 0,
+      stdout:
+        `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,150,1500,1500,,150,USD\n` +
+        "2026-10-10,sell,sell.1,-5,AAPL,180,900,750,150,150,USD\n",
+      stderr: "",
+    });
+  });
+  it("lists the example as a table under headings", () => {
+    expect(onHeld("trades AAPL Assets:Broker --in USD")).toEqual({
+      status: 0,
+      stdout: `date        transaction  posting  quantity  unit price         total          cost    realized  average cost
+2026-10-01  buy          buy.1     10 AAPL  150.00 USD  1,500.00 USD  1,500.00 USD                150.00 USD
+2026-10-10  sell         sell.1    -5 AAPL  180.00 USD    900.00 USD    750.00 USD  150.00 USD    150.00 USD
+`,
+      stderr: "",
+    });
+  });
+  it("reads every asset account without accounts", () => {
+    expect(onHeld("trades AAPL --in USD")).toEqual(onHeld("trades AAPL Assets:Broker --in USD"));
+  });
+  it("--period limits the rows, not the average cost", () => {
+    expect(onHeld("trades AAPL --in USD --period 2026-10-10 --format csv").stdout).toBe(
+      `${TRADES_CSV}2026-10-10,sell,sell.1,-5,AAPL,180,900,750,150,150,USD\n`,
+    );
+  });
+  it("prints nothing as a table, and a header in CSV, without rows", () => {
+    const args = "trades AAPL --in USD --period 2025";
+    expect(onHeld(args)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(onHeld(`${args} --format csv`).stdout).toBe(TRADES_CSV);
+  });
+  it("--convert-costs converts at the price of each posting's own day", () => {
+    const rates = "\n2026-10-01 price USD 30 NTD\n2026-10-10 price USD 32 NTD\n";
+    const args = "trades AAPL --in NTD --format csv";
+    const plain = onHeld(args, rates);
+    expect(plain.stdout).toBe(
+      `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,,,,,,NTD\n2026-10-10,sell,sell.1,-5,AAPL,,,,,,NTD\n`,
+    );
+    expect(plain.stderr).toMatch(/^warning valuation\.incomplete-cost: [^\n]*buy\.1[^\n]*\n$/);
+    expect(onHeld(`${args} --convert-costs`, rates)).toEqual({
+      status: 0,
+      stdout:
+        `${TRADES_CSV}2026-10-01,buy,buy.1,10,AAPL,4500,45000,45000,,4500,NTD\n` +
+        "2026-10-10,sell,sell.1,-5,AAPL,5760,28800,22500,6300,4500,NTD\n",
+      stderr: "",
+    });
+  });
+  it("needs a commodity and --in", () => {
+    for (const args of ["trades --in USD", "trades AAPL", "trades"]) {
+      const r = onHeld(args);
+      expect(r).toMatchObject({ status: 2, stdout: "" });
+      expect(r.stderr).toMatch(/^hueke: trades needs /);
+    }
+  });
+  it("does not take the options of holdings alone", () => {
+    for (const option of ["at 2026-10-31", "value cost", "price AAPL=1"])
+      expect(onHeld(`trades AAPL --in USD --${option}`)).toEqual({
+        status: 2,
+        stdout: "",
+        stderr: `hueke: --${option.split(" ")[0] ?? ""} does not apply to trades\n`,
+      });
+  });
+  it("is a usage error for a time the API rejects, or the quote as the commodity", () => {
+    expect(onHeld("trades AAPL --in USD --period 2026-13")).toMatchObject({
+      status: 2,
+      stderr: expect.stringMatching(/^hueke: parse\.invalid-time: /) as unknown,
+    });
+    expect(onHeld("trades USD --in USD")).toMatchObject({ status: 2, stdout: "" });
+  });
+});
+
+describe("holdings", () => {
+  const AT = "--in USD --at 2026-10-31";
+
+  it("shows quantity and cost of the example, as a table and in CSV", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT}`)).toEqual({
+      status: 0,
+      stdout: "quantity        cost  average cost\n  5 AAPL  750.00 USD    150.00 USD\n",
+      stderr: "",
+    });
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --format csv`)).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\n`,
+      stderr: "",
+    });
+  });
+  it("adds the value with --value ledger", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --value ledger`)).toEqual({
+      status: 0,
+      stdout: `quantity        cost  average cost  unit price       value  unrealized  source
+  5 AAPL  750.00 USD    150.00 USD  180.00 USD  900.00 USD  150.00 USD  ledger
+`,
+      stderr: "",
+    });
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --value ledger --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,180,900,150,ledger,USD\n`,
+    );
+  });
+  it("values at cost with --value cost", () => {
+    expect(onHeld(`holdings AAPL ${AT} --value cost --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,150,750,0,cost,USD\n`,
+    );
+  });
+  it("values at the price given with --price", () => {
+    expect(onHeld(`holdings AAPL Assets:Broker ${AT} --price AAPL=200`)).toEqual({
+      status: 0,
+      stdout: `quantity        cost  average cost  unit price         value  unrealized  source
+  5 AAPL  750.00 USD    150.00 USD  200.00 USD  1,000.00 USD  250.00 USD  override
+`,
+      stderr: "",
+    });
+  });
+  it("takes --price several times, and values the rest from the ledger", () => {
+    const more = `
+2026-10-11 * "More"
+    Assets:Broker    2 VT @ 100 USD
+    Assets:Broker    4 BND @ 70 USD
+    Bank:USD      -480 USD
+`;
+    const args = `holdings Assets:Broker ${AT} --price AAPL=200 --price VT=110.5 --format csv`;
+    expect(onHeld(args, more)).toEqual({
+      status: 0,
+      stdout:
+        `${HOLDINGS_CSV}AAPL,5,750,150,200,1000,250,override,USD\n` +
+        "BND,4,280,70,70,280,0,ledger,USD\nVT,2,200,100,110.5,221,21,override,USD\n",
+      stderr: "",
+    });
+  });
+  it.each([
+    "AAPL",
+    "AAPL=",
+    "=200",
+    "AAPL=abc",
+    "AAPL=-1",
+    "AAPL=0",
+    "AAPL=1,000",
+    "AAPL=1/3",
+    "USD=1",
+    "AAPL=200 --price AAPL=210",
+  ])("is a usage error with --price %s", (price) => {
+    const r = onHeld(`holdings AAPL ${AT} --price ${price}`);
+    expect(r).toMatchObject({ status: 2, stdout: "" });
+    expect(r.stderr).toMatch(/^hueke: /);
+  });
+  it("reads --price with a period, whatever the ledger's decimal mark", () => {
+    const files = {
+      "/ledger/main.hueke": `option decimal-mark ,\noption group-mark .\n${HELD}`,
+    };
+    const args = `holdings AAPL ${AT} --file main.hueke --format csv --price`;
+    expect(hueke(`${args} AAPL=200.5`, files).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,200.5,1002.5,252.5,override,USD\n`,
+    );
+    expect(hueke(`${args} AAPL=200,5`, files)).toMatchObject({ status: 2, stdout: "" });
+  });
+  it("does not take --price with --value, nor an unknown --value", () => {
+    for (const value of ["ledger", "cost"])
+      expect(onHeld(`holdings AAPL ${AT} --value ${value} --price AAPL=200`)).toMatchObject({
+        status: 2,
+        stdout: "",
+      });
+    expect(onHeld(`holdings AAPL ${AT} --value market`)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: 'hueke: unknown value "market"\n',
+    });
+  });
+  it("needs --in and --at", () => {
+    expect(onHeld("holdings AAPL --in USD")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: holdings needs --at\n",
+    });
+    expect(onHeld("holdings AAPL --at 2026-10-31")).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: "hueke: holdings needs --in\n",
+    });
+  });
+  it("does not take --period", () => {
+    expect(onHeld(`holdings AAPL ${AT} --period 2026-10`)).toMatchObject({
+      status: 2,
+      stderr: "hueke: --period does not apply to holdings\n",
+    });
+  });
+  it("reads the first argument as an account when its first segment starts one", () => {
+    const row = onHeld(`holdings AAPL Assets:Broker ${AT}`);
+    expect(onHeld(`holdings Assets:Broker ${AT}`)).toEqual(row);
+    expect(onHeld(`holdings Assets ${AT} --format csv`).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\n`,
+    );
+    // A root the ledger knows, though no account is under it.
+    expect(onHeld(`holdings Income ${AT}`)).toEqual({ status: 0, stdout: "", stderr: "" });
+    // The first segment of an account whose root the ledger does not know.
+    const wallet = `
+2026-10-12 * "Pocket"
+    Wallet:Coins    1 AAPL @ 190 USD
+    Bank:USD     -190 USD
+`;
+    expect(onHeld(`holdings Wallet:Coins ${AT} --format csv`, wallet).stdout).toBe(
+      `${HOLDINGS_CSV}AAPL,1,190,190,,,,,USD\n`,
+    );
+  });
+  it("lists every commodity held but the quote without arguments", () => {
+    const r = onHeld("holdings --in USD --at 2026-10-31 --format csv");
+    expect(r.stdout).toBe(`${HOLDINGS_CSV}AAPL,5,750,150,,,,,USD\nNTD,-5900,,,,,,,USD\n`);
+    expect(r.stderr).toMatch(/^warning valuation\.negative-position: NTD[^\n]*\n$/);
+  });
+  it("--convert-costs converts costs", () => {
+    const rate = "\n2026-10-01 price USD 30 NTD\n";
+    expect(
+      onHeld("holdings AAPL --in NTD --at 2026-10-31 --convert-costs --format csv", rate),
+    ).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}AAPL,5,22500,4500,,,,,NTD\n`,
+      stderr: "",
+    });
+  });
+  it("leaves the cells of absent fields empty", () => {
+    const r = onHeld("holdings AAPL --in NTD --at 2026-10-31 --value ledger");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe(
+      "quantity  cost  average cost  unit price  value  unrealized  source\n  5 AAPL\n",
+    );
+    expect(r.stderr).toMatch(
+      /^warning valuation\.incomplete-cost: [^\n]*\nwarning valuation\.missing-price: [^\n]*\n$/,
+    );
+  });
+});
+
+describe("rounding in trades and holdings", () => {
+  it("rounds amounts to two places past the precision and unit prices to four, in tables only", () => {
+    const files = {
+      "/ledger/main.hueke": `option timezone Asia/Taipei
+commodity NTD
+    precision 0
+commodity USD
+    precision 2
+commodity X
+    precision 0
+
+2026-10-01 * %a "Buy"
+    Assets:Broker   3 X @@ 100 NTD
+    Assets:Cash  -100 NTD
+
+2026-10-02 * %b "Sell at a loss"
+    Assets:Broker  -1 X @ 30 NTD
+    Assets:Cash    30 NTD
+
+2026-10-03 * %c "Buy in dollars"
+    Assets:Dollars   7 X @@ 10 USD
+    Assets:Cash    -10 USD
+`,
+    };
+    expect(hueke("trades X Assets:Broker --in NTD --file main.hueke", files)).toEqual({
+      status: 0,
+      stdout: `date        transaction  posting  quantity   unit price    total       cost   realized  average cost
+2026-10-01  a            a.1           3 X  33.3333 NTD  100 NTD    100 NTD              33.3333 NTD
+2026-10-02  b            b.1          -1 X       30 NTD   30 NTD  33.33 NTD  -3.33 NTD   33.3333 NTD
+`,
+      stderr: "",
+    });
+    expect(hueke("trades X Assets:Broker --in NTD --file main.hueke --format csv", files).stdout)
+      .toBe(`${TRADES_CSV}2026-10-01,a,a.1,3,X,100/3,100,100,,100/3,NTD
+2026-10-02,b,b.1,-1,X,30,30,33.333333333333,-3.333333333333,33.3333333333335,NTD
+`);
+    expect(
+      hueke(
+        "holdings X Assets:Dollars --in USD --at 2026-10-31 --price X=1.23456789 --file main.hueke",
+        files,
+      ).stdout,
+    ).toBe(`quantity       cost  average cost    unit price      value  unrealized  source
+     7 X  10.00 USD  1.428571 USD  1.234568 USD  8.642 USD  -1.358 USD  override
+`);
+  });
+  it.each([
+    ["1500", 2, "1500"],
+    ["-1500", 0, "-1500"],
+    ["1.25", 2, "1.25"],
+    ["1.5", 0, "2"],
+    ["-1.5", 0, "-2"],
+    ["0.125", 2, "0.13"],
+    ["-0.125", 2, "-0.13"],
+    ["0.1249", 2, "0.12"],
+    ["9.995", 2, "10"],
+    ["-99.996", 2, "-100"],
+    ["1.0999", 3, "1.1"],
+    ["0.004", 2, "0"],
+    ["-0.004", 2, "0"],
+    ["0.0051", 2, "0.01"],
+    ["1/3", 4, "0.3333"],
+    ["2/3", 4, "0.6667"],
+    ["-2/3", 2, "-0.67"],
+    ["2999/3", 0, "1000"],
+    ["-1/3000", 2, "0"],
+    ["100000000000000000000/3", 2, "33333333333333333333.33"],
+  ])("rounds %s to at most %i places as %s", (value, places, rounded) => {
+    expect(roundedText(value, places)).toBe(rounded);
+  });
+});
+
+describe("unknown names in trades and holdings", () => {
+  it("reports a commodity the ledger never uses", () => {
+    expect(onHeld("trades APPL --in USD")).toEqual({
+      status: 0,
+      stdout: "",
+      stderr: 'hueke: no commodity "APPL"\n',
+    });
+    const r = onHeld("holdings APPL --in USD --at 2026-10-31 --format csv");
+    expect(r).toEqual({
+      status: 0,
+      stdout: `${HOLDINGS_CSV}APPL,0,0,,,,,,USD\n`,
+      stderr: 'hueke: no commodity "APPL"\n',
+    });
+  });
+  it("reports accounts, each once", () => {
+    const stderr = 'hueke: no account "Assets:Brokr"\n';
+    expect(onHeld("trades AAPL Assets:Brokr Assets:Brokr --in USD")).toEqual({
+      status: 0,
+      stdout: "",
+      stderr,
+    });
+    expect(onHeld("holdings Assets:Brokr --in USD --at 2026-10-31").stderr).toBe(stderr);
+    expect(onHeld("holdings AAPL Assets:Brokr Income --in USD --at 2026-10-31").stderr).toBe(
+      stderr,
+    );
+  });
+  it("reports merged income and expense names", () => {
+    const files = { "/ledger/main.hueke": `option income-expense on\n${HELD}` };
+    const args = "IncomeExpenses:Other --in USD --file main.hueke";
+    const stderr = 'hueke: no account "IncomeExpenses:Other"\n';
+    expect(hueke(`trades AAPL ${args}`, files).stderr).toBe(stderr);
+    expect(hueke(`holdings AAPL ${args} --at 2026-10-31`, files).stderr).toBe(stderr);
+  });
+  it("come first, then the result's warnings, then the ledger's diagnostics", () => {
+    const broken = "\n2026-10-30 balance Bank:USD 1 USD\n";
+    const problems = hueke("check --file main.hueke", withHeld(broken)).stdout;
+    expect(problems).toMatch(/^main\.hueke:\d+:1: error balance\.mismatch: /);
+    const args = "AAPL Assets:Broker Assets:Brokr --in NTD";
+    const line = "warning valuation\\.incomplete-cost: [^\\n]*\\n";
+    for (const command of [`trades ${args}`, `holdings ${args} --at 2026-10-31`]) {
+      const r = onHeld(command, broken);
+      expect(r.status).toBe(0);
+      expect(r.stdout).not.toBe("");
+      expect(r.stderr).toMatch(new RegExp(`^hueke: no account "Assets:Brokr"\\n${line}main`));
+      expect(r.stderr.endsWith(problems)).toBe(true);
+    }
+  });
+  it("come before the error when the command fails", () => {
+    const r = onHeld("holdings APPL Assets:Brokr --in USD");
+    expect(r).toEqual({
+      status: 2,
+      stdout: "",
+      stderr:
+        'hueke: no commodity "APPL"\nhueke: no account "Assets:Brokr"\nhueke: holdings needs --at\n',
+    });
+  });
+});
+
+describe("options of trades and holdings written twice", () => {
+  it.each([
+    ["trades AAPL --in USD --in NTD", "in"],
+    ["trades AAPL --in USD --period 2026-10 --period 2026-11", "period"],
+    ["trades AAPL --in USD --convert-costs --convert-costs", "convert-costs"],
+    ["holdings AAPL --in USD --at 2026-10-31 --at 2026-11-30", "at"],
+    ["holdings AAPL --in USD --at 2026-10-31 --value cost --value cost", "value"],
+  ])("%s is a usage error", (args, option) => {
+    expect(onHeld(args)).toEqual({
+      status: 2,
+      stdout: "",
+      stderr: `hueke: --${option} is written twice\n`,
     });
   });
 });

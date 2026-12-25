@@ -163,7 +163,7 @@ const labelAt = (month: string, place: number): string =>
   place === 1 ? month : `${month}/${String(place)}`;
 
 /** Period `n` of a cycle, or undefined when it has none. */
-export function periodAt(cycle: Cycle, weekStart: Weekday, n: number): PeriodDate | undefined {
+function periodAt(cycle: Cycle, weekStart: Weekday, n: number): PeriodDate | undefined {
   const own = dateAt(cycle, weekStart, n);
   if (!own) return undefined;
   // Nominal dates only go forward, so the periods of one month follow each other.
@@ -211,6 +211,17 @@ export function findPeriod(
   return p && labelMonth(p.label) === label[1] ? p : undefined;
 }
 
+/** The period of an installment plan that `n<number>` or a label names, among its periods. */
+export function findPlanPeriod<T extends { readonly n: number; readonly label: string }>(
+  periods: readonly T[],
+  period: string,
+): T | undefined {
+  const number = /^n(\d+)$/.exec(period);
+  if (number) return periods[Number(number[1]) - 1];
+  const label = period.replace(/\/1$/, "");
+  return periods.find((p) => p.label === label);
+}
+
 /** The numbers of the periods a selector names, or undefined when it names one the cycle lacks. */
 export function selectedPeriods(
   cycle: Cycle,
@@ -222,6 +233,21 @@ export function selectedPeriods(
   const last = to === undefined ? first : findPeriod(cycle, weekStart, to);
   if (!first || !last || last.n < first.n) return undefined;
   return Array.from({ length: last.n - first.n + 1 }, (_, i) => first.n + i);
+}
+
+/** The numbers of the periods that the `skip` lines of a schedule's cycle name. */
+export const skippedPeriods = (cycle: Cycle, weekStart: Weekday): Set<number> =>
+  new Set(
+    (cycle.skips ?? []).flatMap((s) => selectedPeriods(cycle, weekStart, s.from, s.to) ?? []),
+  );
+
+/** The `override date` of each period that has one, by period number; the last line wins. */
+export function overrideDates(cycle: Cycle, weekStart: Weekday): Map<number, string> {
+  const dates = new Map<number, string>();
+  for (const o of cycle.overrides)
+    if (o.date !== undefined)
+      for (const n of selectedPeriods(cycle, weekStart, o.from, o.to) ?? []) dates.set(n, o.date);
+  return dates;
 }
 
 /** The due date of a statement closed on `date`. */

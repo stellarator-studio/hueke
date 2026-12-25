@@ -1,6 +1,16 @@
 // docs/core/time.md
 import { describe, expect, it } from "vitest";
-import { balance, obligations, query, reconcile, timeOnAxis, timeText } from "../../srcs/index.js";
+import {
+  balance,
+  compareTime,
+  Hueke,
+  obligations,
+  parse,
+  query,
+  reconcile,
+  timeOnAxis,
+  timeText,
+} from "../../srcs/index.js";
 import {
   balanceOf,
   codes,
@@ -109,11 +119,6 @@ describe("examples of time values", () => {
     const h = ledger(LUNCH("2026-10-12"), { timezone: "Asia/Tokyo" });
     expect(codes(h)).toEqual([]);
     expect(h.transactions[0]?.effective.start).toBe("2026-10-11T16:00Z");
-  });
-  it("a repeated timezone uses UTC without reporting a missing one", () => {
-    const h = ledger("option timezone Asia/Tokyo\n");
-    expect(h.settings.timezone).toBe("UTC");
-    expect(codes(h, true)).toEqual(["option.duplicate"]);
   });
   it("a timezone in an included module does not count", () => {
     const h = modules({
@@ -378,6 +383,39 @@ describe("writing a time for display", () => {
   });
 });
 
+describe("comparing times", () => {
+  // Read in Asia/Taipei unless the time names a zone.
+  it.each([
+    ["a day and the next one", "2026-10-12", "2026-10-13"],
+    ["a time of day and the date alone", "2026-10-12T23:59", "2026-10-12"],
+    ["a day in the month and the month", "2026-10-12", "2026-10"],
+    ["the last day of a month and the month", "2026-10-31", "2026-10"],
+    ["a month and a point at its end", "2026-10", "2026-11-01T00:00"],
+    ["a later local time in Tokyo", "2026-10-21T00:30[Asia/Tokyo]", "2026-10-20T23:45"],
+    ["the same date in Tokyo", "2026-10-12[Asia/Tokyo]", "2026-10-12"],
+  ])("%s: %s comes before %s", (_, first, second) => {
+    const h = ledger(`${second} "Second"\n\n${first} "First"\n`);
+    expect(codes(h)).toEqual([]);
+    const time = (description: string) => {
+      const found = h.transactions.find((t) => t.description === description);
+      if (!found) throw new Error(`no transaction ${description}`);
+      return found.effective;
+    };
+    expect(compareTime(time("First"), time("Second"))).toBeLessThan(0);
+    expect(compareTime(time("Second"), time("First"))).toBeGreaterThan(0);
+  });
+  it.each([
+    ["2026-10", "2026-10-01..2026-10-31"],
+    ["2026-10-21T00:30[Asia/Tokyo]", "2026-10-20T23:30"],
+  ])("does not tell %s and %s apart", (a, b) => {
+    const h = ledger(`${a} "A"\n\n${b} "B"\n`);
+    expect(codes(h)).toEqual([]);
+    const [first, second] = h.transactions;
+    expect(first && second && compareTime(first.effective, second.effective)).toBe(0);
+    expect(first && second && compareTime(second.effective, first.effective)).toBe(0);
+  });
+});
+
 describe("daylight saving time", () => {
   const NEW_YORK = `
 2026-03-07T12:00[America/New_York] * "Lunch in New York"
@@ -603,6 +641,71 @@ describe("times given to the API", () => {
   it("reads text with the ledger's time zone", () => {
     expect(query(h).until("2026-10-12").postings()).toHaveLength(2);
     expect(query(h).until("2026-10-11").postings()).toHaveLength(0);
+  });
+});
+
+describe("today", () => {
+  const today = (now: string, zone = "Asia/Taipei"): string | undefined =>
+    ledger("", { now, prelude: `option timezone ${zone}\n` }).today;
+  it("is the date of an instant in the ledger's time zone, whatever its offset", () => {
+    expect(today("2026-11-05T09:00:00+08:00")).toBe("2026-11-05");
+    expect(today("2026-11-05T01:00:00Z")).toBe("2026-11-05");
+    expect(today("2026-11-04T16:00:00Z")).toBe("2026-11-05");
+    expect(today("2026-11-04T15:59:59Z")).toBe("2026-11-04");
+    expect(today("2026-11-05T09:00:00+08:00", "America/New_York")).toBe("2026-11-04");
+  });
+  it("is a day given as such, in any time zone", () => {
+    for (const zone of ["Asia/Taipei", "America/New_York", "Pacific/Kiritimati"])
+      expect(today("2026-11-05", zone)).toBe("2026-11-05");
+  });
+  it("goes by the ledger's own zone before the option, and by UTC without either", () => {
+    const options = { now: "2026-11-04T20:00:00Z", timezone: "Asia/Taipei" };
+    expect(ledger("", { ...options, prelude: "" }).today).toBe("2026-11-05");
+    expect(ledger("", { ...options, prelude: "option timezone America/New_York\n" }).today).toBe(
+      "2026-11-04",
+    );
+    expect(ledger("", { now: "2026-11-04T23:59:59Z", prelude: "" }).today).toBe("2026-11-04");
+  });
+  it("is absent without now", () => {
+    expect("today" in ledger("")).toBe(false);
+  });
+  it.each([
+    "2026-11-05T01:00Z",
+    "2026-11-05T01:00:30Z",
+    "2026-11-05T01:00:30.5Z",
+    "2026-11-05T01:00:30.123Z",
+    "2026-11-04T20:00-05:00",
+  ])("reads %s, with or without seconds and decimals", (now) => {
+    expect(today(now)).toBe("2026-11-05");
+  });
+  it("does not stop a ledger whose time zone is unknown, from the option", () => {
+    const h = new Hueke({ timezone: "Nowhere/X", now: "2026-11-20" });
+    h.load("main.hueke", parse("main.hueke", "commodity NTD\n    precision 0\n"));
+    expect(() => {
+      h.init("main.hueke");
+    }).not.toThrow();
+    expect(h.today).toBe("2026-11-20");
+  });
+  it.each([
+    "",
+    "now",
+    "2026-11",
+    "2026-02-30",
+    "2026-11-05T09:00:00",
+    "2026-11-05T25:00:00Z",
+    "2026-11-05+08:00",
+    "2026-11-05..2026-11-06",
+    "2026-11-05T09:00:00+08:00[Asia/Taipei]",
+    "2026-11-05T01:00:00Z[u-ca=hebrew]",
+    "2026-11-05 09:00Z",
+    "20261105T010000Z",
+    "2026-11-05T09Z",
+    "2026-11-05T09:00+08",
+    "2026-11-05T09:00+0800",
+    "2026-11-05T09:00z",
+    "+002026-11-05T01:00:00Z",
+  ])('throws on "%s" when the ledger is created', (now) => {
+    expect(() => new Hueke({ now })).toThrow();
   });
 });
 

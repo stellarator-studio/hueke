@@ -240,6 +240,27 @@ describe("actual payments", () => {
     expect(of("~2")).not.toHaveProperty("pays");
     expect(of("shared:tokyo-trip:dinner")).not.toHaveProperty("payment");
   });
+  it("pairs it with a payment that a schedule posts by itself", () => {
+    const main = `${OPEN}
+schedule %hotel-bill "Hotel" #shared:tokyo-trip:hotel
+    from 2026-10-20
+    every 1 month
+    count 1
+    Shared:tokyo-trip   10000 NTD
+    Liabilities:Card   -10000 NTD
+`;
+    const files = { "main.hueke": main, "trips/tokyo.hueke": GROUP };
+    const of = (h: Hueke, id: string) => h.transactions.find((t) => t.id === id);
+    const h = modules(files, "main.hueke", { now: "2026-10-20" });
+    expect(codes(h)).toEqual([]);
+    expect(of(h, "hotel-bill/2026-10")?.pays).toBe("shared:tokyo-trip:hotel");
+    expect(of(h, "shared:tokyo-trip:hotel")?.payment).toBe("hotel-bill/2026-10");
+    // The card pays once, on the day of the payment.
+    expect(balanceOf(h, "Liabilities:Card", "2026-10-19")).toBe("0");
+    expect(balanceOf(h, "Liabilities:Card", "2026-10-20")).toBe("-10000");
+    const before = modules(files, "main.hueke", { now: "2026-10-19" });
+    expect(of(before, "shared:tokyo-trip:hotel")).not.toHaveProperty("payment");
+  });
   it("leaves a payment unpaired when nothing of its group transaction converts", () => {
     const h = trip(
       `${OPEN}\n2026-10-30 * "From BOB" #shared:tokyo-trip:pay-bob\n    Bank:Checking  3540 NTD\n    Shared:tokyo-trip  -3540 NTD\n`,
@@ -443,23 +464,76 @@ account-root Other shared
     expect(noShare.transactions.map((t) => t.id)).not.toContain("shared:tokyo-trip:taxi");
   });
   it("shares by amounts and ratios in a split", () => {
-    const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", "split @AMY 1000 @SUBANG *3 @BOB"));
+    const h = trip(
+      OPEN,
+      GROUP.replace("split @SUBANG @AMY", "split @AMY 1000 NTD @SUBANG *3 @BOB"),
+    );
     expect(codes(h)).toEqual([]);
     expect(converted(h)[1]).toBe(
       "shared:tokyo-trip:dinner: Expenses:Travel:Food 1500, Assets:Cash -3000, Shared:tokyo-trip 1500",
     );
   });
   it.each([
-    ["amounts beyond the posting", "split @AMY 4000 @SUBANG", "split.exceeds"],
+    ["amounts beyond the posting", "split @AMY 4000 NTD @SUBANG", "split.exceeds"],
+    ["an amount in another commodity", "split @AMY 10 USD @SUBANG", "split.amount-commodity"],
     ["ratios of zero", "split @AMY *0 @SUBANG *0", "split.zero-ratio"],
     ["self", "split self @AMY", "shared.invalid-split"],
     ["a ratio written as an expression", "split @SUBANG @AMY *(2)", "parse.invalid-number"],
+    ["an amount that cannot be read", "split @SUBANG @AMY 1,00 NTD", "parse.invalid-number"],
   ])("falls back to the default ratios on %s", (_, split, code) => {
     const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", split));
     expect(codes(h)).toEqual([code]);
     expect(converted(h)[1]).toBe(
       "shared:tokyo-trip:dinner: Expenses:Travel:Food 1000, Assets:Cash -3000, Shared:tokyo-trip 2000",
     );
+  });
+  it.each(["(500 * 2) NTD", "NT$1000", "NT$ 1,000", "1000NTD"])(
+    "reads a member's amount as any amount: %s",
+    (amount) => {
+      const group = GROUP.replace(
+        "commodity NTD\n    precision 0\n",
+        "commodity NTD\n    precision 0\n    alias NT$ prefix\n",
+      ).replace("split @SUBANG @AMY", `split @AMY ${amount} @SUBANG *3 @BOB`);
+      const h = trip(OPEN, group);
+      expect(codes(h)).toEqual([]);
+      expect(converted(h)[1]).toBe(
+        "shared:tokyo-trip:dinner: Expenses:Travel:Food 1500, Assets:Cash -3000, Shared:tokyo-trip 1500",
+      );
+    },
+  );
+  it("does not load a transaction with a member's number alone", () => {
+    const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", "split @AMY 1000 @SUBANG"));
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(diagnostics(h, "parse.syntax")[0]?.source).toBe("trips/tokyo.hueke");
+    expect(h.transactions.map((t) => t.id)).not.toContain("shared:tokyo-trip:dinner");
+  });
+  it("does not load a transaction with a member's commodity without a number", () => {
+    const h = trip(OPEN, GROUP.replace("split @SUBANG @AMY", "split @SUBANG @AMY NTD"));
+    expect(codes(h)).toEqual(["parse.syntax"]);
+    expect(diagnostics(h, "parse.syntax")[0]?.source).toBe("trips/tokyo.hueke");
+    expect(h.transactions.map((t) => t.id)).not.toContain("shared:tokyo-trip:dinner");
+    expect(converted(h)).toHaveLength(4);
+  });
+  it("takes member amounts in the commodity of the price, not the posting's own", () => {
+    const priced = (split: string) =>
+      trip(
+        OPEN,
+        GROUP.replace("Expenses:Food   3000 NTD", "Expenses:Food   100 USD @ 30 NTD").replace(
+          "split @SUBANG @AMY",
+          split,
+        ),
+      );
+    const own = (h: Hueke) =>
+      h.transactions
+        .find((t) => t.id === "shared:tokyo-trip:dinner")
+        ?.postings.find((p) => p.account === "Shared:tokyo-trip")?.amount;
+    const h = priced("split @AMY 1500 NTD @SUBANG");
+    expect(codes(h)).toEqual([]);
+    expect(own(h)).toEqual({ value: "1500", commodity: "NTD" });
+    const usd = priced("split @AMY 50 USD @SUBANG");
+    expect(codes(usd)).toEqual(["split.amount-commodity"]);
+    // By the default ratios, SUBANG has a third of it.
+    expect(own(usd)).toEqual({ value: "2000", commodity: "NTD" });
   });
   it("shares the amount filled in for a posting whose amount is omitted", () => {
     const h = trip(OPEN, GROUP.replace("Expenses:Food   3000 NTD", "Expenses:Food"));
@@ -1001,7 +1075,8 @@ account-root Other shared
     expect(h.transactions).toHaveLength(5);
   });
   it.each([
-    ["amounts beyond the posting", "split @AMY 4000 @SUBANG", "split.exceeds"],
+    ["amounts beyond the posting", "split @AMY 4000 NTD @SUBANG", "split.exceeds"],
+    ["an amount in another commodity", "split @AMY 10 USD @SUBANG", "split.amount-commodity"],
     ["ratios of zero", "split @AMY *0 @SUBANG *0", "split.zero-ratio"],
     ["self", "split self @AMY", "shared.invalid-split"],
     ["someone not a member", "split @SUBANG @CAROL", "shared.unknown-member"],

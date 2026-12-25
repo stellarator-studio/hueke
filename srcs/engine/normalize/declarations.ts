@@ -1,9 +1,10 @@
-// Normalization step 2: ledger settings, account roots, commodities, accounts and entities as
-// declared. Only the root module's declarations take effect (docs/core/modules.md, "Declarations
-// in included modules"). A commodity, account, account root or entity declared twice keeps its
-// first declaration (docs/core/ledger.md, "Duplicate declarations"). Accounts inside an obligation
-// account inherit its settings (docs/core/accounts.md, "Obligation and pad settings"); commodities
-// inherit from the commodities above them (docs/core/commodities.md, "Commodity hierarchy").
+// Normalization step 2: ledger settings, account roots, commodities, accounts, entities and
+// metadata keys as declared. Only the root module's declarations take effect
+// (docs/core/modules.md, "Declarations in included modules"). A commodity, account, account root,
+// entity or metadata key declared twice keeps its first declaration (docs/core/ledger.md,
+// "Duplicate declarations"). Accounts inside an obligation account inherit its settings
+// (docs/core/accounts.md, "Obligation and pad settings"); commodities inherit from the commodities
+// above them (docs/core/commodities.md, "Commodity hierarchy").
 
 import type {
   Account,
@@ -14,9 +15,12 @@ import type {
   Entity,
   Id,
   LedgerSettings,
+  MetadataKey,
+  MetadataType,
   ObligationKind,
   SharedAccount,
 } from "../../data/model/types.js";
+import { BUILTIN_KEYS } from "../../data/model/metadata.js";
 import { mapOf, sourceOf } from "../../data/raw/include.js";
 import { obligationPlaceIn, rootType } from "../../data/model/account.js";
 import type { DeclarationData } from "../../data/raw/model.js";
@@ -29,8 +33,7 @@ import {
 } from "../../data/model/settings.js";
 import { aliasTableOf, type AliasEntry, type AliasTable } from "../../data/values/number.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
-import type { HuekeOptions } from "../hueke.js";
-import { billingCycleOf } from "./cycles.js";
+import { cycleOf } from "./cycles.js";
 import { metaFrom, type SourcedItem } from "./shared.js";
 
 /** A declaration with its module. */
@@ -48,6 +51,8 @@ export interface Declarations {
   readonly commodities: Map<Id, Commodity>;
   readonly accounts: Map<Id, Account>;
   readonly entities: Map<Id, Entity>;
+  /** The built-in metadata keys, then the declared ones. */
+  readonly metadataKeys: ReadonlyMap<string, MetadataKey>;
   readonly aliases: AliasTable;
   /** The module of each declared account, for its diagnostics. */
   readonly accountSources: Map<Id, SourcePath>;
@@ -69,6 +74,7 @@ export const DECLARATIONS: ReadonlySet<string> = new Set([
   "commodity",
   "account",
   "entity",
+  "metadata",
 ]);
 
 /**
@@ -79,7 +85,7 @@ export const DECLARATIONS: ReadonlySet<string> = new Set([
 export function collectDeclarations(
   items: readonly SourcedItem[],
   root: SourcePath,
-  options: HuekeOptions,
+  options: { readonly timezone?: string; readonly strict?: boolean },
   where: Where,
   out: Diagnostic[],
   inherited?: LedgerSettings,
@@ -377,12 +383,33 @@ export function collectDeclarations(
     entities.set(id, entity);
   });
 
+  // ---- Metadata keys ----
+  // The parser has checked each type, and that choices go with the type `choice`.
+  const metadataKeys = new Map(BUILTIN_KEYS.map((k) => [k.key, k]));
+  firsts("metadata", (key, at) => {
+    const type =
+      (property(at.d, "type") as MetadataType | undefined) ?? metadataKeys.get(key)?.type;
+    const displayName = property(at.d, "display-name");
+    const choices = at.d.lines.flatMap((l) =>
+      l.kind === "property" && l.key === "choice" ? [l.value] : [],
+    );
+    metadataKeys.set(key, {
+      key,
+      ...(at.d.span && { span: at.d.span }),
+      ...(type !== undefined && { type }),
+      ...(type === "choice" && { choices }),
+      ...(displayName !== undefined && { displayName }),
+      meta: metaFrom(at.d.lines, at.d.trailer),
+    });
+  });
+
   return {
     settings,
     roots,
     commodities,
     accounts,
     entities,
+    metadataKeys,
     aliases: aliasTable,
     accountSources,
     ...(ie &&
@@ -412,7 +439,7 @@ function statementOf(
     );
     return undefined;
   }
-  return billingCycleOf(line.children ?? [], line.span, weekStart, report);
+  return cycleOf(line.children ?? [], line.span, weekStart, report);
 }
 
 const SHARED_PROPERTIES = new Set(["source", "self", "map"]);
@@ -490,7 +517,7 @@ export function inherit(account: Account, obligations: ReadonlyMap<Id, Account>)
 }
 
 /** A commodity with its parent; the other fields are as for one used without a declaration. */
-export function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity {
+function makeCommodity(id: Id, extra: Partial<Commodity> = {}): Commodity {
   const parent = parentOf(id);
   return {
     id,
@@ -523,7 +550,7 @@ export function settledCommodity(
  * when it does not have them (docs/core/commodities.md, "Commodity hierarchy"). `declared` holds
  * the declared commodities, those above `c` already with what they inherit.
  */
-export function inheritCommodity(c: Commodity, declared: ReadonlyMap<Id, Commodity>): Commodity {
+function inheritCommodity(c: Commodity, declared: ReadonlyMap<Id, Commodity>): Commodity {
   let above: Commodity | undefined;
   for (let id = c.parent; id !== undefined && !above; id = parentOf(id)) above = declared.get(id);
   if (!above) return c;

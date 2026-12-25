@@ -19,9 +19,10 @@ export const queryCommand: Command = {
     "query [account...] --file <path> [--at <time>] [--period <time>] [--overlaps <time>]\n" +
     "  [--covers <time>] [--axis <axis>] [--status <status,...>] [--involves <commodity,...>]\n" +
     "  [--id <id,...>] [--who <entity,...>] [--tag <tag,...>] [--primary <anchor>]\n" +
-    "  [--breakdown <name,...>] [--planned] [--cancelled] [--name] [--pairs] [--strict]\n" +
+    "  [--breakdown <name,...>] [--planned] [--cancelled] [--name] [--pairs] [--strict] [--now <time>]\n" +
     "  [--format table|csv]",
   options: [...FILTERS, ...OCCURRENCE, "name", "pairs"],
+  accounts: "filter",
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     const axis = axisOption(options);
     const postings = filtered(hueke, args, options).postings();

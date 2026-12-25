@@ -3,6 +3,7 @@
 
 import type {
   Account,
+  Amount,
   Balance,
   BalanceCheck,
   Commodity,
@@ -11,7 +12,7 @@ import type {
   Transaction,
 } from "../../data/model/types.js";
 import { obligationPlaceIn } from "../../data/model/account.js";
-import type { Diagnostic, SourcePath } from "../../data/source/source.js";
+import type { Diagnostic, SourcePath, SourceSpan } from "../../data/source/source.js";
 import { compareTime } from "../../data/time/time.js";
 import {
   abs,
@@ -25,6 +26,7 @@ import {
 } from "../../data/values/decimal.js";
 import { diagnostic } from "../../data/source/diagnostics.js";
 import {
+  imbalances,
   balanceAt,
   indexPostings,
   balanceBelongs,
@@ -34,11 +36,26 @@ import {
   refundExceeds,
   show,
   unclearedBetween,
-  weightOf,
   withinHalfUnit,
   type ObligationEntities,
   type RefundMeasure,
 } from "./shared.js";
+import { metadataValues, type MetadataScope } from "./metadata.js";
+
+/** The template of a schedule or an installment plan, and its transactions with their amounts. */
+export interface Template {
+  readonly template: Transaction;
+  readonly periods: readonly Transaction[];
+  /** The amounts written in an installment plan's properties. */
+  readonly figures?: readonly WrittenAmount[];
+}
+
+/** An amount written outside a posting, with its decimal places. */
+export interface WrittenAmount {
+  readonly amount: Amount;
+  readonly decimals: number;
+  readonly span: SourceSpan | undefined;
+}
 
 interface ValidationInput {
   /** Filled in with what each `hard` Balance's check found. */
@@ -54,6 +71,10 @@ interface ValidationInput {
     readonly transactions: readonly Transaction[];
     readonly commodities: ReadonlyMap<Id, Commodity>;
   }[];
+  /** The templates of the schedules and installment plans. */
+  readonly templates: readonly Template[];
+  /** The records as written, of the ledger and of each group ledger. */
+  readonly metadata: readonly MetadataScope[];
 }
 
 export function validate(input: ValidationInput): Diagnostic[] {
@@ -62,31 +83,18 @@ export function validate(input: ValidationInput): Diagnostic[] {
 
   for (const t of transactions) {
     if (!t.origin) continue; // generated records balance by construction
-    const source = t.source;
-    unbalanced(t, commodities, out);
-    for (const p of t.postings) {
-      const c = commodities.get(p.amount.commodity);
-      // Only amounts as written are checked: a filled-in amount has no digits written.
-      const written = input.decimals.get(p);
-      if (!c || written === undefined) continue;
-      if (c.item && !isInteger(rational(p.amount.value)))
-        out.push(
-          diagnostic(
-            "item.fractional",
-            `${p.amount.value} ${c.id} is not a whole number of items`,
-            source,
-            p.span,
-          ),
-        );
-      if (!c.item && c.precisionWritten && written > c.precision)
-        out.push(
-          diagnostic(
-            "posting.excess-precision",
-            `${p.amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
-            source,
-            p.span,
-          ),
-        );
+    // One that is all taken from its template is reported there.
+    if (t.postings.some((p) => p.origin)) unbalanced(t, commodities, out);
+    amounts(t, input, out);
+  }
+  for (const { template, periods, figures = [] } of input.templates) {
+    for (const f of figures) amountAsWritten(f, template.source, commodities, out);
+    amounts(template, input, out);
+    // Reported once: for the first period that does not balance.
+    for (const t of periods) {
+      const before = out.length;
+      unbalanced(t, commodities, out);
+      if (out.length > before) break;
     }
   }
 
@@ -96,7 +104,51 @@ export function validate(input: ValidationInput): Diagnostic[] {
   hardBalances(input, out);
   obligationPostings(input, out);
   refunds(input, out);
+  for (const scope of input.metadata) metadataValues(scope, out);
   return out;
+}
+
+/** Amounts as written: whole items, and no more decimal places than the commodity has. */
+function amounts(t: Transaction, input: ValidationInput, out: Diagnostic[]): void {
+  for (const p of t.postings) {
+    // Only amounts as written are checked: a filled-in amount has no digits written.
+    const decimals = input.decimals.get(p);
+    if (decimals !== undefined)
+      amountAsWritten(
+        { amount: p.amount, decimals, span: p.span },
+        t.source,
+        input.commodities,
+        out,
+      );
+  }
+}
+
+function amountAsWritten(
+  { amount, decimals, span }: WrittenAmount,
+  source: SourcePath,
+  commodities: ReadonlyMap<Id, Commodity>,
+  out: Diagnostic[],
+): void {
+  const c = commodities.get(amount.commodity);
+  if (!c) return;
+  if (c.item && !isInteger(rational(amount.value)))
+    out.push(
+      diagnostic(
+        "item.fractional",
+        `${amount.value} ${c.id} is not a whole number of items`,
+        source,
+        span,
+      ),
+    );
+  if (!c.item && c.precisionWritten && decimals > c.precision)
+    out.push(
+      diagnostic(
+        "posting.excess-precision",
+        `${amount.value} ${c.id} has more than ${String(c.precision)} decimal places`,
+        source,
+        span,
+      ),
+    );
 }
 
 function unbalanced(
@@ -105,21 +157,9 @@ function unbalanced(
   out: Diagnostic[],
 ): void {
   if (t.postings.length === 0) return;
-  const groups = new Map<Id, { total: Rational; converted: number }>();
-  for (const p of t.postings) {
-    const w = weightOf(p);
-    const g = groups.get(w.commodity) ?? { total: ZERO, converted: 0 };
-    g.total = add(g.total, rational(w.value));
-    if (p.cost ?? p.price) g.converted++;
-    groups.set(w.commodity, g);
-  }
-  const off: string[] = [];
-  for (const [commodity, g] of groups) {
-    const precision = commodities.get(commodity)?.precision ?? 0;
-    // k counts the weights converted by a price or cost, at least 1.
-    if (!withinHalfUnit(g.total, precision, Math.max(1, g.converted)))
-      off.push(show(g.total, commodity));
-  }
+  const off = imbalances(t.postings, (id) => commodities.get(id)?.precision ?? 0).map(
+    ({ commodity, total }) => show(total, commodity),
+  );
   if (off.length > 0)
     out.push(
       diagnostic(
@@ -136,8 +176,8 @@ function itemBalances(
   commodities: ReadonlyMap<Id, Commodity>,
   out: Diagnostic[],
 ): void {
-  const sources = new Map<Posting, SourcePath>();
-  for (const t of transactions) for (const p of t.postings) sources.set(p, t.source);
+  const places = new Map<Posting, Transaction>();
+  for (const t of transactions) for (const p of t.postings) places.set(p, t);
   const postings = transactions
     .filter((t) => t.occurrence === "occurred")
     .flatMap((t) => t.postings)
@@ -155,8 +195,8 @@ function itemBalances(
         diagnostic(
           "item.invalid-balance",
           `${p.amount.commodity} in ${p.account} falls to ${decimal(total)} on ${p.effective.localDate}`,
-          sources.get(p),
-          p.span,
+          places.get(p)?.source,
+          p.span ?? places.get(p)?.span,
         ),
       );
     }
@@ -206,7 +246,11 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
   const { transactions, accounts, obligations } = input;
   const seen = new Map<
     Id,
-    { commodities: Set<Id>; linked: boolean; unlinked?: { p: Posting; source: SourcePath } }
+    {
+      commodities: Set<Id>;
+      linked: boolean;
+      unlinked?: { span: SourceSpan | undefined; source: SourcePath };
+    }
   >();
   // Where a record is written: generated postings are not written anywhere.
   for (const b of input.balances)
@@ -219,11 +263,11 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
           b.span,
         ),
       );
-  for (const t of transactions)
+  for (const t of [...transactions, ...input.templates.map((x) => x.template)])
     for (const p of t.postings) {
       const place = obligationPlaceIn(p.account, accounts);
       if (!place) continue;
-      if (place.kind === "root" && t.origin)
+      if (place.kind === "root" && t.origin && p.origin)
         out.push(
           diagnostic(
             "obligation.root-posting",
@@ -232,7 +276,7 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
             p.span,
           ),
         );
-      if (place.kind === "nested" && t.origin)
+      if (place.kind === "nested" && t.origin && p.origin)
         out.push(
           diagnostic(
             "obligation.nested",
@@ -252,12 +296,12 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
               "obligation.missing-entity",
               `no posting of ${place.obligation} names anyone it is with`,
               t.source,
-              p.span,
+              p.span ?? t.span,
             ),
           );
       }
       if (entry.commodities.size > 0 && !entry.commodities.has(p.amount.commodity))
-        entry.unlinked ??= { p, source: t.source };
+        entry.unlinked ??= { span: p.span ?? t.span, source: t.source };
       entry.commodities.add(p.amount.commodity);
       if (p.price ?? p.cost) entry.linked = true;
     }
@@ -268,7 +312,7 @@ function obligationPostings(input: ValidationInput, out: Diagnostic[]): void {
           "obligation.unlinked-commodity",
           `${obligation} has postings in ${[...e.commodities].join(", ")} and none has a price or a cost`,
           e.unlinked.source,
-          e.unlinked.p.span,
+          e.unlinked.span,
         ),
       );
 }

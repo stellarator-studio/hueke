@@ -13,7 +13,7 @@ A ledger file is plain UTF-8 text with the extension `.hueke`, holding records, 
 
 ## Concepts
 
-**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, includes, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
+**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, metadata keys, includes, schedules, installment plans, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
 
 ## Behavior
 
@@ -38,7 +38,7 @@ An index of the symbols; where each may stand, and how symbols that look alike a
 
 | Symbol | Meaning | Written in |
 | --- | --- | --- |
-| `*`, `!`, `#` after a header's time | Header mark: `*` sets the status (cleared); `!` and `#` set the occurrence (planned, cancelled) | [records.md](records.md), "Transaction headers" |
+| `*`, `!`, `#` after a header's time | Header mark: `*` sets the status (cleared); `!` and `#` set the occurrence (planned, cancelled). `!` also after the `%id` of a schedule or an installment plan | [records.md](records.md), "Transaction headers" |
 | `*` at the start of a posting line | This posting is cleared | [records.md](records.md), "Postings" |
 | `=`, `..`, `[Zone]`, `±hh:mm` | Effective and accounting time, an interval, a time zone, a UTC offset | [records.md](records.md), "Time values" |
 | `[time]` after a posting's amount | The posting's own effective time | [records.md](records.md), "Postings" |
@@ -49,7 +49,7 @@ An index of the symbols; where each may stand, and how symbols that look alike a
 | `@`, `@@`, `{…}`, `{{…}}` | Unit or total price, unit or total cost | [records.md](records.md), "Amounts" |
 | `->` | The counter-account of a pad; a split's obligation [specified]; a mapping's target | [records.md](records.md), "Balance assertions", "Splits", "Group ledgers and shared accounts" |
 | `*`, `×` before a number in a split or split table member | A ratio [specified] | [records.md](records.md), "Splits" |
-| `%` after a number | A percentage in a rule's `rate` [specified] | [records.md](records.md), "Rules" |
+| `%` after a number | A percentage: an installment plan's `rate`, or a rule's [specified] | [records.md](records.md), "Installments", "Rules" |
 | `- ` at the start of a line | A breakdown line; inside it, `*` or `×` comes before the unit price and `=` before the total | [records.md](records.md), "Breakdowns" |
 | `( … )` | Arithmetic in place of a number | [../core/values.md](../core/values.md), "Arithmetic" |
 | `;; key:`, `;` | Metadata, a comment | [lexical.md](lexical.md), "Comments and metadata" |
@@ -65,7 +65,10 @@ Status: `implemented`
 | `commodity` | A commodity, with its display name, precision, item mode, format, aliases and metadata | [../core/commodities.md](../core/commodities.md) |
 | `account` | An account, with its anchor, display name, obligation and pad settings, primary commodity, allowed commodities and active period [specified], group ledger and mappings for a shared account, and metadata | [../core/accounts.md](../core/accounts.md), [../core/group-ledgers.md](../core/group-ledgers.md) |
 | `entity` | An entity, with its display name and metadata; `type` is reserved | [../core/entities.md](../core/entities.md) |
+| `metadata` | A metadata key, with its display name, the type of its values and metadata | [../core/metadata.md](../core/metadata.md) |
 | `include` | Another module of the same ledger | [../core/modules.md](../core/modules.md) |
+| `schedule` | A transaction that recurs, with its cycle and posting template | [../core/schedules.md](../core/schedules.md) |
+| `installment` | A debt repaid in periods, with its amounts, cycle and posting template | [../core/installments.md](../core/installments.md) |
 | `rule` [specified] | A rule, with its segments and posting template | [../core/generators.md](../core/generators.md) |
 | `module` | A group ledger's declaration: its description and members | [../core/group-ledgers.md](../core/group-ledgers.md) |
 | `split`, `paid-by` under a posting [specified] | Shares of the posting, and the postings they generate | [../core/generators.md](../core/generators.md) |
@@ -79,11 +82,11 @@ Status: `implemented`
 | `@[role:]entity` | References to entities | [../core/entities.md](../core/entities.md) |
 | `@`, `@@`, `{…}`, `{{…}}` | A posting's price and cost, as totals | [../core/values.md](../core/values.md), "Prices and costs" |
 | `- ` lines | Breakdown lines | [../core/transactions.md](../core/transactions.md), "Breakdowns" |
-| `;; key: value` | Metadata | [lexical.md](lexical.md), "Comments and metadata" |
+| `;; key: value` | Metadata | [../core/metadata.md](../core/metadata.md) |
 | `balance` | A Balance assertion, optionally for one entity; with `pad`, also a generated transaction | [../core/balance.md](../core/balance.md) |
 
 ### Reserved syntax
 
 Status: `implemented`
 
-Syntax whose features are not supported yet is parsed and reported as `syntax.unsupported`; what it is, and what is not loaded, is listed in [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax". Its keywords are reserved (see [lexical.md](lexical.md), "Line classes"). A period may follow the anchor of a transaction header's `%anchor` or of a `#` tag, after the first `/`, as in `%rent/2026-11` or `#statement:card/2026-10/2`; on a posting's or an account's `%anchor`, or a `^` primary tag, it is `parse.syntax`. The period is a separate part, not part of the anchor's name, and it is kept as written. It is either a label, a month (`2026-11`), alone or followed by `/` and a place in that month from 1, without leading zeros (`2026-11/2`), or `n` and a period number from 1, without leading zeros (`n3`). A month that does not exist, such as `2026-13`, is `parse.invalid-time`, as for any time; anything else, such as `2026`, `2026-Q4`, `2026-W45`, `2026-11-05`, `2026-11/0`, `n0` or `n01`, is `parse.syntax`. A period after a billing cycle's anchor, and in a `statement` tag, is supported: see [records.md](records.md), "Billing cycles".
+Syntax whose features are not supported yet is parsed and reported as `syntax.unsupported`; what it is, and what is not loaded, is listed in [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax". Its keywords are reserved (see [lexical.md](lexical.md), "Line classes"). A period may follow the anchor of a transaction header's `%anchor` or of a `#` tag, after the first `/`, as in `%rent/2026-11` or `#statement:card/2026-10/2`; on a posting's or an account's `%anchor`, or a `^` primary tag, it is `parse.syntax`. The period is a separate part, not part of the anchor's name, and it is kept as written. It is either a label, a month (`2026-11`), alone or followed by `/` and a place in that month from 1, without leading zeros (`2026-11/2`), or `n` and a period number from 1, without leading zeros (`n3`). A month that does not exist, such as `2026-13`, is `parse.invalid-time`, as for any time; anything else, such as `2026`, `2026-Q4`, `2026-W45`, `2026-11-05`, `2026-11/0`, `n0` or `n01`, is `parse.syntax`. A period after a billing cycle's anchor, a schedule's or an installment plan's, and in a `statement` tag, is supported: see [records.md](records.md), "Billing cycles", "Schedules" and "Installments".

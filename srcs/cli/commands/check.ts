@@ -6,7 +6,7 @@ import { csv } from "../output.js";
 import { noArguments, type Command, type Options } from "./command.js";
 
 export const checkCommand: Command = {
-  usage: "check --file <path> [--strict] [--format table|csv]",
+  usage: "check --file <path> [--strict] [--now <time>] [--format table|csv]",
   options: [],
   run(hueke: Hueke, args: readonly string[], options: Options, io: CliIO): number {
     noArguments("check", args);
@@ -39,7 +39,7 @@ function located(hueke: Hueke, d: Diagnostic): Located {
 }
 
 /** `<source>:<line>:<column>: <severity> <code>: <message>`, as a table row of `check`. */
-function diagnosticLine(d: Located): string {
+export function diagnosticLine(d: Located): string {
   const where = [d.source, d.line, d.column].filter((x) => x !== undefined).join(":");
   return `${where ? `${where}: ` : ""}${d.severity} ${d.code}: ${d.message}\n`;
 }
