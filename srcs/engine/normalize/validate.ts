@@ -27,15 +27,12 @@ import {
 import { diagnostic } from "../../data/source/diagnostics.js";
 import {
   imbalances,
-  balanceAt,
-  indexPostings,
-  balanceBelongs,
   lineKey,
   lineOfKey,
   measureRefunds,
+  recordedBalances,
   refundExceeds,
   show,
-  unclearedBetween,
   withinHalfUnit,
   type ObligationEntities,
   type RefundMeasure,
@@ -207,7 +204,12 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
   const { balances, transactions, commodities } = input;
   const ordered = [...balances].sort((a, b) => comparePoints(a.effective, b.effective));
   const previous = new Map<string, Balance>();
-  const index = indexPostings(transactions);
+  const counted = recordedBalances(
+    transactions,
+    ordered.filter((b) => b.mode === "hard"),
+    input.accounts,
+    input.obligations,
+  );
   for (const b of ordered) {
     // A Balance with an entity follows only those with the same entity.
     const key = `${lineKey(b.account, b.amount.commodity)}\u0000${b.entity ?? ""}`;
@@ -215,8 +217,7 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
     previous.set(key, b);
     if (b.mode !== "hard") continue;
     const commodity = b.amount.commodity;
-    const belongs = balanceBelongs(b, input.accounts, input.obligations);
-    const { total: recorded, k } = balanceAt(index, b.account, commodity, b.effective, belongs);
+    const { total: recorded, k } = counted.at(b);
     const asserted = rational(b.amount.value);
     const precision = commodities.get(commodity)?.precision ?? 0;
     const holds = withinHalfUnit(sub(recorded, asserted), precision, k);
@@ -226,7 +227,8 @@ function hardBalances(input: ValidationInput, out: Diagnostic[]): void {
       difference: { value: decimal(sub(recorded, asserted)), commodity },
     });
     if (holds) continue;
-    const uncleared = unclearedBetween(transactions, b, before, belongs)
+    const uncleared = counted
+      .uncleared(b, before)
       .map((p) => `${p.effective.localDate} ${p.amount.value}`)
       .join(", ");
     out.push(

@@ -66,7 +66,7 @@ export function expand(
   add(converted);
   const generated = expandPads(
     read.balances,
-    [...all],
+    all,
     settings,
     accounts,
     roots,
