@@ -8,6 +8,7 @@ const DECLARATIONS = [
   "commodity",
   "account",
   "entity",
+  "metadata",
   "include",
   "rule",
   "module",

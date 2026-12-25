@@ -14,6 +14,7 @@ export const KEYWORDS: ReadonlyMap<string, number> = new Map(
 
 const ROOT = /^\p{L}/u;
 const ENTITY = /^[\p{L}_][\p{L}0-9_-]*$/u;
+const METADATA_KEY = /^\p{L}[\p{L}\p{Nd}_-]*$/u;
 const ANCHOR = /^[\p{L}0-9_-]+$/u;
 const SCOPE = /^[a-z-]+$/;
 const ALIAS_BAD = /[\s0-9;",%#^@*×[\]{}=()+/]/u;
@@ -77,6 +78,10 @@ export const isBareNumber = (text: string): boolean => /^-?(?:[\d.,']+|\(.*\))$/
 
 export const entityError = (id: string): string | undefined =>
   ENTITY.test(id) ? undefined : `"${id}" is not an entity`;
+
+/** A metadata key: a letter, then letters, Unicode digits, `_`, `-`. */
+export const metadataKeyError = (key: string): string | undefined =>
+  METADATA_KEY.test(key) ? undefined : `"${key}" is not a metadata key`;
 
 /** `entity` or `role:entity`. */
 export function referenceError(text: string): string | undefined {

@@ -42,6 +42,7 @@ A **module** is the parsed text of one file, identified by a **logical path** (s
 | `accounts` | Every account, declared ones first, then those used without a declaration. |
 | `commodities` | Every commodity, declared ones first, then those used without a declaration. |
 | `entities` | Every entity, declared ones first, then those used without a declaration (see [entities.md](entities.md)). |
+| `metadataKeys` | The metadata keys whose values or names the ledger knows: the built-in one, then the declared ones (see [metadata.md](metadata.md)). |
 | `transactions` | Every transaction, in order (see [transactions.md](transactions.md), "Order of transactions"), including generated ones. |
 | `balances` | Every Balance assertion (see [balance.md](balance.md)). |
 | `today` | The day it is, when `now` was given (see [time.md](time.md), "Today"). |
@@ -98,7 +99,7 @@ Accounts, commodities and entities may be declared, or used without a declaratio
 
 Status: `implemented`
 
-- When the root module declares a commodity, an account, an account root or an entity more than once, the first declaration is used and the later ones are ignored. Each later one is `declaration.duplicate`, naming the first one as `<module>:<line>`. This holds in every mode, strict or not.
+- When the root module declares a commodity, an account, an account root, an entity or a metadata key more than once, the first declaration is used and the later ones are ignored. Each later one is `declaration.duplicate`, naming the first one as `<module>:<line>`. This holds in every mode, strict or not.
 - A group ledger's declarations follow the same rule within it.
 - Ledger settings follow their own rule (see [settings.md](settings.md), "Errors in settings").
 
@@ -111,10 +112,10 @@ Initialization turns the Raw models into the derived model in fixed steps. The r
 | Step | What happens |
 | --- | --- |
 | 1. Modules | Find the root, follow its `include`s, and find the group ledgers its shared accounts refer to (see [modules.md](modules.md)); collect parse diagnostics, and drop unsupported syntax (see [diagnostics.md](diagnostics.md), "Unsupported syntax"). |
-| 2. Declarations | Read the root module's account roots (built-in and declared), then its ledger settings; then its commodities with their aliases, its accounts, with what obligation sub-accounts inherit, its entities, its schedules, its installment plans and its rules. Each group ledger's declarations are read the same way, in its own namespace (see [group-ledgers.md](group-ledgers.md)). |
+| 2. Declarations | Read the root module's account roots (built-in and declared), then its ledger settings; then its commodities with their aliases, its accounts, with what obligation sub-accounts inherit, its entities, its metadata keys, its schedules, its installment plans and its rules. Each group ledger's declarations are read the same way, in its own namespace (see [group-ledgers.md](group-ledgers.md)). |
 | 3–5. Records | Read numbers, amounts and times now that the settings are known. Resolve names and roles. Collect anchors and resolve tags and primary tags, skipping tags with scope errors (see [anchors.md](anchors.md)). Inherit times, status and tags. Turn prices and costs into totals. Fill in what a period's transaction leaves out from its template (see [schedules.md](schedules.md), "Writing only what differs"). The same for each group ledger's transactions. |
 | 6. Expansion | In this order: post the periods of schedules and installment plans up to today (see [schedules.md](schedules.md), "Automatic posting"); convert group transactions (see [group-ledgers.md](group-ledgers.md), "Conversion"); expand splits, then rules (see [generators.md](generators.md)); fill in omitted amounts (see [transactions.md](transactions.md), "Filling in an omitted amount"); expand `pad` Balances point by point (see [balance.md](balance.md)). Sort transactions. Create undeclared accounts, commodities and entities, and infer precisions; report accounts in use whose root is not known (see [accounts.md](accounts.md), "Untyped accounts") and what strict mode forbids (see "Declarations and strict mode"). Last, a merged income and expense root whose name an account already uses is reported (`option.invalid-root`) and dropped from the settings (see [accounts.md](accounts.md), "Combined income and expense"). |
-| 7. Validation | Balancing, precision, item rules, `hard` Balance assertions; obligation postings and refunds; allowed commodities and active periods. |
+| 7. Validation | Balancing, precision, item rules, `hard` Balance assertions; obligation postings and refunds; metadata values (see [metadata.md](metadata.md), "Metadata types"); allowed commodities and active periods. |
 
 - Splits and rules in these steps, filling in omitted amounts after them, and the checks of allowed commodities and active periods are not implemented yet. [specified]
 - Steps 1 to 6 run during initialization, because every other result depends on them.

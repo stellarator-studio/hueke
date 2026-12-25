@@ -182,6 +182,7 @@ export type DeclarationKind =
   | "commodity"
   | "account"
   | "entity"
+  | "metadata"
   | "schedule"
   | "installment"
   | "rule"

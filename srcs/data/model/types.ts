@@ -270,6 +270,20 @@ export interface Entity {
   readonly meta: Metadata;
 }
 
+// ---------- Metadata keys ----------
+
+/** What the values of a metadata key are (docs/core/metadata.md, "Metadata types"). */
+export type MetadataType = "date" | "number" | "file" | "url" | "choice";
+
+export interface MetadataKey {
+  readonly key: string;
+  readonly span?: SourceSpan; // absent on a built-in key
+  readonly type?: MetadataType; // absent when the values are any text
+  readonly choices?: readonly string[]; // only with the type `choice`
+  readonly displayName?: string;
+  readonly meta: Metadata;
+}
+
 // ---------- Tags and references ----------
 
 export interface Tag {

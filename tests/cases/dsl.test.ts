@@ -127,6 +127,8 @@ describe("misspelled declarations", () => {
     ["account", "acount Assets:Wallet", "    primary NTD\n"],
     ["account", "accounts Assets:Wallet", ""],
     ["entity", "entiyt AMY", "    display-name Amy\n"],
+    ["metadata", "metdata channel", "    display-name Channel\n"],
+    ["metadata", "metdaat channel", ""],
     ["option", "optoin timezone Asia/Tokyo", ""],
     ["module", "modul shared", "    share @AMY 1\n"],
     ["rule", "rul %tax", ""],
@@ -463,6 +465,7 @@ describe("lines a declaration does not accept", () => {
     'include "other.hueke"',
     "commodity KRW",
     "account Assets:Won",
+    "metadata channel",
   ])("rejects a posting line under %s", (declaration) => {
     const data = parse("main.hueke", `${declaration}\n    Assets:Cash  100 NTD\n`);
     expect(data.diagnostics.map((d) => d.code)).toEqual(["parse.unexpected-property"]);
@@ -1085,9 +1088,12 @@ entity NAT
     expect(codes(h)).toEqual([]);
     expect(h.entities[0]?.displayName).toBe("Nat  Chen (school)");
   });
-  it("entity is a declaration keyword and cannot be an account root", () => {
-    expect(codes(ledger("account-root entity asset\n"))).toEqual(["parse.syntax"]);
-  });
+  it.each(["entity", "metadata", "choice"])(
+    "%s is a keyword and cannot be an account root",
+    (word) => {
+      expect(codes(ledger(`account-root ${word} asset\n`))).toEqual(["parse.syntax"]);
+    },
+  );
   it("name is not a keyword: it may be an account root", () => {
     const h = ledger("account-root name asset\n");
     expect(codes(h)).toEqual([]);

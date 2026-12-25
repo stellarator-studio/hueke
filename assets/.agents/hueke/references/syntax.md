@@ -40,6 +40,11 @@ account Liabilities:Payable
 
 entity NAT
     display-name Nat Chen
+
+metadata channel
+    type choice
+    choice ATM
+    choice Online banking
 ```
 
 | Declaration | Meaning |
@@ -49,6 +54,7 @@ entity NAT
 | `commodity <code>` | `precision <n>` (decimal places; amounts with more are a warning), `item` (a single object such as `camera-01`), `alias <text> prefix\|suffix`, `display-name`, `format` |
 | `account <name> [%anchor]` | `display-name`, `primary <commodity>`, `obligation receivable\|payable`, `pad-account <account>`, `statement` (billing cycle) |
 | `entity <id>` | A person or organization: `display-name` |
+| `metadata <key>` | What a metadata key holds: `display-name`, `type date\|number\|file\|url\|choice`, and with `type choice` one `choice <text>` line per value. A value that does not fit is a warning (`metadata.invalid-value`); `document` is a `file` without a declaration |
 | `include <path>` | Another file of the same ledger, relative to the including file |
 
 - Account names: segments joined by `:`, no spaces, such as `Expenses:Food:Lunch`. The first segment is the root and gives the type.
@@ -62,7 +68,7 @@ entity toho-cinemas
     display-name TOHO Cinemas
 ```
 
-Spec: `dsl/records.md` "Declarations", `core/settings.md`, `core/accounts.md`, `core/commodities.md`, `core/entities.md`, `core/modules.md`.
+Spec: `dsl/records.md` "Declarations", `core/settings.md`, `core/accounts.md`, `core/commodities.md`, `core/entities.md`, `core/metadata.md`, `core/modules.md`.
 
 ## Transactions
 

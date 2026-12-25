@@ -40,7 +40,7 @@ Reconciliation has no record of its own. It is made of three things:
 | `pad` | The padding written, on the asserted account, signed, in the asserted commodity; absent when not written. |
 | `padPrice` | The total price of the padding, across commodities, if written. |
 | `padAccount` | The counter-account written, if any (see "`pad` assertions" for the defaults). |
-| `meta` | Metadata, such as a `document` naming the statement file. A Balance has no tags. |
+| `meta` | Metadata, such as a `document` naming the statement file (see [metadata.md](metadata.md)). A Balance has no tags. |
 
 **Balance check** (what checking one Balance found)
 

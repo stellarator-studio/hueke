@@ -75,6 +75,7 @@ const PROPERTY_ORDER: Partial<Record<DeclarationData["kind"], readonly string[]>
     "map",
   ],
   entity: ["display-name"],
+  metadata: ["display-name", "type", "choice"],
   module: ["share"],
 };
 /** Of a schedule or an installment plan: what comes before its segments, and what after them. */
@@ -252,6 +253,7 @@ class Writer {
         break;
       case "account":
       case "entity":
+      case "metadata":
         head = `${d.kind} ${d.args[0] ?? ""}${d.anchor ? ` %${anchorText(d.anchor)}` : ""}`;
         break;
       case "module":

@@ -31,6 +31,7 @@ const SEVERITY = {
   "strict.undeclared": "error",
   "strict.unknown-root": "error",
   "declaration.duplicate": "error",
+  "metadata.invalid-value": "warning",
   "name.unknown-role": "error",
   "anchor.invalid-name": "error",
   "anchor.duplicate": "error",

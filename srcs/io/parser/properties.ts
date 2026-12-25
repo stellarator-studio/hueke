@@ -9,6 +9,7 @@ import type {
   PostingData,
   PropertyLine,
 } from "../../data/raw/model.js";
+import { METADATA_TYPES } from "../../data/model/metadata.js";
 import { timeTextError } from "../../data/time/text.js";
 import { anchorName, period } from "./anchors.js";
 import { BlockError, identifier } from "./errors.js";
@@ -103,6 +104,17 @@ export function planProperty(line: PropertyLine): void {
   if (key === "follows") anchorName(value);
 }
 
+/** `type choice` and `choice` lines go together. */
+function metadataComplete({ lines, seen }: Block): void {
+  const choice = lines.some(
+    (l) => l.kind === "property" && l.key === "type" && l.value === "choice",
+  );
+  if (choice && !seen.has("choice"))
+    throw new BlockError("parse.syntax", "type choice needs a choice");
+  if (!choice && seen.has("choice"))
+    throw new BlockError("parse.syntax", "choice goes with type choice");
+}
+
 /** `3.5%`; the number is read during normalization. */
 function rateText(value: string): void {
   if (!/^[^\s-]\S*%$/.test(value))
@@ -118,6 +130,7 @@ function moneyText(what: string, value: string): void {
 /** Checks a record that has all its lines. */
 export function complete(block: Block): void {
   const { kind, seen, postings = [] } = block;
+  if (kind === "metadata") metadataComplete(block);
   if (kind !== "schedule" && kind !== "installment") return;
   if (postings.length === 0)
     throw new BlockError(
@@ -248,6 +261,18 @@ export function checkProperty(kind: Kind, line: PropertyLine, seen: Set<string>)
   if (kind === "account" && key === "map") mapping(line.value);
   if (key === "display-name" && line.value === "")
     throw new BlockError("parse.syntax", "display-name needs a text");
+  if (kind === "metadata" && key === "type" && !METADATA_TYPES.some((t) => t === line.value))
+    throw new BlockError(
+      "parse.syntax",
+      `type is ${METADATA_TYPES.join(", ")}, not "${line.value}"`,
+    );
+  if (key === "choice") {
+    if (line.value === "") throw new BlockError("parse.syntax", "choice needs a text");
+    const written = `choice ${line.value}`;
+    if (seen.has(written))
+      throw new BlockError("parse.syntax", `the choice "${line.value}" is written twice`);
+    seen.add(written);
+  }
   if (key === "obligation" && line.value !== "receivable" && line.value !== "payable")
     throw new BlockError(
       "parse.syntax",

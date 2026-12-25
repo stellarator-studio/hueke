@@ -13,7 +13,7 @@ A ledger file is plain UTF-8 text with the extension `.hueke`, holding records, 
 
 ## Concepts
 
-**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, includes, schedules, installment plans, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
+**Records** are transactions and Balance assertions; **declarations** are settings, account roots, commodities, accounts, entities, metadata keys, includes, schedules, installment plans, rules and `module` declarations. The parser turns one file into its Raw model (see [../core/ledger.md](../core/ledger.md), "Concepts"); what the records mean is described in the core documents (see [../README.md](../README.md), "Documents"). The details of the format are in [lexical.md](lexical.md), [records.md](records.md) and [formatting.md](formatting.md).
 
 ## Behavior
 
@@ -65,6 +65,7 @@ Status: `implemented`
 | `commodity` | A commodity, with its display name, precision, item mode, format, aliases and metadata | [../core/commodities.md](../core/commodities.md) |
 | `account` | An account, with its anchor, display name, obligation and pad settings, primary commodity, allowed commodities and active period [specified], group ledger and mappings for a shared account, and metadata | [../core/accounts.md](../core/accounts.md), [../core/group-ledgers.md](../core/group-ledgers.md) |
 | `entity` | An entity, with its display name and metadata; `type` is reserved | [../core/entities.md](../core/entities.md) |
+| `metadata` | A metadata key, with its display name, the type of its values and metadata | [../core/metadata.md](../core/metadata.md) |
 | `include` | Another module of the same ledger | [../core/modules.md](../core/modules.md) |
 | `schedule` | A transaction that recurs, with its cycle and posting template | [../core/schedules.md](../core/schedules.md) |
 | `installment` | A debt repaid in periods, with its amounts, cycle and posting template | [../core/installments.md](../core/installments.md) |
@@ -81,7 +82,7 @@ Status: `implemented`
 | `@[role:]entity` | References to entities | [../core/entities.md](../core/entities.md) |
 | `@`, `@@`, `{…}`, `{{…}}` | A posting's price and cost, as totals | [../core/values.md](../core/values.md), "Prices and costs" |
 | `- ` lines | Breakdown lines | [../core/transactions.md](../core/transactions.md), "Breakdowns" |
-| `;; key: value` | Metadata | [lexical.md](lexical.md), "Comments and metadata" |
+| `;; key: value` | Metadata | [../core/metadata.md](../core/metadata.md) |
 | `balance` | A Balance assertion, optionally for one entity; with `pad`, also a generated transaction | [../core/balance.md](../core/balance.md) |
 
 ### Reserved syntax

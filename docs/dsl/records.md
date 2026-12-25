@@ -179,6 +179,7 @@ Status: `implemented`
 | Commodity | `commodity <code>` | `display-name <text>`, `item` (no value), `precision <whole number>`, `format <template>`, `alias <text> prefix` or `alias <text> suffix` (may repeat), metadata |
 | Account | `account <name> [%anchor]` | `display-name <text>`, `obligation receivable` or `obligation payable`, `pad-account <account>`; `primary <commodity>`; `active`, `allow`, `deny` (see "Account restrictions") [specified]; `statement` (see "Billing cycles"); for a shared account, `source`, `self`, `map` (see "Group ledgers and shared accounts"); metadata |
 | Entity | `entity <id>` | `display-name <text>`, metadata; `type` is reserved (see [../core/diagnostics.md](../core/diagnostics.md), "Unsupported syntax") |
+| Metadata key | `metadata <key>` | `display-name <text>`, `type date`, `type number`, `type file`, `type url` or `type choice`, `choice <text>` (may repeat, only with `type choice`), metadata |
 | Include | `include <path>`; the path is one token | None |
 | Rule [specified] | `rule %<id> ["description"]` | See "Rules" |
 | Module | `module shared ["description"]` | See "Group ledgers and shared accounts" |
@@ -186,7 +187,7 @@ Status: `implemented`
 - Declarations have no time; their order does not matter. Only the root module's declarations take effect (see [../core/modules.md](../core/modules.md), "Declarations in included modules").
 - The settings and their values are listed in [../core/settings.md](../core/settings.md), "Settings".
 - `precision` must be a whole number without marks, and `alias` must have exactly a text and `prefix` or `suffix`; otherwise `parse.syntax`, and the declaration is not loaded. A `format` template is checked as described in [../core/commodities.md](../core/commodities.md), "Display names and formats".
-- `display-name` runs to the end of the line and may contain spaces; with no text, it is `parse.syntax`, and the declaration is not loaded. `obligation` takes exactly `receivable` or `payable`, `pad-account` exactly one account name; otherwise `parse.syntax`, and the declaration is not loaded.
+- `display-name` runs to the end of the line and may contain spaces; with no text, it is `parse.syntax`, and the declaration is not loaded. `type` under `metadata` takes one of the types listed, and `choice` a text, as `display-name` does; another type, a text written twice, `choice` without `type choice`, or `type choice` without a `choice` is `parse.syntax`, and the declaration is not loaded. `obligation` takes exactly `receivable` or `payable`, `pad-account` exactly one account name; otherwise `parse.syntax`, and the declaration is not loaded.
 
 ```hueke
 option timezone Asia/Taipei
@@ -217,6 +218,12 @@ account Assets:Receivable
 
 entity NAT
     display-name Nat Chen
+
+metadata channel
+    display-name Channel
+    type choice
+    choice ATM
+    choice Online banking
 ```
 
 ### `include`

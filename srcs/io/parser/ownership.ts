@@ -20,6 +20,7 @@ export const ACCEPTS: Partial<Record<DeclarationKind | "transaction", readonly s
     "map",
   ],
   entity: ["display-name", "type"],
+  metadata: ["display-name", "type", "choice"],
   module: ["share"],
   schedule: [...CYCLE, "override"],
   installment: [
@@ -42,6 +43,7 @@ export const REPEATABLE: Partial<Record<DeclarationKind | "transaction", readonl
   transaction: ["share"],
   commodity: ["alias"],
   account: ["map"],
+  metadata: ["choice"],
   module: ["share"],
   schedule: ["from", "every", "override", "skip"],
   installment: ["from", "every", "override", "skip"],
@@ -57,6 +59,7 @@ export const TAKES_META = new Set<string>([
   "commodity",
   "account",
   "entity",
+  "metadata",
   "module",
   "schedule",
   "installment",

@@ -848,7 +848,7 @@ describe("serializing arithmetic", () => {
   });
 });
 
-describe("account, entity and Balance entity forms", () => {
+describe("account, entity, metadata key and Balance entity forms", () => {
   it("puts account properties in order: display-name, obligation, pad-account, primary", () => {
     const text = `account Assets:Receivable %receivable
     ;; owner: me
@@ -870,6 +870,24 @@ describe("account, entity and Balance entity forms", () => {
   it("writes an entity with its display name before its metadata", () => {
     const text = `entity NAT\n    ;; phone: 0912\n    display-name Nat Chen\n`;
     const FORMATTED = `entity NAT\n    display-name Nat Chen\n    ;; phone: 0912\n`;
+    expect(canonical(text)).toEqual([FORMATTED]);
+    expect(canonical(FORMATTED)).toEqual([FORMATTED]);
+  });
+  it("puts a metadata key's properties in order: display-name, type, choice", () => {
+    const text = `metadata   channel
+    ;; note: how it was paid
+    choice  Online banking
+    choice ATM  ; machine
+    type   choice
+    display-name Channel
+`;
+    const FORMATTED = `metadata channel
+    display-name Channel
+    type choice
+    choice Online banking
+    choice ATM  ; machine
+    ;; note: how it was paid
+`;
     expect(canonical(text)).toEqual([FORMATTED]);
     expect(canonical(FORMATTED)).toEqual([FORMATTED]);
   });

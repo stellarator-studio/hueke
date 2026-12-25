@@ -31,6 +31,7 @@ Every feature carries one status.
 | [core/accounts.md](core/accounts.md) | Accounts, the account hierarchy, account roots, account anchors and display names, obligation and pad settings, allowed commodities, active periods, combined income and expense, untyped accounts |
 | [core/anchors.md](core/anchors.md) | Anchors, tags and scopes, primary tags, groups, refunds, looking records up by ID |
 | [core/entities.md](core/entities.md) | Entities, references and roles, display names |
+| [core/metadata.md](core/metadata.md) | Metadata on records, declaring its keys, the types of its values |
 | [core/transactions.md](core/transactions.md) | Transactions, postings, breakdowns, balancing, omitted amounts, status and occurrence |
 | [core/balance.md](core/balance.md) | Balance assertions, `pad`, entities and obligations in Balances, the reconciliation view |
 | [core/obligations.md](core/obligations.md) | Obligation accounts, lending and repayment, the entities of an obligation, progress, settling, `obligations` |
@@ -57,7 +58,7 @@ Every feature carries one status.
 2. [dsl/README.md](dsl/README.md): what a ledger file looks like.
 3. [core/values.md](core/values.md), [core/commodities.md](core/commodities.md), [core/time.md](core/time.md), [core/accounts.md](core/accounts.md): amounts, commodities, time and accounts, which every record is built from.
 4. [core/transactions.md](core/transactions.md), [core/balance.md](core/balance.md): the records, transactions and Balance assertions.
-5. [core/anchors.md](core/anchors.md), [core/entities.md](core/entities.md), [core/obligations.md](core/obligations.md), [core/cycles.md](core/cycles.md), [core/schedules.md](core/schedules.md), [core/installments.md](core/installments.md): how records name each other and the people they deal with, what is owed, and statements and transactions that recur.
+5. [core/anchors.md](core/anchors.md), [core/entities.md](core/entities.md), [core/metadata.md](core/metadata.md), [core/obligations.md](core/obligations.md), [core/cycles.md](core/cycles.md), [core/schedules.md](core/schedules.md), [core/installments.md](core/installments.md): how records name each other and the people they deal with, what they note besides, what is owed, and statements and transactions that recur.
 6. [core/generators.md](core/generators.md), [core/group-ledgers.md](core/group-ledgers.md): postings Core computes from splits, rules and group ledgers.
 7. [core/query.md](core/query.md), [core/valuation.md](core/valuation.md): getting results out of a ledger, and valuing what it holds.
 8. [core/ledger.md](core/ledger.md), [core/modules.md](core/modules.md), [core/settings.md](core/settings.md): how a ledger is loaded from its files and configured.

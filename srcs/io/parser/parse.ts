@@ -26,6 +26,7 @@ import {
   CommodityDeclContext,
   AccountDeclContext,
   EntityDeclContext,
+  MetadataDeclContext,
   GeneratorDeclContext,
   ModuleDeclContext,
   IncludeDeclContext,
@@ -57,6 +58,7 @@ import {
   commodityError,
   entityError,
   KEYWORDS,
+  metadataKeyError,
   referenceError,
   rootError,
 } from "./identifiers.js";
@@ -588,6 +590,11 @@ class Builder {
       if (ctx instanceof CommodityDeclContext) identifier(commodityError(values[0] ?? ""));
       else identifier(entityError(values[0] ?? ""));
       return args(ctx instanceof CommodityDeclContext ? "commodity" : "entity", values);
+    }
+    if (ctx instanceof MetadataDeclContext) {
+      const key = words.map((t) => this.text(t));
+      identifier(metadataKeyError(key[0] ?? ""));
+      return args("metadata", key);
     }
     if (ctx instanceof AccountDeclContext) {
       const anchor = ctx.ANCHOR();

@@ -39,14 +39,30 @@ export interface SourcedItem {
   readonly dropped?: true;
 }
 
-/** Metadata in written order, the later value winning: whole lines and the ends of child lines. */
-export function metaFrom(
-  lines: readonly { kind: string; note?: Note; trailer?: Note }[],
-  trailer?: Note,
-): Metadata {
+interface NotedLine {
+  readonly kind: string;
+  readonly note?: Note;
+  readonly trailer?: Note;
+  readonly children?: readonly NotedLine[];
+}
+
+/**
+ * Metadata in written order, the later value winning: whole lines and the ends of child lines,
+ * those under `statement` included.
+ */
+export function metaFrom(lines: readonly NotedLine[], trailer?: Note): Metadata {
   const meta: Record<string, string> = {};
-  for (const note of [trailer, ...lines.map((l) => (l.kind === "note" ? l.note : l.trailer))])
+  const add = (note: Note | undefined): void => {
     if (note?.kind === "meta") meta[note.key] = note.value;
+  };
+  const addLines = (list: readonly NotedLine[]): void => {
+    for (const l of list) {
+      add(l.kind === "note" ? l.note : l.trailer);
+      if (l.children) addLines(l.children);
+    }
+  };
+  add(trailer);
+  addLines(lines);
   return meta;
 }
 

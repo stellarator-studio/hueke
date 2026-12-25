@@ -109,7 +109,7 @@ Status: `specified`
 A time that is not one of the two time axes, such as the date on an invoice, is written in metadata (`;; invoice_date: 2026-10-13`). The axis `meta:<key>` lets time clauses, ordering and time keys use it.
 
 - A posting's time on `meta:<key>` is its metadata value for `key`, else its transaction's (see "Matched postings"), read as a time value of the ledger (see [../dsl/records.md](../dsl/records.md), "Time values"), with the ledger's time zone and week start.
-- A posting with no value, or with a value that is not a time, has no time on this axis: no time clause on it matches, it sorts after the postings that have one, and time keys put it in the "none" group. Metadata is free text, so this is never a diagnostic.
+- A posting with no value, or with a value that is not a time, has no time on this axis: no time clause on it matches, it sorts after the postings that have one, and time keys put it in the "none" group. The axis reports nothing: a value that is not a time is a diagnostic only when its key is declared with the type `date` (see [metadata.md](metadata.md), "Metadata types").
 - It is a posting-level axis: each posting is checked with its own value.
 - The key follows the rule for metadata keys (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers"); `meta:` with no key, or a key that breaks the rule, throws.
 

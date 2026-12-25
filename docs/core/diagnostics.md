@@ -45,7 +45,7 @@ Status: per code, in the last column.
 
 | Code | Severity | When | On error | Status |
 | --- | --- | --- | --- | --- |
-| `parse.syntax` | error | Anything else that cannot be parsed, including an invalid `account-root`, `precision` or `alias` | Block not loaded | `implemented` |
+| `parse.syntax` | error | Anything else that cannot be parsed, including an invalid `account-root`, `precision`, `alias` or metadata `type` | Block not loaded | `implemented` |
 | `parse.orphan-line` | error | A child line with nothing to belong to: any line before the first block, metadata in a block that accepts none, or a breakdown line before its block's first posting (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Line skipped; for a breakdown line, block not loaded | `implemented` |
 | `parse.unexpected-property` | error | A property keyword that does not belong to the record, such as `precision` on an account or an item commodity, or a posting line under a Balance or a declaration that takes none (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
 | `parse.duplicate-property` | error | A property that may not repeat written twice in one record (see [../dsl/lexical.md](../dsl/lexical.md), "Ownership") | Block not loaded | `implemented` |
@@ -71,7 +71,8 @@ Status: per code, in the last column.
 | `name.inferred-commodity` | info | An undeclared commodity is used (normal mode) | Computed; precision inherited, else inferred | `implemented` |
 | `strict.undeclared` | error | Strict mode: an undeclared account, commodity or entity is used | Computed as in normal mode | `implemented` |
 | `strict.unknown-root` | error | Strict mode: a declared account's root is unknown | Computed; the account has no type | `implemented` |
-| `declaration.duplicate` | error | The root module declares a commodity, account, account root or entity again, in any mode | The first declaration is used; the later one is ignored | `implemented` |
+| `declaration.duplicate` | error | The root module declares a commodity, account, account root, entity or metadata key again, in any mode | The first declaration is used; the later one is ignored | `implemented` |
+| `metadata.invalid-value` | warning | A metadata value is not one the type of its key takes (see [metadata.md](metadata.md), "Metadata types") | Computed as written | `implemented` |
 | `name.unknown-role` | error | A reference has a role Core does not define (see [entities.md](entities.md), "References and roles") | Skipped: the reference is dropped | `implemented` |
 | `anchor.invalid-name` | error | An anchor after `%`, `#[scope:]` or `^`, or the one `follows` takes, breaks the rules for anchor names, found by the parser (see [../dsl/lexical.md](../dsl/lexical.md), "Identifiers") | Block not loaded | `implemented` |
 | `anchor.duplicate` | error | An anchor is defined more than once in the ledger, reported on each definition after the first (see [anchors.md](anchors.md), "Anchors") | Skipped: no definition defines the anchor; tags naming it are plain | `implemented` |
@@ -142,7 +143,7 @@ Status: per code, in the last column.
 | `price.same-commodity` | error | A price record prices a commodity in itself | Record not loaded | `implemented` |
 | `price.duplicate` | warning | Two price records of one pair, in either direction, at the same time; reported on the later one | The later one is used | `implemented` |
 | `module.missing` | error | The root, or a module named by `include`, was not loaded | Root: the ledger is empty. `include`: ignored | `implemented` |
-| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`, `schedule`, `installment`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
+| `module.ignored-declaration` | warning | A declaration (`option`, `account-root`, `commodity`, `account`, `entity`, `metadata`, `schedule`, `installment`) stands in an included module; only the root's take effect | The declaration is ignored | `implemented` |
 | `module.duplicate` | error | A module is included when it is already in the ledger (twice, or in a cycle); or a module is both included and referred to, referred to twice, or is the root and referred to (see [modules.md](modules.md), "Referenced modules") | The `include` is ignored; a module referred to: no `include` or `source` naming it takes effect | `implemented` |
 | `module.missing-declaration` | error | A referenced module does not start with exactly one `module` declaration | The module is not loaded | `implemented` |
 | `include.module-file` | error | An included module has a `module` declaration | The `include` is ignored | `implemented` |
