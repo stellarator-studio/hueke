@@ -278,6 +278,41 @@ describe("whole days, weeks, months and years", () => {
   });
 });
 
+describe("every day of a year", () => {
+  it.each([
+    ["America/New_York", 2026],
+    ["America/New_York", 2060], // far enough ahead for temporal-polyfill to miss transitions backwards
+    ["Asia/Taipei", 2026],
+    ["Australia/Lord_Howe", 2026],
+    ["Pacific/Apia", 2011], // skips 2011-12-30
+  ])("in %s, %i, is what Temporal gives", (timezone, year) => {
+    const context: TimeContext = { timezone, weekStart: "monday" };
+    const minute = (z: Temporal.ZonedDateTime): string =>
+      z.toInstant().toString({ smallestUnit: "minute" });
+    const found: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    let day = Temporal.PlainDate.from({ year, month: 1, day: 1 });
+    let start = minute(day.toZonedDateTime(timezone));
+    while (day.year === year) {
+      const date = day.toString();
+      const next = day.add({ days: 1 });
+      const end = minute(next.toZonedDateTime(timezone));
+      found[date] = span(date, context);
+      expected[date] = { start, end, localDate: date, localEnd: date };
+
+      const local = day.toPlainDateTime({ hour: 12, minute: 30 });
+      const at = local.toZonedDateTime(timezone);
+      const text = `${date}T12:30`;
+      const exists = at.toPlainDateTime().equals(local);
+      found[text] = exists ? parseTime(text, context).start : failure(text, context)?.[0];
+      expected[text] = exists ? minute(at) : "time.nonexistent-local-time";
+      day = next;
+      start = end;
+    }
+    expect(found).toEqual(expected);
+  });
+});
+
 describe("a day whose midnight is skipped", () => {
   // Chile moves its clocks forward at midnight: 2026-09-06 has no 00:00 to 00:59.
   const santiago: TimeContext = { timezone: "America/Santiago", weekStart: "monday" };

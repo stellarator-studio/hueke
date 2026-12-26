@@ -59,7 +59,7 @@ export interface HuekeOptions {
 }
 
 interface Internals {
-  readonly diagnostics: Diagnostic[];
+  diagnostics: Diagnostic[];
   readonly decimals: Map<Posting, number>;
   /** Source position of each transaction; generated ones come after every source record. */
   readonly order: Map<Transaction, number>;
@@ -244,7 +244,7 @@ export class Hueke {
       const { incomeExpenseRoot, ...settings } = this.settings;
       ledger.settings = settings;
     }
-    inner.diagnostics.push(...modules.parsed, ...out);
+    inner.diagnostics = [...modules.parsed, ...out];
   }
 }
 

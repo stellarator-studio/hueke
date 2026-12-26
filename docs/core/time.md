@@ -137,6 +137,7 @@ Status: `implemented`
 Status: `implemented`
 
 - **A point** used by a balance or a Balance assertion is the **end** of its time value. A date D means the end of day D.
+- Points are compared by local dates, like a query time with a record: two Balances whose days have the same local date are at the same point, even when their days are in different time zones, and an earlier local date is an earlier point.
 - `until(D)` counts a record when it has ended by the end of D: its last local date (`localEnd`) is D or earlier, so an interval or a month counts only once it has ended.
 - **Period reports do not spread amounts.** A record whose time is an interval (a yearly premium with accounting time `2026-07..2027-06`) shows in full in every period it overlaps. Such amounts cannot be added across periods.
 

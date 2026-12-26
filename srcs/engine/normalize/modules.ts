@@ -95,7 +95,7 @@ export function collectModules(
 
   const visit = (path: SourcePath, module: ModuleData): void => {
     result.ledger.push(path);
-    result.parsed.push(...module.diagnostics);
+    for (const d of module.diagnostics) result.parsed.push(d);
     // Only the root reaches here with a `module` declaration: an included module with one is
     // not visited. A root that starts with one holds only what a group ledger may hold.
     const own = path === root && standalone !== undefined;
@@ -189,7 +189,7 @@ export function collectModules(
       );
       continue;
     }
-    result.parsed.push(...module.diagnostics);
+    for (const d of module.diagnostics) result.parsed.push(d);
     const group = referencedModule(path, module, first.account, out);
     if (group) result.groups.push(group);
   }

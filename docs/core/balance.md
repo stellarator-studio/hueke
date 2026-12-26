@@ -106,7 +106,7 @@ Status: `implemented`
 
 Status: `implemented`
 
-1. Sort every `pad` Balance by its point, then by source position.
+1. Sort every `pad` Balance by its point, then by source position. Points are compared by local dates, whatever their time zones (see [time.md](time.md), "Points and periods").
 2. Process them in order. Each sees every posting up to its point, plus the transactions generated so far.
 3. A generated transaction uses its Balance's effective time, so a `hard` Balance at the same point or later sees it.
 4. Pads at the same point must not affect each other, because the result would then depend on their order. Pad A affects pad B when A's padding or counter-account, in B's commodity, is on B's account or one of its sub-accounts, whatever A's difference turns out to be. This covers a pad on a parent and one on its sub-account (`Assets` and `Assets:Cash`), and a counter-account inside the other pad's account. When A affects B or B affects A, neither generates anything, and **each** of them is `balance.pad-conflict`, with a message naming the other's account. A pad in conflict with several others is reported once, naming the first of them in the order of step 1.
@@ -226,6 +226,7 @@ Opening: `2026-10-01 * "Opening"` with `Bank:Checking 12300 NTD` and `Equity:Ope
 | `2026-10 balance Bank:Checking 12345 NTD` | `balance.invalid-effective`; the Balance is not loaded |
 | With `Assets:Cash 500 NTD` also opened: `... Bank:Checking 12345 NTD pad -> Assets:Cash` and `... Assets:Cash 480 NTD pad -> Bank:Checking` at the same point | Two `balance.pad-conflict`, one on each Balance, each naming the other's account; nothing generated |
 | With `Assets:Cash 500 NTD` also opened: `... Assets 480 NTD pad -> Expenses:ReconcileDiff` and `... Assets:Cash 450 NTD pad -> Expenses:ReconcileDiff` at the same point | Two `balance.pad-conflict`: the pad on `Assets:Cash` changes the balance of `Assets`; nothing generated |
+| The same two pads as the row above, on `2026-10-25[Asia/Tokyo]` and `2026-10-25[Asia/Taipei]` | The same: one local date is one point, whatever the time zones |
 | `2026-10-25 balance Bank 12345 NTD pad -> Bank:Savings` | `balance.pad-conflict`: the counter-account is inside `Bank`; nothing generated |
 
 Their checks, from `balanceChecks`, recorded 12300 NTD in each:

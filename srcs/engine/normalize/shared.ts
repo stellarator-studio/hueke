@@ -13,7 +13,7 @@ import { inAccount, obligationPlaceIn } from "../../data/model/account.js";
 import { compareText } from "../../data/model/order.js";
 import type { ItemData, Note } from "../../data/raw/model.js";
 import type { SourcePath } from "../../data/source/source.js";
-import { matches } from "../../data/time/time.js";
+import { comparePoints, matches } from "../../data/time/time.js";
 import {
   abs,
   add,
@@ -196,31 +196,6 @@ export function entitiesOf(
   return (p.refs.length > 0 ? p.refs : t.refs).map((r) => r.entity);
 }
 
-/** Which postings a Balance counts: with an entity, only those read with it. */
-type Belongs = (t: Transaction, p: Posting) => boolean;
-
-/**
- * The postings of occurred transactions by account, each with its transaction: a balance then
- * reads only the postings of its account and the accounts under it, not the whole ledger.
- */
-type PostingsByAccount = Map<Id, (readonly [Transaction, Posting])[]>;
-
-/** Adds the postings of the occurred transactions to `index`; a new index without one. */
-export function indexPostings(
-  transactions: Iterable<Transaction>,
-  index: PostingsByAccount = new Map(),
-): PostingsByAccount {
-  for (const t of transactions) {
-    if (t.occurrence !== "occurred") continue;
-    for (const p of t.postings) {
-      const list = index.get(p.account);
-      if (list) list.push([t, p]);
-      else index.set(p.account, [[t, p]]);
-    }
-  }
-  return index;
-}
-
 /**
  * Whether a posting holds an amount with no finite decimal form that a split or a group ledger's
  * conversion generated (docs/core/generators.md, "Tolerance for split fractions").
@@ -246,65 +221,118 @@ export function balanceTolerance(postings: Iterable<Posting>): 1 | 2 {
 }
 
 /**
- * Balance of `account` (with sub-accounts) in one commodity, up to the balance's point, and its
- * tolerance (see `balanceTolerance`).
+ * The entity a Balance is narrowed to (docs/core/balance.md, "Entities in Balance assertions"). On
+ * obligations the entity never narrows the assertion.
  */
-export function balanceAt(
-  index: PostingsByAccount,
-  account: Id,
-  commodity: Id,
-  at: Balance["effective"],
-  belongs: Belongs,
-): { total: Rational; k: 1 | 2 } {
-  let total = ZERO;
-  const counted: Posting[] = [];
-  for (const [posted, postings] of index) {
-    if (!inAccount(posted, account)) continue;
-    for (const [t, p] of postings)
-      if (p.amount.commodity === commodity && matches(p.effective, "until", at) && belongs(t, p)) {
-        total = add(total, rational(p.amount.value));
-        counted.push(p);
-      }
-  }
-  return { total, k: balanceTolerance(counted) };
+function narrowedTo(b: Balance, accounts: ReadonlyMap<Id, Account>): Id | undefined {
+  return obligationPlaceIn(b.account, accounts) ? undefined : b.entity;
+}
+
+/** What one account holds in one commodity so far. */
+interface Running {
+  total: Rational;
+  fraction: boolean; // whether a generated fraction is in it
+}
+
+/** The balances that Balances assert, asked about in the order of their points. */
+export interface RecordedBalances {
+  /**
+   * The balance of a Balance's account (with sub-accounts) in its commodity, up to its point, and
+   * its tolerance (see `balanceTolerance`).
+   */
+  readonly at: (b: Balance) => { total: Rational; k: 1 | 2 };
+  /** Counts a transaction generated at the point last asked about. */
+  readonly add: (t: Transaction) => void;
+  /**
+   * The postings not yet cleared up to the point of `b`, the Balance last asked about, and after
+   * that of `after`, in transaction order, for the diagnostics of a failed assertion.
+   */
+  readonly uncleared: (b: Balance, after: Balance | undefined) => Posting[];
 }
 
 /**
- * The postings a Balance asserts (docs/core/balance.md, "Entities in Balance assertions"). On
- * obligations the entity never narrows the assertion.
+ * The recorded balances of the occurred transactions, for the Balances `asked`. They are asked
+ * about in the order of their points (`comparePoints`), so that each posting is counted once, not
+ * again for every Balance after it.
  */
-export function balanceBelongs(
-  b: Balance,
+export function recordedBalances(
+  transactions: Iterable<Transaction>,
+  asked: readonly Balance[],
   accounts: ReadonlyMap<Id, Account>,
   obligations: ObligationEntities,
-): Belongs {
-  const entity = b.entity;
-  if (entity === undefined || obligationPlaceIn(b.account, accounts)) return () => true;
-  return (t, p) => entitiesOf(t, p, accounts, obligations).includes(entity);
-}
-
-/** Postings not yet cleared in (after, at] for the diagnostics of a failed assertion. */
-export function unclearedBetween(
-  transactions: Iterable<Transaction>,
-  b: Balance,
-  after: Balance | undefined,
-  belongs: Belongs,
-): Posting[] {
-  const out: Posting[] = [];
-  for (const t of transactions) {
-    if (t.occurrence !== "occurred") continue;
-    for (const p of t.postings)
-      if (
-        p.status === "none" &&
-        p.amount.commodity === b.amount.commodity &&
-        inAccount(p.account, b.account) &&
-        matches(p.effective, "until", b.effective) &&
-        !(after && matches(p.effective, "until", after.effective)) &&
-        belongs(t, p)
-      )
-        out.push(p);
+): RecordedBalances {
+  /** What each account holds, by entity (undefined for every posting) and commodity. */
+  const held = new Map<Id | undefined, Map<Id, Map<Id, Running>>>([[undefined, new Map()]]);
+  for (const b of asked) {
+    const entity = narrowedTo(b, accounts);
+    if (!held.has(entity)) held.set(entity, new Map());
   }
-  return out;
+  const postings: { readonly t: Transaction; readonly p: Posting; readonly order: number }[] = [];
+  if (asked.length > 0)
+    for (const t of transactions) {
+      if (t.occurrence !== "occurred") continue;
+      for (const p of t.postings) postings.push({ t, p, order: postings.length });
+    }
+  postings.sort((a, b) => comparePoints(a.p.effective, b.p.effective));
+  let counted = 0; // how many of `postings`, from the first
+
+  const count = (t: Transaction, p: Posting): void => {
+    const value = rational(p.amount.value);
+    const fraction = generatedFraction(p);
+    // The entities are read only when a Balance asks about one.
+    const who = held.size > 1 ? new Set(entitiesOf(t, p, accounts, obligations)) : [];
+    for (const entity of [undefined, ...who]) {
+      const byCommodity = held.get(entity);
+      if (!byCommodity) continue;
+      let byAccount = byCommodity.get(p.amount.commodity);
+      if (!byAccount) byCommodity.set(p.amount.commodity, (byAccount = new Map<Id, Running>()));
+      const running = byAccount.get(p.account);
+      if (!running) byAccount.set(p.account, { total: value, fraction });
+      else {
+        running.total = add(running.total, value);
+        running.fraction ||= fraction;
+      }
+    }
+  };
+
+  return {
+    at: (b) => {
+      for (; counted < postings.length; counted++) {
+        const next = postings[counted];
+        if (!next || !matches(next.p.effective, "until", b.effective)) break;
+        count(next.t, next.p);
+      }
+      let total = ZERO;
+      let k: 1 | 2 = 1;
+      const byAccount = held.get(narrowedTo(b, accounts))?.get(b.amount.commodity);
+      for (const [account, running] of byAccount ?? []) {
+        if (!inAccount(account, b.account)) continue;
+        total = add(total, running.total);
+        if (running.fraction) k = 2;
+      }
+      return { total, k };
+    },
+    add: (t) => {
+      for (const p of t.postings) count(t, p);
+    },
+    uncleared: (b, after) => {
+      const entity = narrowedTo(b, accounts);
+      const found = [];
+      for (let i = counted - 1; i >= 0; i--) {
+        const x = postings[i];
+        if (!x || (after && matches(x.p.effective, "until", after.effective))) break;
+        const { t, p } = x;
+        if (
+          p.status === "none" &&
+          p.amount.commodity === b.amount.commodity &&
+          inAccount(p.account, b.account) &&
+          (entity === undefined || entitiesOf(t, p, accounts, obligations).includes(entity))
+        )
+          found.push(x);
+      }
+      return found.sort((x, y) => x.order - y.order).map((x) => x.p);
+    },
+  };
 }
 
 /** One refunded record, measured (docs/core/anchors.md, "Refunds"). */
