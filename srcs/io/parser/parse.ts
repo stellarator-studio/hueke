@@ -390,7 +390,7 @@ class Builder {
 
   // ---- Blocks ----
 
-  private openBlock(ctx: ParserRuleContext, note: Token | undefined): void {
+  private openBlock(ctx: DateLineContext | DeclLineContext, note: Token | undefined): void {
     const trailer = note ? this.note(note) : undefined;
     const span = this.lineSpan(ctx, note);
     let lines: ItemChild[] = [];
@@ -623,9 +623,10 @@ class Builder {
         tail: this.header(rest).tail,
       });
     }
-    const m = ctx as ModuleDeclContext;
-    const description = m.STRING();
-    const kind = this.text(m.WORD().symbol);
+    if (!(ctx instanceof ModuleDeclContext))
+      throw new Error("the grammar has a declaration that is not read here");
+    const description = ctx.STRING();
+    const kind = this.text(ctx.WORD().symbol);
     if (kind !== "shared")
       throw new BlockError("parse.syntax", `"${kind}" is not a kind of module`);
     return args(
