@@ -1,6 +1,6 @@
 {
   "name": "@hueke/hueke",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A double-entry bookkeeping command line and library",
   "license": "MIT",
   "repository": {
