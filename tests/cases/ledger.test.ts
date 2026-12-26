@@ -1,7 +1,7 @@
 // docs/core/ledger.md
 import { describe, expect, it } from "vitest";
 import { check, compareText, Hueke, parse, position } from "../../srcs/index.js";
-import type { Diagnostic } from "../../srcs/index.js";
+import type { Diagnostic, ModuleData } from "../../srcs/index.js";
 import { balanceOf, codes, descriptions, diagnostics, ledger, modules } from "./ledger.js";
 
 const LUNCH = `2026-10-12 * "Lunch"\n    Expenses:Food  180 NTD\n    Assets:Cash\n`;
@@ -486,6 +486,36 @@ describe("IDs", () => {
     expect(first?.id).toBe("~2");
     expect(first?.postings.map((p) => p.id)).toEqual(["p_x", "~2.2"]);
     expect(h.transactions.map((t) => t.id)).toEqual(["~1", "~2", "~3"]);
+  });
+});
+
+describe("more diagnostics than a call takes as arguments", () => {
+  // Parsing a text with this many errors takes many seconds, so a small module is parsed and its
+  // Raw model is made larger by hand.
+  const COUNT = 130_000;
+  const load = (module: ModuleData): Hueke => {
+    const h = new Hueke();
+    h.load("main.hueke", module);
+    h.init("main.hueke");
+    return h;
+  };
+
+  it("from parsing", () => {
+    const module = parse("main.hueke", '2026-01-01 "x"\n    ;; bad\n');
+    expect(module.diagnostics).toHaveLength(1);
+    const h = load({ ...module, diagnostics: Array(COUNT).fill(module.diagnostics).flat() });
+    expect(check(h).length).toBeGreaterThanOrEqual(COUNT);
+  });
+  it("from initialization", () => {
+    const module = parse("main.hueke", "commodity NTD\n    precision 0\n");
+    expect(module.diagnostics).toEqual([]);
+    const h = load({
+      ...module,
+      items: Array(COUNT + 1)
+        .fill(module.items)
+        .flat(),
+    });
+    expect(diagnostics(h, "declaration.duplicate")).toHaveLength(COUNT);
   });
 });
 

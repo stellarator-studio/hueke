@@ -72,7 +72,7 @@ export function scheduleTemplate(
   const template = templateOf(s, s.data.postings, { ...ctx, out: found });
   const figures: WrittenAmount[] = [];
   const cuts = changedLines(s, ctx, figures);
-  ctx.out.push(...found);
+  for (const d of found) ctx.out.push(d);
   if (!template || !cuts) return undefined;
   const changes: Change[] = [];
   for (const cut of cuts) {

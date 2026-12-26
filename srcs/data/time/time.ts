@@ -1,5 +1,6 @@
 // Time values (docs/core/time.md): a written time becomes a UTC half-open interval plus the local
-// dates it covers in its own time zone. Queries compare local dates; sorting uses UTC.
+// dates it covers in its own time zone. Queries and
+// the points of Balances compare local dates; transactions are sorted in UTC.
 
 import { Temporal } from "temporal-polyfill";
 import type { Precision, TimeValue, Weekday } from "./types.js";
@@ -177,6 +178,60 @@ function localMs(year: number, month: number, day: number, hour: number, minute:
   return d.getTime();
 }
 
+/** A stretch of time through which a zone keeps one UTC offset, in epoch milliseconds. */
+interface Stretch {
+  readonly from: number;
+  readonly until: number; // exclusive
+  readonly offset: number;
+}
+
+const DAY_MS = 86_400_000;
+const stretches = new Map<string, readonly Stretch[]>();
+
+/**
+ * The stretches of a zone from a few days before a year to a few days after it, worked out with
+ * Temporal once. They are found forwards only: temporal-polyfill gives a wrong previous
+ * transition for times some years ahead of the clock.
+ */
+function stretchesOf(timezone: string, year: number): readonly Stretch[] {
+  const key = `${timezone} ${String(year)}`;
+  let found = stretches.get(key);
+  if (!found) {
+    const list: Stretch[] = [];
+    const end = localMs(year + 1, 1, 5, 0, 0);
+    let at = Temporal.PlainDate.from({ year, month: 1, day: 1 })
+      .subtract({ days: 4 })
+      .toZonedDateTime({ timeZone: timezone });
+    for (;;) {
+      const next = at.getTimeZoneTransition("next");
+      list.push({
+        from: at.epochMilliseconds,
+        until: next?.epochMilliseconds ?? Infinity,
+        offset: at.offsetNanoseconds / 1_000_000,
+      });
+      if (next === null || next.epochMilliseconds > end) break;
+      at = next;
+    }
+    stretches.set(key, (found = list));
+  }
+  return found;
+}
+
+/**
+ * The UTC offset of a local date that has no transition within two days of it, more than any
+ * transition moves a clock; undefined for a date near one, and where the offset has seconds, as
+ * local mean times do: Temporal rounds those instants to the minute.
+ */
+function offsetFarFromTransitions(timezone: string, date: string): number | undefined {
+  const midnight = dayNumberOf(date) * DAY_MS;
+  return stretchesOf(timezone, Number(date.slice(0, 4))).find(
+    (s) =>
+      s.offset % 60_000 === 0 &&
+      midnight - s.offset - 2 * DAY_MS >= s.from &&
+      midnight - s.offset + 3 * DAY_MS <= s.until,
+  )?.offset;
+}
+
 /** A local date in one time zone: when it starts, and its UTC offset when its time is steady. */
 interface Day {
   /** The instant the day starts, as `iso` writes it. */
@@ -188,9 +243,10 @@ interface Day {
 const days = new Map<string, Day>();
 
 /**
- * A local date (`YYYY-MM-DD`, valid) in a time zone, worked out with Temporal once. A day that
- * starts at its local midnight, with no transition before the next local midnight read at the
- * later of its offsets, has no transition, so its times map to instants by its offset alone.
+ * A local date (`YYYY-MM-DD`, valid) in a time zone, worked out once. Far from transitions, the
+ * offset alone gives it; near one, Temporal does. A day that starts at its local midnight, with no
+ * transition before the next local midnight read at the later of its offsets, has no transition,
+ * so its times map to instants by its offset alone.
  * - A day whose midnight is skipped starts later, already at the new offset.
  * - A day skipped whole, as when a zone crosses the date line, "starts" on the next date.
  * - Clocks set back shortly after the next midnight repeat the last minutes of this day too.
@@ -198,7 +254,10 @@ const days = new Map<string, Day>();
 function dayIn(timezone: string, date: string): Day {
   const key = `${timezone} ${date}`;
   let day = days.get(key);
-  if (!day) {
+  if (day) return day;
+  const far = offsetFarFromTransitions(timezone, date);
+  if (far !== undefined) day = { start: isoOfMs(dayNumberOf(date) * DAY_MS - far), offset: far };
+  else {
     const start = Temporal.PlainDate.from(date).toZonedDateTime({ timeZone: timezone });
     const next = Temporal.PlainDate.from(addDays(date, 1))
       .toPlainDateTime()
@@ -213,9 +272,9 @@ function dayIn(timezone: string, date: string): Day {
       start: iso(start.toInstant()),
       offset: steady ? start.offsetNanoseconds / 1_000_000 : undefined,
     };
-    if (days.size >= READ_TIMES_LIMIT) days.clear();
-    days.set(key, day);
   }
+  if (days.size >= READ_TIMES_LIMIT) days.clear();
+  days.set(key, day);
   return day;
 }
 
@@ -424,6 +483,13 @@ export function matches(r: TimeValue, predicate: Predicate, q: TimeValue): boole
       return r.localEnd <= q.localEnd;
   }
 }
+
+/**
+ * Orders the points of balances by local date, whatever their time zones (docs/core/time.md,
+ * "Points and periods"); 0 for the same point.
+ */
+export const comparePoints = (a: TimeValue, b: TimeValue): number =>
+  a.localEnd < b.localEnd ? -1 : a.localEnd > b.localEnd ? 1 : 0;
 
 /**
  * Orders times at their end, in UTC; a point at its moment (docs/core/transactions.md, "Order of

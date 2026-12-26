@@ -1,6 +1,11 @@
 # hueke
 
-<img src="assets/hueke.svg" alt="Hueke icon" width="128">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hueke-dark.svg">
+    <img src="assets/hueke.svg" alt="Hueke icon" width="128">
+  </picture>
+</p>
 
 A double-entry bookkeeping command line for plain-text ledgers, in TypeScript. The `hueke` command loads ledgers, checks them and answers queries. The same package exports the library the command is built on, for platforms such as editor plugins and web pages.
 
